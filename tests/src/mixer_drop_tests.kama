@@ -1,0 +1,195 @@
+// mixer drop: a mixer dropped gives back all it drew (AUD-30's second part, step 6f; decision 133).
+// - What a program makes on a mixer holds the mixer's state, so whatever the mixer holds must hold none of it back, or
+//   neither is ever freed: a curve of a node's parameter was held so, its game parameter holding the mixer that held it.
+// - Each thing the sound tier wires into a mixer, alone and all of them, on a mixer playing a voice, leaves nothing drawn
+//   once the mixer and what was made on it are dropped, whichever goes first.
+
+import { Tally, noted, countedIn, roomFor, underWay, playedFrom, busFrom, toneBuffer, paramIn, snapshotFrom,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioParam, audio::AudioMemory,
+         audio::RenderRequest, audio::MeterOptions, audio::BiquadFilterNode, audio::BiquadFilterOptions,
+         audio::DynamicsCompressorNode, audio::DynamicsCompressorOptions, audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
+         audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Bus, audio::sound::BusOptions, audio::sound::Voice,
+         audio::sound::Send, audio::sound::SendOptions, audio::sound::Emitter, audio::sound::EmitterOptions,
+         audio::sound::Snapshot, audio::sound::SnapshotOptions, audio::sound::GameParameter, audio::sound::CurvePoint,
+         std::collections::DynamicArray };
+
+export { mixerDropTests };
+
+// What a scene has beside its voice, each a bit.
+comptime int32 EFFECT = 1;       // a lowpass on its bus
+comptime int32 SEND = 2;         // a send of its bus into another
+comptime int32 KEY = 4;          // its bus keying a compressor on another
+comptime int32 SNAPSHOT = 8;     // a snapshot its bus turns on, of its bus and its send
+comptime int32 LEVELS = 16;      // its bus's level by a game parameter
+comptime int32 SOUND = 32;       // its sound's level and pitch by it
+comptime int32 PARAM = 64;       // its lowpass's frequency by it
+comptime int32 OWN = 128;        // its emitter's and its voice's own values of it
+comptime int32 METER = 256;      // a meter on its bus
+comptime int32 ALL = 511;
+
+fn string partNamed(int32 parts) {
+    if (parts == 0) { return "a voice alone"; }
+    if (parts == EFFECT) { return "an effect"; }
+    if (parts == SEND) { return "a send"; }
+    if (parts == KEY) { return "a key"; }
+    if (parts == SNAPSHOT) { return "a snapshot"; }
+    if (parts == LEVELS) { return "a bus's level by a game parameter"; }
+    if (parts == SOUND) { return "a sound's level and pitch by a game parameter"; }
+    if (parts == (EFFECT | PARAM)) { return "an effect's parameter by a game parameter"; }
+    if (parts == OWN) { return "an emitter's and a voice's own values"; }
+    if (parts == METER) { return "a meter"; }
+    return "all of them";
+}
+
+fn DynamicArray<CurvePoint> between(float32 low, float32 high) {
+    DynamicArray<CurvePoint> list = DynamicArray::<CurvePoint>.empty();
+    list.add(item: CurvePoint.of(at: -8, to: low));
+    list.add(item: CurvePoint.of(at: 8, to: high));
+    return list;
+}
+
+// A mixer of four voices over an offline context of 128 frames an update, both drawing from `memory`; or none.
+fn Optional<Mixer<OfflineAudioContext>> mixerOver(AudioMemory memory) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 4800, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 40;
+    o.connectionCapacity = 80;
+    o.backlogCapacity = 256;
+    o.bufferCapacity = 16;
+    o.eventCapacity = 128;
+    o.memory = memory;
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 4;
+    m.fadeCapacity = 4;
+    m.virtualCapacity = 16;
+    m.soundCapacity = 16;
+    m.busCapacity = 8;
+    m.memory = memory;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+fn void letGo(Mixer<OfflineAudioContext> mixer) {}
+
+// A mixer and its context over `memory`, with a tone looping at an emitter on a bus, and `parts` beside, updated ten times and dropped,
+// before what was made on it where `mixerFirst` says so, and after it where it does not.
+unsafe fn string playedAndDropped(AudioMemory memory, int32 parts, bool mixerFirst) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOver(memory: memory);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    BusOptions metered = BusOptions.make();
+    if ((parts & METER) != 0) { metered.meter = Optional::Some(value: MeterOptions.make()); }
+    Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: metered), why: why, what: "the bus");
+    Bus bus = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Bus> ro = busFrom(r: Bus.make(mixer: m, parent: master, options: BusOptions.make()), why: why, what: "the other bus");
+    Bus other = match (give ro) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rp = paramIn(mixer: m, at: 0, up: 0, down: 0, why: why);
+    GameParameter by = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Result<BiquadFilterNode, AudioError> rf = BiquadFilterNode.make(context: m.context(), options: BiquadFilterOptions.make());
+    BiquadFilterNode low = match (give rf) { case Ok(value: x): give x; case Err(error: e): { return "the lowpass was refused"; } };
+    DynamicsCompressorOptions keyed = DynamicsCompressorOptions.make();
+    keyed.key = true;
+    Result<DynamicsCompressorNode, AudioError> rc = DynamicsCompressorNode.make(context: m.context(), options: keyed);
+    DynamicsCompressorNode press = match (give rc) { case Ok(value: x): give x; case Err(error: e): { return "the compressor was refused"; } };
+    DynamicArray<Send> sends = DynamicArray::<Send>.empty();
+    if ((parts & EFFECT) != 0) { noted(why: why, r: bus.addEffect(node: low), what: "the lowpass"); }
+    if ((parts & SEND) != 0) {
+        Result<Send, AudioError> r = bus.addSend(to: other, options: SendOptions.make());
+        match (give r) { case Ok(value: x): sends.add(item: give x); case Err(error: e): { why = "the send was refused"; } };
+    }
+    if ((parts & KEY) != 0) {
+        noted(why: why, r: other.addEffect(node: press), what: "the compressor");
+        Result<Send, AudioError> r = bus.addKey(effect: press, on: other, options: SendOptions.make());
+        match (give r) { case Ok(value: x): sends.add(item: give x); case Err(error: e): { why = "the key was refused"; } };
+    }
+    Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: SnapshotOptions.make()), why: why, what: "the snapshot");
+    Snapshot fade = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    if ((parts & SNAPSHOT) != 0) {
+        noted(why: why, r: fade.setBus(bus: bus, decibels: -6), what: "its change of the bus");
+        noted(why: why, r: fade.setTrigger(bus: bus), what: "its trigger");
+        if (sends.length() > 0) { noted(why: why, r: fade.setSend(send: sends[0], decibels: -6), what: "its change of the send"); }
+    }
+    Optional<AudioBuffer> rt = toneBuffer();
+    AudioBuffer tone = match (give rt) { case Some(value: x): give x; case None: { return "the tone was refused"; } };
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    list.add(item: Variation.make(buffer: give tone, weight: 1));
+    SoundOptions o = SoundOptions.make();
+    o.loop = true;
+    o.placed = true;
+    Result<Sound, AudioError> madeSound = Sound.make(mixer: m, variations: list.view(), options: o);
+    Sound sound = match (give madeSound) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
+    noted(why: why, r: sound.setBus(bus: bus), what: "the sound's bus");
+    Result<Emitter, AudioError> madeAt = Emitter.make(mixer: m, options: EmitterOptions.make());
+    Emitter place = match (give madeAt) { case Ok(value: x): give x; case Err(error: e): { return "the emitter was refused"; } };
+    DynamicArray<CurvePoint> decibels = between(low: -6, high: 0);
+    DynamicArray<CurvePoint> cents = between(low: 0, high: 100);
+    DynamicArray<CurvePoint> hertz = between(low: 400, high: 6000);
+    if ((parts & LEVELS) != 0) { noted(why: why, r: bus.setGainCurve(parameter: by, points: decibels.view()), what: "the bus's curve"); }
+    if ((parts & SOUND) != 0) {
+        noted(why: why, r: sound.setGainCurve(parameter: by, points: decibels.view()), what: "the sound's level's curve");
+        noted(why: why, r: sound.setPitchCurve(parameter: by, points: cents.view()), what: "the sound's pitch's curve");
+    }
+    if ((parts & PARAM) != 0) {
+        AudioParam frequency = low.frequency();
+        noted(why: why, r: m.setParamCurve(param: frequency, parameter: by, points: hertz.view()), what: "the frequency's curve");
+    }
+    Voice v = playedFrom(r: m.playAt(sound: sound, emitter: place), why: why);
+    if ((parts & OWN) != 0) {
+        noted(why: why, r: place.setParameter(parameter: by, value: 2), what: "the emitter's own value");
+        noted(why: why, r: m.setParameter(voice: v, parameter: by, value: 3), what: "the voice's own value");
+    }
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    int32 u = 0;
+    while (u < 10) {
+        if (u == 4) { noted(why: why, r: by.setValue(value: 5), what: "5"); }
+        m.update();
+        u = u + 1;
+    }
+    if (mixerFirst) {
+        letGo(mixer: give m);
+        return why;
+    }
+    return why;
+}
+
+// Each part alone and all of them, dropped both ways round: nothing left drawn.
+unsafe fn string givesAllBack(bool mixerFirst) {
+    InlineArray<int32>#(11) scenes = [0; (11)];
+    scenes[1] = EFFECT;
+    scenes[2] = SEND;
+    scenes[3] = KEY;
+    scenes[4] = SNAPSHOT;
+    scenes[5] = LEVELS;
+    scenes[6] = SOUND;
+    scenes[7] = EFFECT | PARAM;
+    scenes[8] = OWN;
+    scenes[9] = METER;
+    scenes[10] = ALL;
+    isize i = 0;
+    while (i < 11) {
+        InlineArray<int64>#(4) cells = [0; (4)];
+        cells[3] = -1;
+        UnsafePtr<int64> cp = addr(of: cells[0]);
+        string what = partNamed(parts: scenes[i]);
+        string why = playedAndDropped(memory: countedIn(cells: cp), parts: scenes[i], mixerFirst: mixerFirst);
+        if (!why.isEmpty()) { return "with " + what + ": " + why; }
+        int64 made = cells[2];
+        if (made == 0) { return "with " + what + ", the mixer drew nothing from its memory"; }
+        int64 blocks = cells[0];
+        int64 bytes = cells[1];
+        if (blocks != 0 || bytes != 0) { return "with " + what + ", ${blocks} blocks and ${bytes} bytes were left drawn, where none were due"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+unsafe fn void mixerDropTests(ref Tally t) {
+    t.verdict(name: "mixer drop: after all that was made on it, it gives back all it drew, whatever it was wired with", why: givesAllBack(mixerFirst: false));
+    t.verdict(name: "mixer drop: before what was made on it, all it drew is given back once the last of that goes", why: givesAllBack(mixerFirst: true));
+}

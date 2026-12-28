@@ -5,6 +5,10 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Fixed: a mixer with a parameter set by `Mixer.setParamCurve` was never freed, nor was its context, however both were
+  dropped, so a program that made such a mixer again and again ran out of memory (2026-12-28). Held by two `mixer drop`
+  cases, over all that a mixer can be wired with.
+
 - A voice's speed as a game parameter (AUD-30's second part, step 6e's second part, decision 133, 2026-12-28):
   `Emitter.setVelocity(x:, y:, z:)`, `Mixer.setListenerVelocity(x:, y:, z:)`, what each was set to, and
   `ParameterType`'s `Speed` and `SpeedAbsolute`, new.

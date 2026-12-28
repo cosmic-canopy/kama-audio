@@ -91,6 +91,7 @@ import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::
          audio::AudioListener, audio::distanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Vantage,
          audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::GLIDE, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Curve, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
+         audio::mix::DrivenParams,
          audio::mix::finite, audio::mix::countable, audio::mix::inRange, audio::rt::SlotTable, audio::rt::CapacityError,
          audio::rt::slotOf, audio::graph::NodeHold, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
          Bus, BusOptions, Emitter, GameParameter, CurvePoint, std::collections::ConstView,
@@ -1142,6 +1143,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                                                        // any (decision 133), and none, for the rest
     OwnValues noValues;
     Snapshots snapshots;                               // its snapshots, each until dropped and faded out (decision 133)
+    DrivenParams driven;                               // the nodes' parameters its game parameters' curves set (decision 133)
     InlineArray<float32>#(12) heardFrom = [0; (12)];   // the listener as last set: position, forward and up (decision 110),
                                                        // and its velocity, which moves nothing (decision 133)
     int64 heardMoves = 0;                              // how often it was set elsewhere, turned or going another way
@@ -1267,6 +1269,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.ownValues = DynamicArray::<VoiceValues, AudioMemory>.withAllocator(allocator: options.memory);
         this.noValues = OwnValues.make(memory: options.memory);
         this.snapshots = Snapshots.make(memory: options.memory);
+        this.driven = DrivenParams.make(memory: options.memory);
         // Its record of the listener starts where the context's is.
         isize i = 0;
         while (i < 9) {
@@ -1377,12 +1380,15 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         if (this.sounds.anyGone()) { this.cutGone(); }
     }
 
-    // The game parameters on their way moved, and each level whose curves read one that did worked again (decision
-    // 133): a gain that moved is a change of the mix, by which the voices are weighed next.
+    // The game parameters on their way moved, and each level and each node's parameter whose curves read one that did
+    // worked again (decision 133): a gain that moved is a change of the mix, by which the voices are weighed next.
     private unsafe fn void driveLevels() {
-        bool driven = this.sounds.parameters().drive(frame: this.frameNow(), rate: this.held.sampleRate());
+        if (this.driven.stirs()) { this.sounds.parameters().stir(); }
+        bool visits = this.sounds.parameters().stirs();
+        bool louder = this.sounds.parameters().drive(frame: this.frameNow(), rate: this.held.sampleRate());
         this.workedCount = this.workedCount + this.sounds.parameters().visited();
-        if (driven) { this.sounds.mixChanged(); }
+        if (louder) { this.sounds.mixChanged(); }
+        if (visits) { this.workedCount = this.workedCount + this.driven.drive(); }
     }
 
     // The snapshots turned on and off (decision 133), once the frame's plays have started, so a voice turns one on in
@@ -2164,8 +2170,10 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         if (!node.within(other: here)) { return Result::Err(error: AudioError::InvalidAccess); }
         Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.sounds.where(), points: points, voices: false);
         Curve curve = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
-        return this.sounds.parameters().drivesParam(context: here, node: node.id(), index: NodeHold::indexOf(param: param),
-                                                    least: param.minValue(), most: param.maxValue(), curve: give curve);
+        Result<Unit, AudioError> took = this.driven.drives(context: here, node: node.id(), index: NodeHold::indexOf(param: param),
+                                                           least: param.minValue(), most: param.maxValue(), curve: give curve);
+        if (took.isOk()) { this.sounds.parameters().stir(); }
+        return took;
     }
 
     // Sets `voice`'s own value of `parameter` (decision 133), one past its range the end it is past, which its sound's

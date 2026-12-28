@@ -5,10 +5,14 @@
 // - **Its curves come to the parameter's value itself,** in its own unit, their sum clamped to its nominal range. The first
 //   update sets it there at once, as `setValue` does, and each after it glides there from now, over 10 ms or over the
 //   parameter's own smoothing time where that is longer.
+// - **A mixer holds its list, `DrivenParams`, and not its state,** as it holds its snapshots: a curve keeps its game
+//   parameter, which keeps the state, so a list the state held would keep the state, the mixer's memory and its context
+//   for good.
 
-import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, Curve, Curves, GLIDE };
+import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, Curve, Curves, GLIDE, roomForOne,
+         std::collections::DynamicArray };
 
-export { DrivenParam };
+export { DrivenParams };
 
 type resource DrivenParam {
     NodeHold context;         // a node of its context no handle counts, the destination, through which its own is reached
@@ -86,4 +90,75 @@ type resource DrivenParam {
 
     // How many rows its context has given back, all told (`NodeHold.givenBack`).
     public const fn int64 givenBack() { return this.context.givenBack(); }
+}
+
+type resource DrivenParams {
+    AudioMemory memory;
+    DynamicArray<DrivenParam, AudioMemory> params;   // each once
+    int64 returned = 0;      // the rows their context had given back when an update last looked for one whose node is gone
+    bool owes = false;       // whether one had no room at the last update that visited them
+
+    public ctor make(AudioMemory memory) {
+        this.params = DynamicArray::<DrivenParam, AudioMemory>.withAllocator(allocator: memory);
+        this.memory = memory;
+    }
+
+    // `curve` sets parameter `index` of the node `node` names in `context`'s context, whose nominal range is `[least,
+    // most]`, in place of its parameter's one before, an empty one taking that out: `OutOfMemory` with no room,
+    // changing nothing. Heard from the next update that visits it.
+    public unsafe fn Result<Unit, AudioError> drives(ref NodeHold context, int64 node, int32 index, float32 least, float32 most, Curve curve) {
+        isize at = 0;
+        while (at < this.params.length() && !this.params[at].names(node: node, index: index)) { at = at + 1; }
+        if (!curve.isEmpty()) {
+            if (at == this.params.length()) {
+                DrivenParam fresh = DrivenParam.make(context: copy context, node: node, index: index, least: least, most: most,
+                                                     memory: this.memory);
+                match (fresh.roomForCurve(parameter: curve.parameter(), memory: this.memory)) {
+                    case Ok(value: u): {}
+                    case Err(error: e): { return Result::Err(error: e); }
+                };
+                match (roomForOne(list: this.params, memory: this.memory)) {
+                    case Ok(value: u): {}
+                    case Err(error: e): { return Result::Err(error: e); }
+                };
+                this.params.add(item: give fresh);
+            } else {
+                match (this.params[at].roomForCurve(parameter: curve.parameter(), memory: this.memory)) {
+                    case Ok(value: u): {}
+                    case Err(error: e): { return Result::Err(error: e); }
+                };
+            }
+        } else if (at == this.params.length()) {
+            return Result::Ok(value: Unit::Unit);
+        }
+        if (!this.params[at].setCurve(curve: give curve)) { DrivenParam old = this.params.remove(index: at); }
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Whether an update has work here though no game parameter moved: one owed its value, or, once its context has
+    // given a row back, a node perhaps gone.
+    public fn bool stirs() {
+        bool looks = this.params.length() > 0 && this.params[0].givenBack() != this.returned;
+        if (looks) { this.returned = this.params[0].givenBack(); }
+        return looks || this.owes;
+    }
+
+    // An update visits them, its game parameters moved: each whose curves moved is sent there, and one whose node is
+    // gone let go. How many it visited, and the curves it read.
+    public fn int64 drive() {
+        this.owes = false;
+        int64 seen = 0;
+        isize i = 0;
+        while (i < this.params.length()) {
+            seen = seen + 1;
+            if (this.params[i].drive()) {
+                seen = seen + this.params[i].curvesRead();
+                if (this.params[i].owes()) { this.owes = true; }
+                i = i + 1;
+            } else {
+                DrivenParam old = this.params.remove(index: i);
+            }
+        }
+        return seen;
+    }
 }

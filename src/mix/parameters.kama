@@ -11,11 +11,11 @@
 //   there and how the stretch after it bends, and **`Curves`** those of one thing they change, which holds them: a
 //   level, or a sound's level or pitch.
 // - **`Parameters`** is what a mixer keeps of both, in its shared state: each parameter and each level curves drive,
-//   weakly, so it keeps neither, and each of a node's parameters they set (`DrivenParam`). `drive` moves the parameters
-//   and reads the curves of those that moved, before the voices are weighed; the snapshots then send each level whose
-//   curves moved its way (`Snapshots.turn`). With none set or on its way, an update visits none.
+//   weakly, so it keeps neither. `drive` moves the parameters and reads the curves of those that moved, before the
+//   voices are weighed; the snapshots then send each level whose curves moved its way (`Snapshots.turn`). With none set
+//   or on its way, an update visits none. A node's parameters they set are the mixer's own (`DrivenParams`).
 
-import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, MixLevel, DrivenParam, Sense, senses, Vantage, roomForOne, std::memory::Shared, std::memory::Weak,
+import { audio::AudioError, audio::AudioMemory, MixerState, MixLevel, Sense, senses, Vantage, roomForOne, std::memory::Shared, std::memory::Weak,
          std::collections::DynamicArray, std::collections::FixedArray, std::math::floor };
 
 export { ParameterState, Labels, Line, OwnValue, OwnValues, Curve, Curves, Sum, Parameters, whole };
@@ -455,8 +455,6 @@ type resource Parameters {
     AudioMemory memory;
     DynamicArray<Weak<ParameterState, AudioMemory>, AudioMemory> list;
     DynamicArray<Weak<MixLevel, AudioMemory>, AudioMemory> levels;   // those with curves, each once
-    DynamicArray<DrivenParam, AudioMemory> params;   // the nodes' parameters with curves, each once
-    int64 returned = 0;      // the rows their context had given back when the last update looked for one whose node is gone
     bool stirred = false;    // whether one was set, dropped or on its way, or a level's curves set or its level dropped,
                              // since the last update's end
     bool pending = false;    // whether a level's curves moved it since it was sent
@@ -465,7 +463,6 @@ type resource Parameters {
     public ctor make(AudioMemory memory) {
         this.list = DynamicArray::<Weak<ParameterState, AudioMemory>, AudioMemory>.withAllocator(allocator: memory);
         this.levels = DynamicArray::<Weak<MixLevel, AudioMemory>, AudioMemory>.withAllocator(allocator: memory);
-        this.params = DynamicArray::<DrivenParam, AudioMemory>.withAllocator(allocator: memory);
         this.memory = memory;
     }
 
@@ -503,49 +500,13 @@ type resource Parameters {
         return Result::Ok(value: Unit::Unit);
     }
 
-    // `curve` sets parameter `index` of the node `node` names in `context`'s context, whose nominal range is `[least,
-    // most]`, in place of its parameter's one before, an empty one taking that out: `OutOfMemory` with no room,
-    // changing nothing. Heard from the next update.
-    public unsafe fn Result<Unit, AudioError> drivesParam(ref NodeHold context, int64 node, int32 index, float32 least, float32 most, Curve curve) {
-        isize at = 0;
-        while (at < this.params.length() && !this.params[at].names(node: node, index: index)) { at = at + 1; }
-        if (!curve.isEmpty()) {
-            if (at == this.params.length()) {
-                DrivenParam fresh = DrivenParam.make(context: copy context, node: node, index: index, least: least, most: most,
-                                                     memory: this.memory);
-                match (fresh.roomForCurve(parameter: curve.parameter(), memory: this.memory)) {
-                    case Ok(value: u): {}
-                    case Err(error: e): { return Result::Err(error: e); }
-                };
-                match (roomForOne(list: this.params, memory: this.memory)) {
-                    case Ok(value: u): {}
-                    case Err(error: e): { return Result::Err(error: e); }
-                };
-                this.params.add(item: give fresh);
-            } else {
-                match (this.params[at].roomForCurve(parameter: curve.parameter(), memory: this.memory)) {
-                    case Ok(value: u): {}
-                    case Err(error: e): { return Result::Err(error: e); }
-                };
-            }
-        } else if (at == this.params.length()) {
-            return Result::Ok(value: Unit::Unit);
-        }
-        if (!this.params[at].setCurve(curve: give curve)) { DrivenParam old = this.params.remove(index: at); }
-        this.stirred = true;
-        return Result::Ok(value: Unit::Unit);
-    }
+    // Whether the next update visits them.
+    public const fn bool stirs() { return this.stirred; }
 
     // An update at `frame` of a clock of `rate` Hz moves each parameter on its way and reads each level's curves of
-    // those that moved: whether any level's gain moved. One dropped is let go, and a level no curve drives. Each node's
-    // parameter whose curves moved is sent there, and one whose node is gone let go, once its context has given back a
-    // row.
+    // those that moved: whether any level's gain moved. One dropped is let go, and a level no curve drives.
     public unsafe fn bool drive(int64 frame, float32 rate) {
         this.seen = 0;
-        if (this.params.length() > 0 && this.params[0].givenBack() != this.returned) {
-            this.returned = this.params[0].givenBack();
-            this.stirred = true;
-        }
         if (!this.stirred) { return false; }
         this.stirred = false;
         isize i = 0;
@@ -578,17 +539,6 @@ type resource Parameters {
                 case None: {}
             };
             if (drops) { Weak<MixLevel, AudioMemory> old = this.levels.remove(index: i); } else { i = i + 1; }
-        }
-        i = 0;
-        while (i < this.params.length()) {
-            this.seen = this.seen + 1;
-            if (this.params[i].drive()) {
-                this.seen = this.seen + this.params[i].curvesRead();
-                if (this.params[i].owes()) { this.stirred = true; }
-                i = i + 1;
-            } else {
-                DrivenParam old = this.params.remove(index: i);
-            }
         }
         return moved;
     }

@@ -1767,6 +1767,15 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **6d5's and 6e2's gate on this Mac** (`0683c33`), in four parts at once, 28 min: every step and every one of
          the 1,458 lines of step 5e's, 197 new; two warnings, sfx's times, its render 6.97 ms natively at a load of 13
          to 20 and 1.25 run alone after, under its record.
+       - **CI on `3a3e0b8`** (run 52250106927): Windows and macOS green, macOS's first whole run on this week's work, in
+         110 minutes; Linux red on sfx's instructions alone, 1,176 a second over their record, which is 6e2, and the
+         record now (`9d1fd69`).
+       - **A leak found by 6f and fixed apart, red first:** a mixer with a parameter set by `setParamCurve` was never
+         freed, nor its context, since 6d3. The state its parts share held the list of those parameters, each with its
+         curve, a curve holds its game parameter, and that holds the state. sfx, which renders its scene many times
+         over, ran out of memory on wasm. The list is the `Mixer`'s own now, as its snapshots are. Two `mixer drop`
+         cases hold a mixer to giving back all it drew, wired eleven ways, whichever goes first. 15 mutations, all
+         caught.
        - **Next:**
          1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6f, sfx's
             uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters, Built-in parameters and

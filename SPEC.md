@@ -3956,14 +3956,15 @@ effect's.
   the program dropped goes on to the value last set and stays there. A curve is held by the bus or the send it drives
   and goes with it.
 - **Its memory is the mixer's** (decision 36): a block for its state, one for its labels where it has any, each its text
-  and 4 bytes, and one for a curve's points; the bus's or the
-  send's level's, a snapshot's own (§ Snapshots); its list of curves and the mixer's lists of the parameters and of the
-  levels they drive, each a block for four, then one of twice as many as it fills each. A sound's curves of its level,
-  those of its pitch, and an emitter's own values are such lists too, each drawn at its first set. The voices' own are
-  one list of the mixer's, of those that hold any, so a voice that holds none costs the mixer its place in it alone, 4
-  bytes. An own value holds no parameter, so one the program and every curve let go goes. An effect's driven parameters
-  are one list of the mixer's, with a list of its curves each. An update draws none. Of the
-  graph it takes no row and no connection, and of the pool of events one for a level once it has been changed.
+  and 4 bytes, and one for a curve's points; the bus's or the send's level's, a snapshot's own (§ Snapshots); its list
+  of curves and the mixer's lists of the parameters and of the levels they drive, each a block for four, then one of
+  twice as many as it fills each. A sound's curves of its level, those of its pitch, and an emitter's own values are
+  such lists too, each drawn at its first set. The voices' own are one list of the mixer's, of those that hold any, so a
+  voice that holds none costs the mixer its place in it alone, 4 bytes. An own value holds no parameter, so one the
+  program and every curve let go goes. An effect's driven parameters are one list of the mixer's, with a list of its
+  curves each, which the `Mixer` holds and not the state its parts share: a curve holds its parameter, which holds that
+  state, so a list there would keep the mixer's memory and its context for good. An update draws none. Of the graph it
+  takes no row and no connection, and of the pool of events one for a level once it has been changed.
 - **Its refusals change nothing:** a range, a value or a speed not finite, a minimum above the maximum, an initial value
   outside them, one of the three not whole of a discrete one, a speed below 0, a point not finite, one whose `at` is
   below the one's before it or one whose `bend` is outside -1 to 1, `Range`; a label empty or there twice,
@@ -4495,6 +4496,13 @@ to, worked apart in float64:
   row back, and none at rest;
 - and a storm's distance over the lowpass's frequency and the compressor's threshold is held to the scene by hand and to
   the golden `param-curves`.
+
+`tests/src/mixer_drop_tests.kama`, the two `mixer drop` cases, what a mixer gives back. Each plays a voice on a mixer
+wired eleven ways, a voice alone, then with an effect, a send, a key, a snapshot, a bus's level, a sound's and an
+effect's parameter by curves, own values, a meter, and all of them, the context and the mixer drawing from one counted
+memory: nothing is left drawn once the mixer and its context go, whichever of it and what was made on it goes first.
+Both were red on the package as 6d3 left it, whose mixer an effect's curve kept, 341,129 B of it, and pass since
+(§ Proved by mutation).
 
 `tests/src/parameter_data_tests.kama`, the `param-data` cases, nine of them, whole numbers, labels and records. Eight
 were red against a stub that took no record and rounded nothing, the ninth, the curves' own data, proved by mutation
@@ -9556,3 +9564,19 @@ What they changed:
 - **The parameter** (10): either type the other's, on the way in or out; either not one the mixer works out; and either
   end of its range another.
 - **What is refused** (6): each part of either velocity not asked.
+
+### A mixer freed whatever drives an effect (2026-12-28)
+
+The two `mixer drop` cases (`tests/src/mixer_drop_tests.kama`) were red on the package as step 6d3 left it, each at the
+effect's parameter alone: 52 blocks and 341,129 B left drawn, the mixer's and its context's. The list of the parameters
+curves drive is now the `Mixer`'s (`DrivenParams`, `src/mix/driven.kama`), and not of the state its curves keep.
+
+**15 mutations of the move: 15 caught** (`.scratch/6ffix/`, as step 6c's), by the `param-curves` cases, whose counts of
+what an update visits were left as they were.
+
+What they changed:
+- **Whether an update visits them** (9): one whose node is gone never looked for, or at every update; one owed its value
+  not said, not asked, or for good; always visited, or never; asked once the game parameters were at rest again; and
+  read before the game parameters moved.
+- **What reaches the update** (3): a curve set, or what the list has to do, not passed on; and its visits uncounted.
+- **The list** (3): one whose node is gone kept; a second curve beside the first; and its place not asked for.

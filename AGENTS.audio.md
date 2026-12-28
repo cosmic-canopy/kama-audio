@@ -8588,6 +8588,26 @@ Those questions stay in kyoten's `audio.md`.
          would else hold every one of them, and its place among the mixer's, for good;
        - *its last handle dropped, it fades out,* as nothing could ever stop it again, and the mixer lets it go once it
          has.
+     - **What 6d's layout settles** (2026-12-27), each inside those answers and RESEARCH.md § 24.11's peers:
+       - *a curve lives on what it changes,* a bus, a send, a sound or an effect's parameter, one a parameter there, as
+         FMOD's automation and Wwise's curves do, and it holds the parameter it reads. A level's is in dB, as a
+         snapshot's change is, a pitch's in cents, as `SoundOptions.randomPitch` is, and an effect's parameter's in that
+         parameter's own unit. Several on one level add in dB, Unreal's rule, and on one pitch in cents;
+       - *a bus's and a send's curves go into the gain their snapshots' changes do,* summed in dB, so `Bus.gain()` stays
+         what the program set and one gain has one writer. A change of it glides 10 ms, as a snapshot's does, and a bus
+         or a send made since the last update is heard there from its first frame. The program's own level times the
+         curves' was turned down: a level the program glides would be cut by each frame's value;
+       - *a value set is clamped to its range,* FMOD's rule, and moves there at a seek speed in units a second, one up
+         and one down, 0 for at once by default; `jumpTo` passes it, FMOD's `ignoreseekspeed`. It is a straight line
+         from where the value had reached, worked at each update from the context's frame, so it is the same however the
+         updates fall;
+       - *a voice's value over its emitter's over the mixer's,* each moving at the parameter's speeds; the first set on
+         an emitter or a voice is taken at once, there being nothing of its own to move from;
+       - *a discrete parameter's value is a whole number, and a labelled one's has names,* which a record sets it by; a
+         program sets either by number, as its own enum casts to one;
+       - *open, asked 2026-12-27:* what joins two points, straight or bent by an amount a stretch (recommended),
+         straight alone, or a fixed list of shapes. Straight stretches are built first, since each of the three has
+         them.
 
 ## Where the truth is
 

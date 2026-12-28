@@ -343,8 +343,17 @@ kyoten's fps example (KYR-65).
      - **6d. game parameters:** a named value, the mixer's, an emitter's or a voice's, a voice's over its emitter's
        over the mixer's; curves mapping it to a bus's level, a send's level, a sound's level and pitch and an effect's
        parameter, worked at each update before the voices are weighed, with a seek speed; continuous, discrete and
-       labelled. Its curves, its kinds and its place in a sound's record laid out when it comes. FEATURES: Game
-       parameters.
+       labelled. FEATURES: Game parameters. *Laid out 2026-12-27* (decision 133), in four parts, each test-first; what
+       joins two points of a curve is asked, and each part holds straight stretches, which every answer keeps:
+       - **6d1. a mixer's parameter, and a bus's and a send's level by it:** `audio::sound::GameParameter`, its range,
+         its value and its seek speeds; `Bus.setGainCurve` and `Send.setLevelCurve`, their dB added to the snapshots'
+         in the same gain, worked before the voices are weighed.
+       - **6d2. a sound's level and pitch, and an emitter's and a voice's values:** `Sound.setGainCurve` and
+         `setPitchCurve`, each voice read at its own value, else its emitter's, else the mixer's, from its first frame,
+         and a virtual voice's clock at the pitch it would have.
+       - **6d3. an effect's parameter:** a curve on any `AudioParam` of the mixer's context, in the parameter's own
+         unit.
+       - **6d4. kinds and records:** whole numbers, labels, and a sound's curves and a parameter as data.
      - **6e. built-in parameters:** distance, direction, elevation and speed, each a voice's, worked at each update by
        FMOD's definitions in Web Audio's frame and read by a game parameter's curves; how an emitter and the listener
        get a velocity asked first, FMOD's set by the game against Godot's, Unity's and Unreal's worked from their

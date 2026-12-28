@@ -803,7 +803,7 @@ unsafe fn string changesAreBounded() {
 // send after the level. The program's level reads as it set it.
 unsafe fn string afterTheLevel() {
     string why = "";
-    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 256, voices: 8);
+    Optional<Mixer<OfflineAudioContext>> rm = mixerFor(memory: AudioMemory.global(), frames: 1024, events: 256, voices: 8, buses: 8);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
     Bus master = m.master();
     Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "M");
@@ -833,7 +833,7 @@ unsafe fn string afterTheLevel() {
     Voice v = playedFrom(r: m.play(sound: onM), why: why);
     noted(why: why, r: music.setGain(gain: 0.4), what: "M's level of 0.4");
     if (!why.isEmpty()) { return why; }
-    mixerUpdates(mixer: m, count: FRAMES / 128);
+    mixerUpdates(mixer: m, count: 8);
     float32 set = music.gain();
     float32 sent = post.level();
     if (set != 0.4 || sent != 0.25) { return "M's level read ${set} and its send's ${sent}, where 0.4 and 0.25 were set"; }

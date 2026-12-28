@@ -297,11 +297,11 @@ unsafe fn Optional<AudioBuffer> busInputOf(int32 channels, ref string why) {
 unsafe fn float32 peakOf(ref AudioBuffer b, int32 channel) {
     float32 most = 0;
     int64 at = 0;
-    while (at < LENGTH) {
+    while (at < b.length()) {
         InlineArray<float32>#(256) slice = [0.0; (256)];
         if (!sliceOf(b: b, channel: channel, at: at, into: slice)) { return -1; }
         isize i = 0;
-        while (i < 256) {
+        while (i < 256 && at + cast<int64>(i) < b.length()) {
             float32 v = slice[i] < 0 ? -slice[i] : slice[i];
             if (v > most) { most = v; }
             i = i + 1;
@@ -311,22 +311,27 @@ unsafe fn float32 peakOf(ref AudioBuffer b, int32 channel) {
     return most;
 }
 
-// "" when `got` holds `want`'s every sample of its first `channels` channels over LENGTH frames to the bit, each channel
+// "" when `got` holds `want`'s every sample of its first `channels` channels to the bit, over all its frames, each channel
 // heard, or the first that differs; `want` is the reference, such as the lower tier wired by hand.
 unsafe fn string sameBits(ref AudioBuffer want, ref AudioBuffer got, int32 channels, const ref string what) {
+    if (want.length() != got.length()) {
+        int64 due = want.length();
+        int64 held = got.length();
+        return "${what}: ${held} frames were rendered, where the reference has ${due}";
+    }
     int32 ch = 0;
     while (ch < channels) {
         float32 peak = peakOf(b: want, channel: ch);
         if (!(peak > 0.01)) { return "${what}: the reference peaked at ${peak} in channel ${ch}, where a sound was due"; }
         int64 at = 0;
-        while (at < LENGTH) {
+        while (at < want.length()) {
             InlineArray<float32>#(256) a = [0.0; (256)];
             InlineArray<float32>#(256) b = [0.0; (256)];
             if (!sliceOf(b: want, channel: ch, at: at, into: a) || !sliceOf(b: got, channel: ch, at: at, into: b)) {
                 return "${what}: a render refused a copy at frame ${at}";
             }
             isize i = 0;
-            while (i < 256) {
+            while (i < 256 && at + cast<int64>(i) < want.length()) {
                 if (bitcast<uint32>(a[i]) != bitcast<uint32>(b[i])) {
                     int64 frame = at + cast<int64>(i);
                     float32 x = a[i];

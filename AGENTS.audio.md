@@ -1701,6 +1701,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
            with a value or without.
          - *its costs:* about 41 B of the mixer's memory for each voice it may keep, sfx's mixer 21,056 B more natively
            and 21,440 on wasm32; sfx's web code 1,965 B more on its page build and 2,290 isolated, the loop's none.
+       - **A comparison to the bit that heard a quarter,** found by two of 6d3's faults getting through: `sameBits`, the
+         bus effects' cases', compared the first 1,024 frames of any render, and 6d2's random voices run for 4,096. It
+         compares all of both now and refuses two lengths. 6d2's voices matched to their end as they were.
        - **Next:**
          1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d3, a
             curve on an effect's parameter, then 6d4; 6e, built-in parameters, how an

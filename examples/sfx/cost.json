@@ -1079,6 +1079,20 @@
           25047254
         ],
         "why": "6e2's speeds: an emitter's and the listener's velocities, looked at as a play is made and an update runs (AUD-30's step 6e2, decision 133), 1,176 a second, CI's count on 3a3e0b8"
+      },
+      {
+        "date": "2026-12-28",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          58805848,
+          58805848,
+          58805848
+        ],
+        "why": "CI's Linux job on 70fcf62 (run 52351159052). AUD-30's second part, step 6f, sfx's uses of the mix (decision 133): two compressors more, the shots' key on the steps and the squeeze under the shots, whose kernels and libm calls are most of the rise, counted by function in a container on aarch64, 24,788,046 a second before and 60,796,052 with them; the meter, the snapshot, the curves' moves and the filter's moving coefficients the rest."
       }
     ]
   }

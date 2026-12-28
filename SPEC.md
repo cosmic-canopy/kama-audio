@@ -6564,7 +6564,8 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     scene's render's instructions a second of audio, held to the record on its toolchain as the loop's are, and
     required on CI's Linux job; recorded on 2026-12-19 from that job (x86_64, clang 21.1.8, glibc 2.43, Valgrind
     3.26.0): 79,299,500 instructions a second of audio, its 3 runs the same to the instruction, about 4.6 times the
-    loop's;
+    loop's; and 58,805,848 since step 6f (2026-12-28), about three quarters of them its three compressors',
+    by function on aarch64;
   - `tools/update-loop-cost.sh --example sfx <memory|times|instructions> "<why>"` writes the record. The tool's
     `--example` is held to 10 crafted cases, the gate's leg to 4 runs of a fake `valgrind` handed sfx, and `sfx count`
     to 6 cases natively; the player refuses `cost` and `count` by name.

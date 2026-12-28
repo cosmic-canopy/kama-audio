@@ -1811,10 +1811,11 @@ natively. What it built is SPEC.md; how, session by session, follows.
          0.063, 0.149 and 0.315, unmoved.
        - **CI on `9d1fd69`** (run 52336723223): Linux and Windows green, sfx's record holding; macOS never ran, GitHub
          having no runner for it.
+       - **CI on `70fcf62`** (run 52351159052): Windows green; Linux red on sfx's instructions alone, 58,805,848 a
+         second where 6e2 took 25,047,254, which 6f's two compressors mostly are, and the record now; macOS still
+         running when the record was pushed, which ended it.
        - **Next:**
-         1. **CI's count of sfx's instructions on 6f's commit:** Linux is due red on that record alone, at about 2.45
-            times its last. Record it from the job's annotation with that reason. Anything else red is fixed first.
-         2. **AUD-30's second part, step 7, the rest of spatial sound** (ROADMAP_DETAIL.md § AUD-30): cones; air
+         1. **AUD-30's second part, step 7, the rest of spatial sound** (ROADMAP_DETAIL.md § AUD-30): cones; air
             absorption, a lowpass by distance on step 5's biquad; Doppler, `playbackRate` and `detune` a-rate, reading
             the velocities 6e2 set; head-relative sounds; occlusion and transmission as filters the program sets; the
             inverse and exponential models held at `maxDistance`, and a distance curve; and several listeners. It is

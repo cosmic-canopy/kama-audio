@@ -1834,10 +1834,19 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *KAUD-21 is fixed on the pin* (KR-528), so the examples' `FILES` groups and the gate's selects are gone, and
            `packsNone` is held to crafted instances, seen red with its refusal taken out. KAUD-31 filed; KAUD-28 fixed
            past the pin.
-         - *Its costs:* the web code 1,495 B more on the loop's page build, 185,209, 1,533 with no WAV, 183,580, and
-           1,060 isolated, 122,462; sfx's 2,499 more on its page build, 259,263, and 828 isolated, 197,558. Isolated, where
-           the two causes were told apart, the port is 132 B of the loop's and 224 of sfx's and the compiler the rest. The
-           memory is unmoved to the byte.
+         - *Its costs:* the web code 1,604 B more on the loop's page build, 185,318, 1,684 with no WAV, 183,731, and
+           1,198 isolated, 122,600; sfx's 2,477 more on its page build, 259,241, and 667 isolated, 197,397. Isolated, where
+           the two causes were told apart, the port was 132 B of the loop's and 224 of sfx's and the compiler the rest. The
+           memory is unmoved to the byte. On CI's Linux the loop's render takes 375 instructions a second more, 1,535,451,
+           and sfx's 32,721 more, 58,838,569, 0.02 and 0.06 %.
+         - *CI on `c052e4b`* (run 52395545000): Linux and Windows red on those records alone, macOS with no runner. The
+           web sizes had been measured, and this Mac's gate started, before the long lines of three source files were
+           rewrapped, so neither saw the tree as committed. The wasm is the same size uncompressed, 329,308 B isolated:
+           only the line numbers its traps name moved, which compress up to 161 B apart. Undone in a clone, the rewrap gives
+           the first record to the byte. **A record is measured on the tree as committed, after the last edit of a source
+           file, a comment or a line break too.**
+         - *What CI's Windows runner says each run,* and the gate skips, since it has no sound output: the examples' `play`
+           is refused with the words for a wrong option. A program on such a machine cannot tell the two apart: AUD-56.
          - *Its times:* the old tree on 0.9.1136 and this one on 0.9.1232 and 0.9.1377, run in turns so each saw the same
            load, take the same: sfx's render 2.945, 2.950 and 2.958 ms of one core a second of audio natively, the medians
            of 15, the loop's 0.064, 0.065 and 0.063, and sfx's on wasm 3.37 and 3.36 (not measured on 0.9.1377). So what

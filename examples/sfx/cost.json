@@ -1093,6 +1093,20 @@
           58805848
         ],
         "why": "CI's Linux job on 70fcf62 (run 52351159052). AUD-30's second part, step 6f, sfx's uses of the mix (decision 133): two compressors more, the shots' key on the steps and the squeeze under the shots, whose kernels and libm calls are most of the rise, counted by function in a container on aarch64, 24,788,046 a second before and 60,796,052 with them; the meter, the snapshot, the curves' moves and the filter's moving coefficients the rest."
+      },
+      {
+        "date": "2026-12-28",
+        "kama": "0.9.1232+g94f35abb",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          58838569,
+          58838569,
+          58838569
+        ],
+        "why": "CI's Linux job on c052e4b (run 52395545000). The move from kama 0.9.1136 to 0.9.1232, kyoten's, with the port it needed: read-only reads through a named accessor, and each buffer held in a type that cannot be copied (KAMA_GAPS.md KAUD-22); not told apart. The scene and its golden are unchanged."
       }
     ]
   }

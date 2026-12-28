@@ -13,7 +13,7 @@ the loop's golden. Under it: the command ring and its backlog, the slot table, t
 over the program's memory, `update()`, the engine's declared block, the start on the first gesture, a device's events
 with their cause, and natively the band-limited conversion to the device's rate. On it, the upper tier, `audio::sound`,
 plays a game's sounds (`examples/sfx`): voices with limits and virtual voices, buses with effects, sends and keys,
-snapshots, game parameters, and emitters around a listener. What each is, exactly, follows. Not published.
+snapshots, game parameters, and emitters around a listener. What each is, exactly, follows.
 
 ## The modules
 

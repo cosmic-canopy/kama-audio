@@ -3,7 +3,7 @@
 An audio library for [kama](https://kama-lang.org), on the browser's Web Audio and the same API natively: playback,
 mixing, effects and spatial sound. It names no engine, so a tool, an editor, a product or a game can use it.
 
-**Status (0.1.0, not yet published):** two tiers.
+**Status (0.1.0):** two tiers.
 - **`audio`, Web Audio's graph under Web Audio's names:** an `AudioContext` on a device and an `OfflineAudioContext`
   that renders to a buffer; gain, constant, buffer-source, panner, stereo-panner, biquad-filter and
   dynamics-compressor nodes, and a meter; and automated parameters.

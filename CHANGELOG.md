@@ -5,6 +5,12 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] — 2026-12-28
+
+The first release: Web Audio's graph under Web Audio's names, offline and in real time, and on it a mixer of a game's
+sounds, voices and buses, natively and on the web, each held to the same renders. README.md says how a program uses it.
+What follows is how it was built, the newest first.
+
 - Builds on kama 0.9.1232, kyoten's, and on kama's newest, 0.9.1377 (2026-12-28). It built on none from 0.9.1156 until
   now.
   - Changed: `Sound.make`'s `variations` is a `View<Variation>`, where it was a `ConstView<Variation>`, so a program

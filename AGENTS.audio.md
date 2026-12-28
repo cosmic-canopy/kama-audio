@@ -1846,6 +1846,16 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *The whole gate on this Mac, on 0.9.1232,* in four parts, each in a copy of its own, none failed, and every step
            `tools/test.sh` declares said in one log or another. 6 mutations of the port, all caught. `kama check` of the
            four manifests on both compilers, none refused.
+         - *The first publish readied, AUD-39* (the owner: "I published jolt as well as freetype on the registry project.
+           so the audio package is what remains"). The notices read against the source: miniaudio's and WebKit's
+           compressor are all the package holds of others' code. The publish rehearsed at `c052e4b` in throwaway clones,
+           `./ops publish`'s own steps stopped before the upload, 250 files and 2,560,587 bytes, kama-registry's
+           `check.py` passing; then `examples/loop`, taken out of the archive and naming `^0.1.0` on that registry, built
+           natively and isolated on the web, debug and release, and for an ordinary page at release, and its player run
+           natively and in both pinned browsers on both routes, none failed. The changelog's section is dated and the
+           README and the SPEC no longer say "not published", before the upload, since an archive is never replaced.
+           What remains is the owner's `./ops publish ../kama-audio/kama.json` in kama-registry and its push; then
+           AUD-39 is retired and the commit published tagged `v0.1.0`.
        - **Next:**
          0. **KYR-15's kyoten half comes first** (the owner, 2026-12-28): kyoten's FIRST-SLICE.md § Where it stands says
             where it is. Step 7 below waits for it.

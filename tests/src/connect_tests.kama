@@ -15,7 +15,7 @@ import { Tally, named, letGo, idAt, quantumIn, pollIn, refusedIn, forgeIn, quant
          refusedSoFar, flushSends, expectSent, expectNothingSent, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode, audio::AudioMemory };
 
-export { connectTests, forgeConnectIn, forgeConnectAtIn, LinksCase, withLinks, taken, refusedAs, lands };
+export { connectTests, forgeConnectIn, forgeConnectAtIn, LinksCase, withLinks, taken, refusedAs, lands, toItself };
 
 // The package's seam: a connection no call would send, added to the backlog.
 fn bool forgeConnectIn(ref OfflineAudioContext context, int64 from, int64 to) {
@@ -55,6 +55,13 @@ fn string lands(ref OfflineAudioContext context, isize sent) {
     string why = flushSends(context: context, want: sent);
     if (!why.isEmpty()) { return why; }
     return quantumApplies(context: context, want: sent);
+}
+
+// A node connected to itself. A connect takes the node and its destination each to write to, and kama refuses one name
+// for both, so the destination is a second handle on the same node, let go before this answers.
+fn Result<Unit, AudioError> toItself(ref GainNode node) {
+    GainNode again = copy node;
+    return node.connect(destination: again);
 }
 
 fnptr string LinksCase(ref OfflineAudioContext context);
@@ -172,7 +179,7 @@ fn string duplicateIgnored(ref OfflineAudioContext context) {
     if (!why.isEmpty()) { return "a connection already sent was sent again: ${why}"; }
     why = taken(r: b.connect(destination: a), what: "the reverse connect");
     if (!why.isEmpty()) { return why; }
-    why = taken(r: a.connect(destination: a), what: "a node's connect to itself");
+    why = taken(r: toItself(node: a), what: "a node's connect to itself");
     if (!why.isEmpty()) { return why; }
     why = flushSends(context: context, want: 2);
     if (!why.isEmpty()) { return "the reverse and the loop: ${why}"; }
@@ -256,7 +263,7 @@ fn string fullBacklog(ref OfflineAudioContext context) {
     if (!why.isEmpty()) { return "the refused connect was sent: ${why}"; }
     why = taken(r: a.connect(destination: b), what: "the connect once the backlog had room");
     if (!why.isEmpty()) { return why; }
-    why = refusedAs(r: b.connect(destination: b), want: "TooManyConnections", what: "a second connection, with room in the backlog");
+    why = refusedAs(r: toItself(node: b), want: "TooManyConnections", what: "a second connection, with room in the backlog");
     if (!why.isEmpty()) { return why; }
     Result<GainNode, AudioError> rc = GainNode.make(context: context);
     GainNode c = match (give rc) { case Ok(value: g): give g; case Err(error: e): { return "the third node was refused"; } };
@@ -395,7 +402,7 @@ fn string cycleFedKept(ref OfflineAudioContext context) {
 fn string selfLoopFreed(ref OfflineAudioContext context) {
     Result<GainNode, AudioError> ra = GainNode.make(context: context);
     GainNode a = match (give ra) { case Ok(value: g): give g; case Err(error: e): { return "the node was refused"; } };
-    string why = taken(r: a.connect(destination: a), what: "the loop");
+    string why = taken(r: toItself(node: a), what: "the loop");
     if (!why.isEmpty()) { return why; }
     letGo(node: give a);
     why = lands(context: context, sent: 3);
@@ -422,11 +429,11 @@ fn string connectionsComeBack(ref OfflineAudioContext context) {
     if (!why.isEmpty()) { return why; }
     why = audioHolds(context: context, want: 1);
     if (!why.isEmpty()) { return why; }
-    why = refusedAs(r: c.connect(destination: c), want: "TooManyConnections", what: "a connect before the way back was read");
+    why = refusedAs(r: toItself(node: c), want: "TooManyConnections", what: "a connect before the way back was read");
     if (!why.isEmpty()) { return why; }
     why = pollFrees(context: context, want: 2);
     if (!why.isEmpty()) { return why; }
-    why = taken(r: c.connect(destination: c), what: "a connect once the way back was read");
+    why = taken(r: toItself(node: c), what: "a connect once the way back was read");
     if (!why.isEmpty()) { return why; }
     why = lands(context: context, sent: 1);
     if (!why.isEmpty()) { return why; }

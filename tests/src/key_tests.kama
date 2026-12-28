@@ -11,7 +11,8 @@
 
 import { Tally, takes, named, golden, countedIn, checkWalksIn, walkMismatchesIn, audioHeldIn, flushIn, quantumIn, pollIn,
          gainIn, workedIn, refusedIn, idAt, forgeConnectAtIn, rowsHeldIn, linksHeldIn, expectSent, expectNothingSent,
-         flushSends, refusedAs, lands, noiseAt, Settings, Play, playOf, optionsOf, Case, Run, kernelsIn, asReference, ranFrom,
+         flushSends, refusedAs, lands, toItself, noiseAt, Settings, Play, playOf, optionsOf, Case, Run, kernelsIn, asReference,
+         ranFrom,
          restsFrom, compressorSpaceOf, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
          audio::AudioBuffer, audio::AudioDestinationNode, audio::AudioBufferSourceNode, audio::DynamicsCompressorNode,
          audio::DynamicsCompressorOptions, audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::GainNode,
@@ -303,7 +304,7 @@ fn string cutsEveryInput() {
         if (why.isEmpty() && refused != 0) { why = "way ${way}: the audio side refused ${refused} commands"; }
         if (why.isEmpty() && way == 0) { why = refusedAs(r: g.disconnectFrom(destination: k), want: "InvalidAccess", what: "the same cut again"); }
         // Full now, the one it kept among them, or not.
-        Result<Unit, AudioError> last = g.connect(destination: g);
+        Result<Unit, AudioError> last = toItself(node: g);
         string n = match (last) { case Ok(value: u): "Ok"; case Err(error: e): named(e: e); };
         string wanted = way == 0 ? "TooManyConnections" : "Ok";
         if (why.isEmpty() && n != wanted) { why = "way ${way}: a connect more answered ${n} where ${wanted} was due"; }

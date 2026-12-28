@@ -16,32 +16,48 @@ extern fn void audiotests_heap_deallocate(UnsafePtr p, usize n, usize align);
     Atomic<int64> allocations;   // blocks obtained, ever
     Atomic<int64> bytesOut;      // bytes held now
 
-    public unsafe fn Optional<UnsafePtr> allocate(usize bytes, usize align) {
+    public unsafe const fn Optional<UnsafePtr> allocate(usize bytes, usize align) {
         UnsafePtr p = audiotests_heap_allocate(n: bytes, align: align);
         if (p == null) { return Optional::None; }
-        int64 a = this.allocations.fetchAdd(delta: 1);
-        int64 b = this.bytesOut.fetchAdd(delta: cast<int64>(bytes));
+        this.counts(blocks: 1, bytes: cast<int64>(bytes));
         return Optional::Some(value: p);
     }
 
-    public unsafe fn Optional<UnsafePtr> reallocate(UnsafePtr pointer, usize bytes, usize newBytes, usize align) {
+    public unsafe const fn Optional<UnsafePtr> reallocate(UnsafePtr pointer, usize bytes, usize newBytes, usize align) {
         UnsafePtr p = audiotests_heap_reallocate(p: pointer, n: bytes, newN: newBytes, align: align);
         if (p == null) { return Optional::None; }
-        int64 b = this.bytesOut.fetchAdd(delta: cast<int64>(newBytes) - cast<int64>(bytes));
+        this.counts(blocks: 0, bytes: cast<int64>(newBytes) - cast<int64>(bytes));
         return Optional::Some(value: p);
     }
 
-    public unsafe fn void deallocate(UnsafePtr pointer, usize bytes, usize align) {
+    public unsafe const fn void deallocate(UnsafePtr pointer, usize bytes, usize align) {
         audiotests_heap_deallocate(p: pointer, n: bytes, align: align);
-        int64 b = this.bytesOut.fetchAdd(delta: 0 - cast<int64>(bytes));
+        this.counts(blocks: 0, bytes: 0 - cast<int64>(bytes));
     }
 
-    public fn int64 allocated() { return this.allocations.load(); }
-    public fn int64 held() { return this.bytesOut.load(); }
+    // The counts move by pointer: a newer kama has the heap's three functions `const fn`, and has an Atomic count from
+    // one, but kyoten's 0.9.1232 has it count from a writable place alone. Once kyoten's kama has both, each count is
+    // `fetchAdd` and `load` on its field.
+    private unsafe const fn void counts(int64 blocks, int64 bytes) {
+        UnsafePtr<Atomic<int64>> all = cast<UnsafePtr<Atomic<int64>>>(addr(of: this.allocations));
+        UnsafePtr<Atomic<int64>> held = cast<UnsafePtr<Atomic<int64>>>(addr(of: this.bytesOut));
+        int64 a = all[0].fetchAdd(delta: blocks);
+        int64 b = held[0].fetchAdd(delta: bytes);
+    }
+
+    public unsafe const fn int64 allocated() {
+        UnsafePtr<Atomic<int64>> all = cast<UnsafePtr<Atomic<int64>>>(addr(of: this.allocations));
+        return all[0].load();
+    }
+
+    public unsafe const fn int64 held() {
+        UnsafePtr<Atomic<int64>> held = cast<UnsafePtr<Atomic<int64>>>(addr(of: this.bytesOut));
+        return held[0].load();
+    }
 }
 
 // Blocks the program has obtained from its global heap, ever.
-fn int64 heapAllocations() { return global::<CountingHeap>().allocated(); }
+unsafe fn int64 heapAllocations() { return global::<CountingHeap>().allocated(); }
 
 // Bytes the program holds on its global heap now.
-fn int64 heapBytesOut() { return global::<CountingHeap>().held(); }
+unsafe fn int64 heapBytesOut() { return global::<CountingHeap>().held(); }

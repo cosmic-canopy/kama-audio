@@ -673,12 +673,12 @@ type resource Engine {
     // The owners whose rows changed after quantum `since`, the latest first (decision 120): the first, and the one after
     // `owner`, one of them; below 0 at their end. What a stage walks, and the far side's post.
     @noheap public const fn int64 changedFirst(int64 since) {
-        return this.latest >= 0 && this.changes[this.latest].at > since ? this.latest : -1;
+        return this.latest >= 0 && this.changes.read(at: this.latest).at > since ? this.latest : -1;
     }
 
     @noheap public const fn int64 changedAfter(int64 owner, int64 since) {
-        int64 later = cast<int64>(this.changes[owner].later);
-        return later >= 0 && this.changes[later].at > since ? later : -1;
+        int64 later = cast<int64>(this.changes.read(at: owner).later);
+        return later >= 0 && this.changes.read(at: later).at > since ? later : -1;
     }
 
     // The quanta begun: what the owners' last changes are stamped with.
@@ -719,7 +719,7 @@ type resource Engine {
     // The owner of row `row`: itself, an owner's own row, or the owner its chunk is chained to.
     @noheap const fn int64 ownerOf(int64 row) {
         int64 owners = this.chains.owners();
-        return row < owners ? row : cast<int64>(this.owning[row - owners]);
+        return row < owners ? row : cast<int64>(this.owning.read(at: row - owners));
     }
 
     // Keeps `player` as `slot`'s playback, its rows changed when what they publish of it did (decisions 113 and 120):
@@ -770,7 +770,7 @@ type resource Engine {
     // kind, whose playback its make cleared, and the listener, past the slots.
     @noheap const fn float64 playheadOf(int64 owner) {
         if (owner >= this.players.count()) { return noPlayhead(); }
-        Player p = this.players[owner];
+        Player p = this.players.read(at: owner);
         return p.buffer != 0 ? p.position : noPlayhead();
     }
 
@@ -2903,14 +2903,14 @@ type resource Engine {
     // The id of the node at `position` in the render's order, or `None` past its end.
     public const fn Optional<int64> orderAt(int64 position) {
         if (position < 0 || position >= this.ordered) { return Optional::None; }
-        return Optional::Some(value: this.order[position]);
+        return Optional::Some(value: this.order.read(at: position));
     }
 
     // Whether the node `id` names is muted, in a cycle. False for a node it does not hold.
     public const fn bool isMuted(int64 id) {
         Optional<EngineNode> held = this.nodes.at(id: id);
         return match (held) {
-            case Some(value: n): this.outputs[slotOf(id: id)].muted;
+            case Some(value: n): this.outputs.read(at: slotOf(id: id)).muted;
             case None: false;
         };
     }
@@ -2987,7 +2987,7 @@ type resource Engine {
         int64 at = this.quanta;
         int64 owner = this.latest;
         while (owner >= 0) {
-            Change c = this.changes[owner];
+            Change c = this.changes.read(at: owner);
             if (listed >= owners || cast<int64>(c.sooner) != sooner || c.at > at) { return 1; }
             if (owner == this.destinationSlot) { return 1; }
             if (owner != this.chains.listener() && this.nodes.idAt(slot: owner) == 0) { return 1; }
@@ -3011,7 +3011,7 @@ type resource Engine {
                 match (node) {
                     case Some(value: n): {
                         count = n.kind.parameters();
-                        if (this.outputs[slot].resting != n.rests()) { return 3; }
+                        if (this.outputs.read(at: slot).resting != n.rests()) { return 3; }
                     }
                     case None: { return 1; }
                 };
@@ -3030,7 +3030,7 @@ type resource Engine {
             }
             if (slot != this.destinationSlot) {
                 float64 playhead = this.playheadOf(owner: slot);
-                int64 start = slot < this.players.count() ? this.players[slot].starts : 0;
+                int64 start = slot < this.players.count() ? this.players.read(at: slot).starts : 0;
                 row = slot;
                 c = this.chains.first(owner: slot);
                 bool more = true;

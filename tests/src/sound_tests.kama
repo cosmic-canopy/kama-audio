@@ -57,7 +57,7 @@ unsafe fn DynamicArray<Variation> variationsOf(isize count, float32 weight) {
 // A sound in `mixer` of the variations in `list`, the list staying the caller's.
 unsafe fn Result<Sound, AudioError> soundOf(ref Mixer<OfflineAudioContext> mixer, ref DynamicArray<Variation> list,
                                             SoundOptions options) {
-    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
 }
 
 // A sound in `mixer` of `count` variations weighted `weight`.

@@ -764,6 +764,10 @@ unsafe fn string writeWithoutRoom() {
     return takes(r: writeInto(b: b, at: 100, value: 1000), what: "the write once there was room");
 }
 
+// Writes `value` into the first sample of `of`, a slice handed on as a program hands a channel to what fills it. Held in
+// a local instead, kama refuses the write from 0.9.1377 at the latest (KAUD-31).
+fn void writeFirst(View<float32> of, float32 value) { of[0] = value; }
+
 // A write window (decision 48) writes every channel in place, one after another, a channel a slice of the view.
 unsafe fn string windowWrites() {
     Optional<AudioBuffer> got = bufferOf(channels: 2, length: 100, rate: 48000);
@@ -777,8 +781,7 @@ unsafe fn string windowWrites() {
             seen = v.length();
             if (seen == 200) {
                 v[3] = 7;
-                View<float32> right = v.slice(from: 100, count: 100);
-                right[0] = 5;
+                writeFirst(of: v.slice(from: 100, count: 100), value: 5);
             }
         }
     }

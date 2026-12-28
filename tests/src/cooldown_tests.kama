@@ -74,7 +74,7 @@ unsafe fn Result<Sound, AudioError> coolSound(ref Mixer<OfflineAudioContext> mix
         };
         i = i + 1;
     }
-    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
 }
 
 // Options of the cooldown `cooldown`.

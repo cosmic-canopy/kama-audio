@@ -67,7 +67,7 @@ unsafe fn Result<Sound, AudioError> weightedIn(ref Mixer<OfflineAudioContext> mi
         };
         k = k + 1;
     }
-    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
 }
 
 // Options picking by `rule`, the rest the defaults.
@@ -691,7 +691,7 @@ unsafe fn string pitchAndVolumeDrawn() {
     o.gain = 0.3;
     o.randomPitch = 300;
     o.randomVolume = 6;
-    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: o);
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.viewMut(), options: o);
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the sound was ${n}"; } };
     if (s.randomPitch() != 300 || s.randomVolume() != 6) { return "the sound did not keep its random pitch and volume"; }
     isize i = 0;
@@ -757,7 +757,7 @@ unsafe fn string heardAtDrawnLevel() {
         match (give lasting) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
         SoundOptions o = SoundOptions.make();
         o.randomVolume = 12;
-        Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: o);
+        Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.viewMut(), options: o);
         Sound snd = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
         Result<Voice, AudioError> p1 = m.play(sound: snd);
         Voice v1 = match (p1) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "seed ${s}: the first play was ${n}"; } };

@@ -120,7 +120,7 @@ unsafe fn Optional<AudioBuffer> waveBuffer() {
 unsafe fn Result<Sound, AudioError> waveSoundOf(ref Mixer<OfflineAudioContext> mixer, ref AudioBuffer buffer) {
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     list.add(item: Variation.make(buffer: copy buffer, weight: 1));
-    return Sound.make(mixer: mixer, variations: list.view(), options: SoundOptions.make());
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: SoundOptions.make());
 }
 
 // A gain at `value` in `context`, or none.

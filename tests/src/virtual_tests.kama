@@ -100,7 +100,7 @@ unsafe fn Result<Sound, AudioError> keptSound(ref Mixer<OfflineAudioContext> mix
         case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
         case None: {}
     };
-    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
 }
 
 // The voice a play answered, or none, with `why` set to what it answered instead if nothing was wrong before.
@@ -649,7 +649,7 @@ unsafe fn string elapsedAtItsStep() {
     AudioBuffer hb = match (give half) { case Some(value: x): give x; case None: { return "the 24 kHz buffer was refused"; } };
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     list.add(item: Variation.make(buffer: give hb, weight: 1));
-    Result<Sound, AudioError> mh = Sound.make(mixer: m, variations: list.view(), options: heardAs(gain: 1, priority: 128, loop: false, fade: 0));
+    Result<Sound, AudioError> mh = Sound.make(mixer: m, variations: list.viewMut(), options: heardAs(gain: 1, priority: 128, loop: false, fade: 0));
     Sound a = match (give mh) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the 24 kHz sound was ${n}"; } };
     SoundOptions po = heardAs(gain: 1, priority: 128, loop: false, fade: 0);
     po.randomPitch = 1200;

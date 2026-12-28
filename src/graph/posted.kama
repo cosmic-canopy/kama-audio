@@ -167,6 +167,6 @@ type resource Posted {
 
     public const fn Optional<SnapshotRow> rowAt(int64 slot) {
         if (slot < 0 || slot >= this.rows.count()) { return Optional::None; }
-        return Optional::Some(value: this.rows[slot]);
+        return Optional::Some(value: this.rows.read(at: slot));
     }
 }

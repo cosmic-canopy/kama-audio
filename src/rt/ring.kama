@@ -205,7 +205,7 @@ type resource Backlog<T: value, A: Allocator = GlobalAllocator> {
     public const fn isize length() { return cast<isize>(this.back - this.front); }
 
     // The item `position` from the front, of the `length()` it holds.
-    public const fn T at(isize position) { return this.slots[this.front + cast<int64>(position)]; }
+    public const fn T at(isize position) { return this.slots.read(at: this.front + cast<int64>(position)); }
 
     // How many it can hold: the capacity it was made with.
     public const fn isize capacity() { return cast<isize>(this.slots.count()); }
@@ -317,7 +317,7 @@ type resource SlotTable<A: Allocator = GlobalAllocator> {
     private const fn int64 rowIn(int64 id, RowState state) {
         int64 slot = slotOf(id: id);
         if (slot >= this.rows.count()) { return NONE; }
-        SlotRow row = this.rows[slot];
+        SlotRow row = this.rows.read(at: slot);
         if (row.state != state || row.generation != generationOf(id: id)) { return NONE; }
         return slot;
     }
@@ -394,7 +394,7 @@ type resource SlotTable<A: Allocator = GlobalAllocator> {
     public const fn int64 countOf(int64 id) {
         int64 slot = this.rowIn(id: id, state: RowState::Taken);
         if (slot == NONE) { return 0; }
-        return this.rows[slot].count;
+        return this.rows.read(at: slot).count;
     }
 
     // How many rows are held: taken, or dropped and not yet freed by the audio side.
@@ -475,7 +475,7 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
         int64 slot = slotOf(id: id);
         int64 generation = generationOf(id: id);
         if (slot >= this.cells.count() || generation == 0) { return NONE; }
-        if (this.cells[slot].generation != generation) { return NONE; }
+        if (this.cells.read(at: slot).generation != generation) { return NONE; }
         return slot;
     }
 
@@ -498,7 +498,7 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
     public const fn Optional<T> at(int64 id) {
         int64 slot = this.cellOf(id: id);
         if (slot == NONE) { return Optional::None; }
-        return Optional::Some(value: this.cells[slot].value);
+        return Optional::Some(value: this.cells.read(at: slot).value);
     }
 
     // Takes away the value `id` names, leaving its slot empty. False when the slot holds no value at the id's
@@ -529,7 +529,7 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
     // or is not a slot of the array. A walk over every slot visits every value this way.
     public const fn int64 idAt(int64 slot) {
         if (slot < 0 || slot >= this.cells.count()) { return 0; }
-        int64 generation = this.cells[slot].generation;
+        int64 generation = this.cells.read(at: slot).generation;
         if (generation == 0) { return 0; }
         return idOf(slot: slot, generation: generation);
     }
@@ -539,7 +539,7 @@ type resource SlotArray<T: value, A: Allocator = GlobalAllocator> {
     public const fn int64 idHeldAt(isize position) {
         int64 place = cast<int64>(position);
         if (place < 0 || place >= this.held) { return 0; }
-        return this.idAt(slot: cast<int64>(this.cells[place].listed));
+        return this.idAt(slot: cast<int64>(this.cells.read(at: place).listed));
     }
 
     // How many slots hold a value.

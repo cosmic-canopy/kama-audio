@@ -52,7 +52,7 @@ type resource SampleData {
     public unsafe fn UnsafePtr<float32> firstMut() { return this.data.firstMut(); }
 
     // The sample of `channel` at `frame`, and its write. The caller keeps both in range.
-    public const fn float32 at(int32 channel, int64 frame) { return this.data[cast<int64>(channel) * this.frameCount + frame]; }
+    public const fn float32 at(int32 channel, int64 frame) { return this.data.read(at: cast<int64>(channel) * this.frameCount + frame); }
 
     public fn void write(int32 channel, int64 frame, float32 value) {
         this.data[cast<int64>(channel) * this.frameCount + frame] = value;
@@ -79,7 +79,7 @@ type resource SampleData {
         int64 i = 0;
         int64 count = this.data.count();
         while (i < count) {
-            this.data[i] = from.data[i];
+            this.data[i] = from.data.read(at: i);
             i = i + 1;
         }
     }

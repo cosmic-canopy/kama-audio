@@ -196,7 +196,7 @@ unsafe fn Optional<AudioBuffer> mixedOf(bool onMaster, bool metered, float32 gai
     AudioBuffer w = match (give rw) { case Some(value: x): give x; case None: { why = "the noise was refused"; return Optional::None; } };
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     list.add(item: Variation.make(buffer: copy w, weight: 1));
-    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.viewMut(), options: SoundOptions.make());
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { why = "the sound was refused"; return Optional::None; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
@@ -398,7 +398,7 @@ unsafe fn string pathThroughItsMeter() {
     AudioBuffer w = match (give rw) { case Some(value: x): give x; case None: { return "the noise was refused"; } };
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     list.add(item: Variation.make(buffer: copy w, weight: 1));
-    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.viewMut(), options: SoundOptions.make());
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };

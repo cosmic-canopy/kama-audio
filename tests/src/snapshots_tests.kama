@@ -198,7 +198,7 @@ unsafe fn Optional<Sound> heldSound(ref Mixer<OfflineAudioContext> mixer, int64 
         case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
         case None: {}
     };
-    Result<Sound, AudioError> made = Sound.make(mixer: mixer, variations: list.view(), options: SoundOptions.make());
+    Result<Sound, AudioError> made = Sound.make(mixer: mixer, variations: list.viewMut(), options: SoundOptions.make());
     return match (give made) { case Ok(value: s): Optional::Some(value: give s); case Err(error: e): Optional::None; };
 }
 
@@ -1675,7 +1675,7 @@ unsafe fn string runsWhileStalled(bool byMessage) {
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     Optional<AudioBuffer> b = filledOf(frames: 8192, value: 0.5);
     match (give b) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
-    Result<Sound, AudioError> rt = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Result<Sound, AudioError> rt = Sound.make(mixer: m, variations: list.viewMut(), options: SoundOptions.make());
     Sound tune = match (give rt) { case Ok(value: x): give x; case Err(error: e): { return "the tune was refused"; } };
     noted(why: why, r: tune.setBus(bus: music), what: "the tune's bus");
     m.update();

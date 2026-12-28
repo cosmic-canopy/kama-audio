@@ -19,7 +19,8 @@
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::FarOptions, PagePort, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
          audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, AudioEngineStats, BaseAudioContext, AudioDestinationNode, AudioListener, AudioDevice,
-         DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp, DeviceUnderruns, DeviceEvent,
+         DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
+         DeviceUnderruns, DeviceEvent,
          audio::store::Slots, audio::rt::CapacityError, std::memory::Shared, std::memory::Owned };
 
 export { AudioContext, AudioContextOptions, AudioContextState, AudioTimestamp, AudioPlaybackStats };
@@ -422,7 +423,7 @@ type resource AudioContext implements BaseAudioContext {
     public const fn Optional<DeviceEvent> deviceEvent(isize index) {
         int64 at = cast<int64>(index);
         if (at < 0 || at >= this.eventsRead) { return Optional::None; }
-        return Optional::Some(value: this.deviceEvents[at]);
+        return Optional::Some(value: this.deviceEvents.read(at: at));
     }
 
     public const fn int64 deviceEventsDropped() { return this.eventsDropped; }

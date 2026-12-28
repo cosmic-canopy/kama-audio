@@ -29,7 +29,8 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
          std::collections::ConstView, std::math::ceil, BIQUAD_PARAMETERS, biquadInitial, biquadFloats,
          COMPRESSOR_PARAMETERS, compressorInitial, compressorFloats, meterParameters, meterInitial, meterFloats };
 
-export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, HeldBuffer, Looping, SourceStart, stateFrom,
+export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, RowBuffer, HeldBuffer, Looping,
+         SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
          LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
@@ -554,6 +555,20 @@ type value SourceStart {
     }
 }
 
+// A buffer source's buffer as its row keeps it. It is not `Copyable`, a stopgap: std's `FixedArray` checks its fill with
+// copies for every element type that is, and until kama 0.9.1311 that fill refused one holding a `Shared`, as a buffer
+// does (KAMA_GAPS.md KAUD-22). Once kyoten's kama is past it, the rows keep each `AudioBuffer` itself.
+type resource RowBuffer {
+    AudioBuffer kept;
+
+    public ctor make(AudioBuffer buffer) { this.kept = give buffer; }
+
+    public const fn const ref AudioBuffer buffer() { return this.kept; }
+
+    // A copy sharing its samples.
+    public fn AudioBuffer shared() { return copy this.kept; }
+}
+
 // A buffer a context holds for its audio side (decision 44): its id in the context's table, and its block of samples,
 // kept until the last source playing them is done, and counted as held while it is, so a write goes to a copy
 // (decision 45).
@@ -582,7 +597,7 @@ type resource ContextState {
     Slots<uint8, AudioMemory> sources;        // by row: STARTED once a source's start is sent, ENDED once its end is read,
                                               // BUFFER_SET, and IN_CHAIN while an effect chain holds it (decision 129)
     Slots<SourceStart, AudioMemory> starts;   // by row: a source's start, its frame once its report is read, and its count
-    FixedArray<Optional<AudioBuffer>, AudioMemory> buffers;   // by row: a buffer source's buffer, once set
+    FixedArray<Optional<RowBuffer>, AudioMemory> buffers;   // by row: a buffer source's buffer, once set
     FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states;   // by row: a node's state (decision 128)
     Slots<int64, AudioMemory> playing;        // by row: the id of the buffer its source took to the audio side, or 0
     Slots<Looping, AudioMemory> loops;        // by row: a buffer source's loop attributes
@@ -615,7 +630,7 @@ type resource ContextState {
 
     public ctor make(SlotTable<AudioMemory> nodes, Backlog<Command, AudioMemory> waiting, Connections links, Link link,
                      Slots<uint8, AudioMemory> sources, Slots<SourceStart, AudioMemory> starts,
-                     FixedArray<Optional<AudioBuffer>, AudioMemory> buffers,
+                     FixedArray<Optional<RowBuffer>, AudioMemory> buffers,
                      FixedArray<Optional<Slots<float64, AudioMemory>>, AudioMemory> states, Slots<int64, AudioMemory> playing,
                      Slots<Looping, AudioMemory> loops, SlotTable<AudioMemory> bufferIds,
                      FixedArray<Optional<HeldBuffer>, AudioMemory> held, Slots<int64, AudioMemory> index, int32 indexBits,
@@ -738,7 +753,7 @@ type resource ContextState {
     // Whether an update has no work for parameter `p`: no call waiting, and a timeline of at most one event, which the
     // rule keeps.
     const fn bool idle(int64 p) {
-        if (this.currents[p].waits != NONE_WAITING) { return false; }
+        if (this.currents.read(at: p).waits != NONE_WAITING) { return false; }
         int64 first = this.timelines.first(parameter: p);
         return first == NO_EVENT || this.timelines.nextOf(at: first) == NO_EVENT;
     }
@@ -873,7 +888,7 @@ type resource ContextState {
         int64 marked = 0;
         int64 p = 0;
         while (p < parameters) {
-            if (this.currents[p].busyAfter != NOT_BUSY) {
+            if (this.currents.read(at: p).busyAfter != NOT_BUSY) {
                 marked = marked + 1;
             } else if (!this.idle(p: p)) {
                 return 5;
@@ -884,7 +899,7 @@ type resource ContextState {
         p = this.busyHead;
         while (p >= 0 && listed <= parameters) {
             listed = listed + 1;
-            p = cast<int64>(this.currents[p].busyAfter);
+            p = cast<int64>(this.currents.read(at: p).busyAfter);
         }
         if (listed != marked) { return 5; }
         return match (this.link) { case InPlace(side: s): s.restBroken(); case ByMessage(posted: m): 0; };
@@ -916,7 +931,7 @@ type resource ContextState {
                 this.starts[slotOf(id: id)] = SourceStart.make(frame: -1, count: 0);
                 this.playing[slotOf(id: id)] = 0;
                 this.loops[slotOf(id: id)] = Looping.make(loop: false, start: 0, end: 0);
-                Optional<AudioBuffer> none = Optional::None;
+                Optional<RowBuffer> none = Optional::None;
                 this.buffers[slotOf(id: id)] = give none;
             }
             case None: { }
@@ -1010,12 +1025,12 @@ type resource ContextState {
     }
 
     // Whether the source in row `node` has ended: its end read on the way back.
-    public const fn bool sourceEnded(int64 node) { return (this.sources[slotOf(id: node)] & ENDED) != 0; }
+    public const fn bool sourceEnded(int64 node) { return (this.sources.read(at: slotOf(id: node)) & ENDED) != 0; }
 
     // The frame the source in row `node` started on, on the context's clock: its start's report read on the way back
     // (decision 111), none before.
     public const fn Optional<int64> sourceStartFrame(int64 node) {
-        int64 frame = this.starts[slotOf(id: node)].frame;
+        int64 frame = this.starts.read(at: slotOf(id: node)).frame;
         if (frame < 0) { return Optional::None; }
         return Optional::Some(value: frame);
     }
@@ -1027,23 +1042,25 @@ type resource ContextState {
     public const fn Optional<float64> sourcePosition(int64 node) {
         int64 slot = slotOf(id: node);
         Optional<SnapshotRow> row = this.link.rowAt(slot: slot);
-        int64 sent = this.starts[slot].count;
+        int64 sent = this.starts.read(at: slot).count;
         float64 frames = match (row) {
             case Some(value: r): r.id == node && r.start == sent ? r.playhead : noPlayhead();
             case None: noPlayhead();
         };
         if (!(frames == frames)) { return Optional::None; }
         return match (this.buffers[slot]) {
-            case Some(value: b): Optional::Some(value: within(frames: frames, end: cast<float64>(b.length()))
-                                                     / cast<float64>(b.sampleRate()));
+            case Some(value: b): Optional::Some(value: within(frames: frames, end: cast<float64>(b.buffer().length()))
+                                                     / cast<float64>(b.buffer().sampleRate()));
             case None: Optional::None;
         };
     }
 
     // The buffer source in row `node`'s buffer, once set (Web Audio's `buffer`), shared with the caller.
     public fn Optional<AudioBuffer> bufferOf(int64 node) {
-        Optional<AudioBuffer> attribute = copy this.buffers[slotOf(id: node)];
-        return attribute;
+        return match (this.buffers[slotOf(id: node)]) {
+            case Some(value: b): Optional::Some(value: b.shared());
+            case None: Optional::None;
+        };
     }
 
     // Sets the buffer source in row `node`'s buffer (Web Audio's `buffer` setter), whenever it is not playing, each set
@@ -1069,7 +1086,7 @@ type resource ContextState {
             this.playing[slot] = id;
             bool sent = this.send(command: Command::Attach(node: node, buffer: id));
         }
-        Optional<AudioBuffer> set = Optional::Some(value: give buffer);
+        Optional<RowBuffer> set = Optional::Some(value: RowBuffer.make(buffer: give buffer));
         this.buffers[slot] = give set;
         this.sources[slot] = this.sources[slot] | BUFFER_SET;
         return Result::Ok(value: Unit::Unit);
@@ -1090,7 +1107,7 @@ type resource ContextState {
         }
         // A buffer being written in a window cannot be taken (decision 48).
         bool writing = match (this.buffers[slot]) {
-            case Some(value: b): b.writing();
+            case Some(value: b): b.buffer().writing();
             case None: false;
         };
         if (writing) { return Result::Err(error: AudioError::InvalidState); }
@@ -1105,7 +1122,7 @@ type resource ContextState {
             case None: -1;
         };
         if (duration.isSome() && !(seconds >= 0 && seconds - seconds == 0)) { return Result::Err(error: AudioError::Range); }
-        Optional<AudioBuffer> set = copy this.buffers[slot];
+        Optional<AudioBuffer> set = this.bufferOf(node: node);
         int64 id = 0;
         match (give set) {
             case Some(value: b): {
@@ -1138,7 +1155,7 @@ type resource ContextState {
     }
 
     // The buffer source in row `node`'s loop attributes (Web Audio's `loop`, `loopStart` and `loopEnd`).
-    public const fn Looping loopingOf(int64 node) { return this.loops[slotOf(id: node)]; }
+    public const fn Looping loopingOf(int64 node) { return this.loops.read(at: slotOf(id: node)); }
 
     // Sets them: kept on the program side, and, while the source plays, sent in a `Loop` command to take effect from the
     // quantum it lands in. `Range` for a time not finite (Web Audio's IDL `TypeError`), `TooManyCommands` with no room
@@ -1188,7 +1205,7 @@ type resource ContextState {
     unsafe const fn int64 placeFor(UnsafeConstPtr<float32> first) {
         int64 mask = this.index.count() - 1;
         int64 i = this.placeOf(first: first);
-        while (this.index[i] != 0 && this.firstOf(id: this.index[i]) != first) { i = (i + 1) & mask; }
+        while (this.index.read(at: i) != 0 && this.firstOf(id: this.index.read(at: i)) != first) { i = (i + 1) & mask; }
         return i;
     }
 
@@ -1229,7 +1246,7 @@ type resource ContextState {
         int64 place = 0;
         int64 places = this.index.count();
         while (place < places) {
-            int64 id = this.index[place];
+            int64 id = this.index.read(at: place);
             if (id != 0) {
                 taken = taken + 1;
                 int64 there = match (this.held[cast<isize>(slotOf(id: id))]) { case Some(value: h): h.id(); case None: 0; };
@@ -1242,7 +1259,7 @@ type resource ContextState {
         isize count = this.held.length();
         while (k < count) {
             int64 missed = match (this.held[k]) {
-                case Some(value: h): this.index[this.placeFor(first: h.first())] == h.id() ? 0 : 1;
+                case Some(value: h): this.index.read(at: this.placeFor(first: h.first())) == h.id() ? 0 : 1;
                 case None: -1;
             };
             if (missed >= 0) {
@@ -1364,7 +1381,7 @@ type resource ContextState {
     }
 
     // Whether a chain holds the node `id` names, a row of the table's.
-    public const fn bool chained(int64 id) { return (this.sources[slotOf(id: id)] & IN_CHAIN) != 0; }
+    public const fn bool chained(int64 id) { return (this.sources.read(at: slotOf(id: id)) & IN_CHAIN) != 0; }
 
     // The context's memory, which an effect's place in a chain is drawn from.
     public const fn AudioMemory memoryOf() { return this.memory; }
@@ -1646,7 +1663,7 @@ type resource ContextState {
                         case Freed(node: id): {
                             isize gone = this.links.removeFrom(from: id);
                             this.letGoOf(slot: slotOf(id: id));
-                            Optional<AudioBuffer> none = Optional::None;
+                            Optional<RowBuffer> none = Optional::None;
                             this.buffers[slotOf(id: id)] = give none;
                             Optional<Slots<float64, AudioMemory>> stateless = Optional::None;
                             this.states[slotOf(id: id)] = give stateless;   // the audio side is done with it
@@ -1755,7 +1772,7 @@ type resource ContextState {
 
     // An attribute of the node `node` names (decision 106): the exact double the program set, or its default.
     public const fn float64 attributeOf(int64 node, int32 index) {
-        return this.currents[this.parameterOf(node: node, index: index)].value;
+        return this.currents.read(at: this.parameterOf(node: node, index: index)).value;
     }
 
     // Sets parameter `index` of the node `node` names outside any timeline (decision 106): an attribute at its setter, or
@@ -1774,12 +1791,12 @@ type resource ContextState {
     // was taken again since, reads what `setValue` set.
     public const fn float32 parameterValue(int64 node, int32 index) {
         int64 p = this.parameterOf(node: node, index: index);
-        float32 own = cast<float32>(this.currents[p].value);
+        float32 own = cast<float32>(this.currents.read(at: p).value);
         Snapshot taken = this.link.snapshot();
         int64 at = taken.rendered - QUANTUM;   // the frame the snapshot's values are of
         Optional<SnapshotRow> row = this.link.rowAt(slot: p / CHUNK);
         return match (row) {
-            case Some(value: r): r.id == node && at >= this.currents[p].setAt ? r.value(index: index % 2) : own;
+            case Some(value: r): r.id == node && at >= this.currents.read(at: p).setAt ? r.value(index: index % 2) : own;
             case None: own;
         };
     }
@@ -1828,7 +1845,7 @@ type resource ContextState {
     }
 
     public const fn float64 smoothingOf(int64 node, int32 index) {
-        return this.currents[this.parameterOf(node: node, index: index)].smoothing;
+        return this.currents.read(at: this.parameterOf(node: node, index: index)).smoothing;
     }
 
     // Web Audio's `setValueAtTime`.
@@ -2103,7 +2120,7 @@ type resource ContextState {
     // that has not landed, `InvalidState` while `p` holds a curve anywhere, since where the change lands decides what is
     // left of it.
     const fn Optional<AudioError> overlaps(int64 p, int64 frame) {
-        if (this.currents[p].waits != NONE_WAITING) {
+        if (this.currents.read(at: p).waits != NONE_WAITING) {
             return this.timelines.holdsCurve(parameter: p) ? Optional::Some(value: AudioError::InvalidState) : Optional::None;
         }
         return this.timelines.inCurve(parameter: p, frame: frame) ? Optional::Some(value: AudioError::NotSupported) : Optional::None;
@@ -2305,9 +2322,9 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
     };
     // A buffer source's buffer, by row: std's FixedArray answers no room since KAUD-7's fix, so a part that holds a
     // resource takes it, each element none.
-    Result<FixedArray<Optional<AudioBuffer>, AudioMemory>, AllocError> rowed =
-        FixedArray::<Optional<AudioBuffer>, AudioMemory>.tryWithAllocator(allocator: memory, size: nodeCapacity);
-    FixedArray<Optional<AudioBuffer>, AudioMemory> buffers = match (give rowed) {
+    Result<FixedArray<Optional<RowBuffer>, AudioMemory>, AllocError> rowed =
+        FixedArray::<Optional<RowBuffer>, AudioMemory>.tryWithAllocator(allocator: memory, size: nodeCapacity);
+    FixedArray<Optional<RowBuffer>, AudioMemory> buffers = match (give rowed) {
         case Ok(value: b): give b;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };

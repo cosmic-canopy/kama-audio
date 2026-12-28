@@ -5,8 +5,8 @@
 //   mixer implements, as a node is made from a context through `BaseAudioContext`. It is a counted resource the
 //   program owns (decision 104): copies share it, and the last drop gives its place back.
 // - **Its state is drawn from the mixer's memory** (decision 6): the variations it is given are copied there, each a
-//   buffer and a weight, so the program's own list may be anything a `ConstView` reaches and stays the program's. The
-//   mixer holds at most `soundCapacity` sounds at once.
+//   buffer and a weight, so the program's own list may be anything a `View` reaches and stays the program's, unchanged.
+//   The mixer holds at most `soundCapacity` sounds at once.
 // - **`SoundOptions`** holds its gain, a linear gain (1), its priority, 0 the most important to 256 the least (128),
 //   and the fade a stop takes, in seconds (10 ms) (decisions 103 and 104); and the most voices of its own at once, 0
 //   for no limit but the mixer's (the default), with the rule that chooses which goes at it, `StealRule`; and how a
@@ -35,7 +35,8 @@ import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainN
          audio::DistanceModelType, audio::mix::MixerState, audio::mix::SnapshotState,
          audio::mix::Curve, audio::mix::Curves, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Vantage, GameParameter, CurvePoint, audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
-         std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
+         std::collections::ConstView, std::collections::View, std::collections::FixedArray, std::memory::AllocError,
+         std::random::Rng,
          std::math::pow, SoundRecord, CurveRecord, SoundAssets };
 
 export { Sound, SoundOptions, StealRule, PickRule, VirtualReturn, Variation, SoundMixer };
@@ -126,12 +127,30 @@ type value SoundOptions {
     public ctor make() {}
 }
 
+// One of a sound's variations as its state keeps it: the buffer and the weight a `Variation` was made with. It is not
+// `Copyable`, a stopgap: std's `FixedArray` checks its fill with copies for every element type that is, and until kama
+// 0.9.1311 that fill refused one holding a `Shared`, as a buffer does (KAMA_GAPS.md KAUD-22). Once kyoten's kama is
+// past it, the state keeps each `Variation` itself.
+type resource KeptVariation {
+    AudioBuffer held;
+    float32 likelihood = 0;
+
+    public ctor make(AudioBuffer buffer, float32 weight) {
+        this.held = give buffer;
+        this.likelihood = weight;
+    }
+
+    public const fn float32 weight() { return this.likelihood; }
+
+    public const fn AudioBuffer buffer() { return copy this.held; }
+}
+
 // What every copy of a sound shares, drawn from its mixer's memory. It holds the mixer's place from its make to its
 // drop, so a sound refused after its state was built gives the place back as it goes, and the bus its plays go to.
 type resource SoundState {
     Shared<MixerState, AudioMemory> mixer;
     Bus out;                                // the bus its plays go to: the master until one is set
-    FixedArray<Optional<Variation>, AudioMemory> held;
+    FixedArray<Optional<KeptVariation>, AudioMemory> held;
     FixedArray<bool, AudioMemory> spent;   // a shuffle's round: each variation it has played; none for another rule
     SoundOptions given;
     isize heard = 0;                        // its variations weighted above 0
@@ -141,7 +160,7 @@ type resource SoundState {
     Curves levels;                          // its curves of game parameters, its level's in dB and its pitch's in cents
     Curves pitches;                         // (decision 133)
 
-    public ctor make(Shared<MixerState, AudioMemory> mixer, Bus bus, FixedArray<Optional<Variation>, AudioMemory> held,
+    public ctor make(Shared<MixerState, AudioMemory> mixer, Bus bus, FixedArray<Optional<KeptVariation>, AudioMemory> held,
                      FixedArray<bool, AudioMemory> spent, SoundOptions options) {
         mixer.takeSound();
         this.levels = Curves.make(memory: mixer.memory());
@@ -341,7 +360,7 @@ type resource Sound implements Copyable<This>(bare: give) {
     // `NotSupported` for no variations or weights all 0, `Range` for a weight, the gain, the fade or the cooldown below 0
     // or not finite, a priority outside 0 to 256, a voice limit below 0 or a loop's time not finite, `TooManySounds` with every sound the mixer declared
     // held, or `OutOfMemory` with no room in its memory, and then nothing changes.
-    public ctor Result<Sound, AudioError> make(SoundMixer mixer, ConstView<Variation> variations, SoundOptions options) {
+    public ctor Result<Sound, AudioError> make(SoundMixer mixer, View<Variation> variations, SoundOptions options) {
         // The weights' sum, 0 for no variations, is a float64, so no count of finite float32 weights can overflow it.
         isize count = variations.length();
         float64 total = 0;
@@ -357,15 +376,16 @@ type resource Sound implements Copyable<This>(bare: give) {
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
         if (!shared.hasRoom()) { return Result::Err(error: AudioError::TooManySounds); }
         AudioMemory memory = shared.memory();
-        Result<FixedArray<Optional<Variation>, AudioMemory>, AllocError> drawn =
-            FixedArray::<Optional<Variation>, AudioMemory>.tryWithAllocator(allocator: memory, size: count);
-        FixedArray<Optional<Variation>, AudioMemory> held = match (give drawn) {
+        Result<FixedArray<Optional<KeptVariation>, AudioMemory>, AllocError> drawn =
+            FixedArray::<Optional<KeptVariation>, AudioMemory>.tryWithAllocator(allocator: memory, size: count);
+        FixedArray<Optional<KeptVariation>, AudioMemory> held = match (give drawn) {
             case Ok(value: a): give a;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
         };
         i = 0;
         while (i < count) {
-            Optional<Variation> one = Optional::Some(value: copy variations[i]);
+            KeptVariation kept = KeptVariation.make(buffer: variations[i].buffer(), weight: variations[i].weight());
+            Optional<KeptVariation> one = Optional::Some(value: give kept);
             held[i] = give one;
             i = i + 1;
         }
@@ -402,9 +422,9 @@ type resource Sound implements Copyable<This>(bare: give) {
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
         if (!shared.hasRoom()) { return Result::Err(error: AudioError::TooManySounds); }
         AudioMemory memory = shared.memory();
-        Result<FixedArray<Optional<Variation>, AudioMemory>, AllocError> drawn =
-            FixedArray::<Optional<Variation>, AudioMemory>.tryWithAllocator(allocator: memory, size: count);
-        FixedArray<Optional<Variation>, AudioMemory> held = match (give drawn) {
+        Result<FixedArray<Optional<KeptVariation>, AudioMemory>, AllocError> drawn =
+            FixedArray::<Optional<KeptVariation>, AudioMemory>.tryWithAllocator(allocator: memory, size: count);
+        FixedArray<Optional<KeptVariation>, AudioMemory> held = match (give drawn) {
             case Ok(value: a): give a;
             case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
         };
@@ -416,7 +436,8 @@ type resource Sound implements Copyable<This>(bare: give) {
                 case Some(value: b): give b;
                 case None: { return Result::Err(error: AudioError::NotFound); }
             };
-            Optional<Variation> one = Optional::Some(value: Variation.make(buffer: give buffer, weight: record.variationWeight(index: i)));
+            KeptVariation kept = KeptVariation.make(buffer: give buffer, weight: record.variationWeight(index: i));
+            Optional<KeptVariation> one = Optional::Some(value: give kept);
             held[i] = give one;
             i = i + 1;
         }
@@ -471,7 +492,7 @@ type resource Sound implements Copyable<This>(bare: give) {
     // passed: its round's marks drawn, then its state boxed; `OutOfMemory` with no room for either, the mixer's place
     // given back as its state drops.
     private ctor Result<Sound, AudioError> assembled(Shared<MixerState, AudioMemory> shared, Bus bus,
-                                                     FixedArray<Optional<Variation>, AudioMemory> held, SoundOptions options) {
+                                                     FixedArray<Optional<KeptVariation>, AudioMemory> held, SoundOptions options) {
         AudioMemory memory = shared.memory();
         isize count = held.length();
         // A shuffle's round marks, a byte a variation; any other rule's are none, which draw nothing.

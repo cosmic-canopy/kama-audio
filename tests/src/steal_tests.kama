@@ -35,7 +35,7 @@ unsafe fn Result<Sound, AudioError> rankedIn(ref Mixer<OfflineAudioContext> mixe
     SoundOptions o = SoundOptions.make();
     o.gain = gain;
     o.priority = priority;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // A sound in `mixer` of one variation, 4,096 frames of 0.5 at gain 1, limited to `limit` voices of its own by `rule`.
@@ -49,7 +49,7 @@ unsafe fn Result<Sound, AudioError> limitedIn(ref Mixer<OfflineAudioContext> mix
     SoundOptions o = SoundOptions.make();
     o.voiceLimit = limit;
     o.steal = rule;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // A sound in `mixer` of one variation, 4,096 frames of 0.5 at gain 1, its volume drawn ±12 dB at each play, limited to
@@ -65,7 +65,7 @@ unsafe fn Result<Sound, AudioError> drawnIn(ref Mixer<OfflineAudioContext> mixer
     o.voiceLimit = limit;
     o.steal = rule;
     o.randomVolume = 12;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // How the levels of three plays of `drawnIn`'s sound fall: the second the quietest, the third the quietest, or each

@@ -443,7 +443,7 @@ unsafe fn Optional<AudioBuffer> twinRender(bool fromData, ref string why) {
         o.pick = PickRule::Shuffle;
         o.randomPitch = 100;
         o.randomVolume = 6;
-        made = Sound.make(mixer: m, variations: list.view(), options: o);
+        made = Sound.make(mixer: m, variations: list.viewMut(), options: o);
     }
     Sound s = match (give made) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the sound was ${n} ${why}"; return Optional::None; } };
     if (!fromData) {

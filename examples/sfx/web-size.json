@@ -615,6 +615,18 @@
           },
           "code": 256764,
           "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): the shots' key into a compressor on the steps', a send into a bus squeezed by another, a snapshot, a meter on the shots, three game parameters, one of them by labels and one the walker's speed, and the curves that read them. The library's code for each, until now in no example, is most of it."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182734,
+            "sfx.js": 13973,
+            "sfx-worklet.js": 62556
+          },
+          "code": 259263,
+          "why": "kama 0.9.1136 to 0.9.1232, kyoten's, with the port it needed: read-only reads through a named accessor, and each buffer the graph and a sound hold in a type that cannot be copied (KAMA_GAPS.md KAUD-22). Nothing the player does changed. Of the isolated build's growth the port is 224 B and the compiler 604 B, the port measured on 0.9.1136 too."
         }
       ]
     },
@@ -1181,6 +1193,17 @@
           },
           "code": 196730,
           "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): the shots' key into a compressor on the steps', a send into a bus squeezed by another, a snapshot, a meter on the shots, three game parameters, one of them by labels and one the walker's speed, and the curves that read them. The library's code for each, until now in no example, is most of it."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 183508,
+            "sfx.js": 14050
+          },
+          "code": 197558,
+          "why": "kama 0.9.1136 to 0.9.1232, kyoten's, with the port it needed: read-only reads through a named accessor, and each buffer the graph and a sound hold in a type that cannot be copied (KAMA_GAPS.md KAUD-22). Nothing the player does changed. Of the isolated build's growth the port is 224 B and the compiler 604 B, the port measured on 0.9.1136 too."
         }
       ]
     }

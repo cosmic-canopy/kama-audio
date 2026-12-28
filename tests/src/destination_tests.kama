@@ -11,7 +11,7 @@
 // The tests read the order a position at a time, and a node's muting, through the package's seam.
 
 import { Tally, named, letGo, idAt, quantumApplies, audioHolds, pollFrees, rowsHeld, refusedSoFar, flushSends,
-         expectSent, expectNothingSent, releaseDueIn, withLinks, taken, refusedAs, lands, audio::OfflineAudioContext,
+         expectSent, expectNothingSent, releaseDueIn, withLinks, taken, refusedAs, lands, toItself, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::GainNode, audio::AudioDestinationNode };
 
 export { destinationTests, orderAtIn, mutedIn, sounds, mutedOut, feedsBefore, gainAt };
@@ -308,7 +308,7 @@ fn string cyclesMuted(ref OfflineAudioContext context) {
     GainNode g7 = match (give r7) { case Ok(value: g): give g; case Err(error: e): { return "gain 7 was refused"; } };
     string why = lands(context: context, sent: 8);
     if (!why.isEmpty()) { return "the makes: ${why}"; }
-    why = taken(r: g0.connect(destination: g0), what: "0 to itself");
+    why = taken(r: toItself(node: g0), what: "0 to itself");
     if (!why.isEmpty()) { return why; }
     why = taken(r: g1.connect(destination: g2), what: "1 to 2");
     if (!why.isEmpty()) { return why; }
@@ -431,7 +431,7 @@ fn string reorders(ref OfflineAudioContext context) {
     if (!why.isEmpty()) { return why; }
     why = orderHolds(context: context, want: 2);
     if (!why.isEmpty()) { return "after a make: ${why}"; }
-    why = taken(r: a.connect(destination: a), what: "the gain's connect to itself");
+    why = taken(r: toItself(node: a), what: "the gain's connect to itself");
     if (!why.isEmpty()) { return why; }
     why = lands(context: context, sent: 1);
     if (!why.isEmpty()) { return why; }

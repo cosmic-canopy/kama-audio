@@ -112,14 +112,14 @@ unsafe fn Result<Sound, AudioError> toneIn(ref Mixer<OfflineAudioContext> mixer,
         case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
         case None: {}
     };
-    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
 }
 
 // A sound in `mixer` of one variation, `buffer`, made with `options`.
 unsafe fn Result<Sound, AudioError> soundOn(ref Mixer<OfflineAudioContext> mixer, ref AudioBuffer buffer, SoundOptions options) {
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     list.add(item: Variation.make(buffer: copy buffer, weight: 1));
-    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
 }
 
 // A sound's options: at `gain` and `priority`, fading over 10 ms.

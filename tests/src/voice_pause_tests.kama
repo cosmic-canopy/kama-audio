@@ -39,7 +39,7 @@ unsafe fn Result<Sound, AudioError> countedIn(ref Mixer<OfflineAudioContext> mix
     o.priority = priority;
     o.voiceLimit = limit;
     o.steal = rule;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // A sound in `mixer` of 4,096 frames of 0.5 at `gain` and `priority`.
@@ -53,7 +53,7 @@ unsafe fn Result<Sound, AudioError> steadyIn(ref Mixer<OfflineAudioContext> mixe
     SoundOptions o = SoundOptions.make();
     o.gain = gain;
     o.priority = priority;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // A mixer of two voices, and one voice node more for one fading out, over an offline context of 128 rows past its voice

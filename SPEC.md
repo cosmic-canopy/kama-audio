@@ -6,13 +6,14 @@ tested.
 - The decided design and the library's departures from kama's are [AGENTS.audio.md](AGENTS.audio.md).
 - Its history is the git log and [CHANGELOG.md](CHANGELOG.md).
 
-**Where it stands** (2026-12-15, kama 0.9.1136): the first slice, a sample-exact loop (`examples/loop`), has shipped. A
+**Where it stands** (2026-12-28, kama 0.9.1232): the first slice, a sample-exact loop (`examples/loop`), has shipped. A
 WAV decoded in kama loops exactly through a gain, rendered offline and played by a real-time context, natively on
 miniaudio's device and on the web on either route, its page picking the route; every leg makes the same samples, held to
 the loop's golden. Under it: the command ring and its backlog, the slot table, the way back, every capacity declared
 over the program's memory, `update()`, the engine's declared block, the start on the first gesture, a device's events
-with their cause, and natively the band-limited conversion to the device's rate. What each is, exactly, follows. Not
-published.
+with their cause, and natively the band-limited conversion to the device's rate. On it, the upper tier, `audio::sound`,
+plays a game's sounds (`examples/sfx`): voices with limits and virtual voices, buses with effects, sends and keys,
+snapshots, game parameters, and emitters around a listener. What each is, exactly, follows. Not published.
 
 ## The modules
 
@@ -828,7 +829,9 @@ carry it, since a derived type may add no public member and each node adds its o
   adds the connection in the quantum it lands in (decision 32).
 - **A connection made twice is one,** and the second connect is taken and sends nothing, as Web Audio ignores "multiple
   connections with the same termini". The reverse is another connection, and a node may connect to itself, or into a
-  cycle. The render will mute a cycle with no delay in it, as Web Audio's rendering algorithm does.
+  cycle. A node is connected to itself through a second handle on it (`GainNode again = copy node;
+  node.connect(destination: again)`): kama lends one name to be written through once in a call. The render will mute a
+  cycle with no delay in it, as Web Audio's rendering algorithm does.
 - **What it refuses, changing nothing,** checked in this order:
   - a node of another context, as `InvalidAccess`, Web Audio's `InvalidAccessError`. Contexts are told apart by their
     state's address;
@@ -3187,11 +3190,12 @@ public API alone (decision 2), so a program could build it itself.
   `BaseAudioContext`, so a sound's type names no context. Its three functions each ask for a `MixerKey`, which only the
   package can make: `stateFor(key:)`, the mixer's shared state; `masterFor(key:)`, its master; and `gainFor(key:)`, a
   `GainNode` in its context. A bus and an emitter are made through it too (§ Buses, § Emitters and the listener).
-- **Its variations are a `ConstView<Variation>`,** each made by `Variation.make(buffer:, weight:)`: an `AudioBuffer`,
-  and a weight from 0. They are copied into the sound, so the program's list may be any it can view, and stays the
-  program's. Each buffer is a copy sharing its samples, held while any copy of the sound lives. A `Variation` is a
-  counted resource too, its `buffer()` a copy and its `weight()` the weight. The sound's `variations()` answers how
-  many it holds.
+- **Its variations are a `View<Variation>`,** a list's `viewMut()`, each made by `Variation.make(buffer:, weight:)`: an
+  `AudioBuffer`, and a weight from 0. They are copied into the sound, so the program's list may be any it can view, and
+  stays the program's, unchanged. The view is a writable one because a sound shares each buffer's samples, which can be
+  written, and kama lets no copy of a buffer that can write them come out of a read-only view. Each buffer is a copy
+  sharing its samples, held while any copy of the sound lives. A `Variation` is a counted resource too, its `buffer()` a
+  copy and its `weight()` the weight. The sound's `variations()` answers how many it holds.
 - **Its state is drawn from the mixer's memory** (decision 36): one block for its variations; for a sound that shuffles,
   one for its round's marks, a byte a variation (§ The picks); then one for what its copies share, which holds the
   mixer's place from its make to its last drop. The mixer holds at most `soundCapacity`

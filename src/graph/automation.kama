@@ -176,11 +176,11 @@ type resource Automation {
 
     // `[[current value]]` as the audio side last computed it: the value at the first frame of the last quantum that
     // ended for the parameter, which it has held since when that quantum is not the last rendered (decision 120).
-    @noheap public const fn float32 snapshot(int64 parameter) { return this.params[parameter].snapshot; }
+    @noheap public const fn float32 snapshot(int64 parameter) { return this.params.read(at: parameter).snapshot; }
 
     // The value a parameter with no event holds, which the end of the quantum under way reports: its kind's at a make,
     // or the last an `Assign` or the render set.
-    @noheap public const fn float32 heldOf(int64 parameter) { return this.params[parameter].held; }
+    @noheap public const fn float32 heldOf(int64 parameter) { return this.params.read(at: parameter).held; }
 
     // ---- the parameters with something to do (decision 120) -----------------------------------------------------------
 
@@ -195,10 +195,10 @@ type resource Automation {
     // The first of them, and the one after `parameter`, one of them: below 0 at their end.
     @noheap public const fn int64 firstLive() { return this.liveHead; }
 
-    @noheap public const fn int64 liveAfter(int64 parameter) { return this.params[parameter].after; }
+    @noheap public const fn int64 liveAfter(int64 parameter) { return this.params.read(at: parameter).after; }
 
     // Whether `parameter` is one of them.
-    @noheap public const fn bool live(int64 parameter) { return this.params[parameter].after != AT_REST; }
+    @noheap public const fn bool live(int64 parameter) { return this.params.read(at: parameter).after != AT_REST; }
 
     // The end of a quantum of `frames` frames from `clock` for `parameter`, one of them, `before` the one before it on
     // their list or below 0 at its head: `endQuantum`, and then, at rest, it leaves the list. Answers whether it left.
@@ -226,10 +226,10 @@ type resource Automation {
     // held value, and that the value of the one event it may hold. What the tests hold a parameter off the list to.
     @noheap public const fn bool settled(int64 parameter, int64 clock) {
         if (!this.rests(parameter: parameter, clock: clock)) { return false; }
-        Param p = this.params[parameter];
+        Param p = this.params.read(at: parameter);
         if (bitcast<uint32>(p.snapshot) != bitcast<uint32>(p.held)) { return false; }
         int64 h = this.lists.first(parameter: parameter);
-        return h == NO_EVENT || bitcast<uint32>(this.shapes[h].value) == bitcast<uint32>(p.held);
+        return h == NO_EVENT || bitcast<uint32>(this.shapes.read(at: h).value) == bitcast<uint32>(p.held);
     }
 
     // Whether their list holds each parameter marked as one of them, once: the tests' oracle, over every parameter.
@@ -238,14 +238,14 @@ type resource Automation {
         int64 marked = 0;
         int64 p = 0;
         while (p < parameters) {
-            if (this.params[p].after != AT_REST) { marked = marked + 1; }
+            if (this.params.read(at: p).after != AT_REST) { marked = marked + 1; }
             p = p + 1;
         }
         int64 listed = 0;
         p = this.liveHead;
         while (p >= 0 && listed <= parameters) {
             listed = listed + 1;
-            p = this.params[p].after;
+            p = this.params.read(at: p).after;
         }
         return listed == marked;
     }
@@ -404,17 +404,17 @@ type resource Automation {
             return this.curveAt(at: c.prev, frame: frame);
         }
         if (e != NO_EVENT && isRamp(kind: this.lists.kindOf(at: e))) {
-            if (c.prev == NO_EVENT) { return cast<float64>(this.params[parameter].held); }
+            if (c.prev == NO_EVENT) { return cast<float64>(this.params.read(at: parameter).held); }
             float64 t0 = cast<float64>(this.lists.frameOf(at: c.prev));
-            float64 v0 = this.lists.kindOf(at: c.prev) == SET_TARGET ? c.prevStart : cast<float64>(this.shapes[c.prev].value);
+            float64 v0 = this.lists.kindOf(at: c.prev) == SET_TARGET ? c.prevStart : cast<float64>(this.shapes.read(at: c.prev).value);
             float64 t1 = cast<float64>(this.lists.frameOf(at: e));
-            float64 v1 = cast<float64>(this.shapes[e].value);
+            float64 v1 = cast<float64>(this.shapes.read(at: e).value);
             float64 x = (cast<float64>(frame) - t0) / (t1 - t0);
             if (this.lists.kindOf(at: e) == LINEAR_RAMP) { return v0 + (v1 - v0) * x; }
             if (v0 == 0 || (v0 < 0) != (v1 < 0)) { return v0; }
             return v0 * pow(x: v1 / v0, y: x);
         }
-        if (c.prev == NO_EVENT) { return cast<float64>(this.params[parameter].held); }
+        if (c.prev == NO_EVENT) { return cast<float64>(this.params.read(at: parameter).held); }
         return this.endOf(at: c.prev, start: c.prevStart, frame: frame);
     }
 
@@ -433,7 +433,7 @@ type resource Automation {
         }
         if (c.prev == NO_EVENT) { return true; }
         uint8 kind = this.lists.kindOf(at: c.prev);
-        return kind != CURVE && (kind != SET_TARGET || this.shapes[c.prev].constant == 0);
+        return kind != CURVE && (kind != SET_TARGET || this.shapes.read(at: c.prev).constant == 0);
     }
 
     // The end of a quantum of `frames` frames from `clock`: the value at its first frame kept as `[[current value]]`,
@@ -491,8 +491,8 @@ type resource Automation {
     // Curve `at`'s value at `frame`, of its D: between the values `(N − 1) (frame − T) / D` is between. The last value
     // ends the walk over the block, though a frame of its D never reaches it.
     @noheap const fn float64 curveAt(int64 at, int64 frame) {
-        int64 slot = slotOf(id: this.shapes[at].buffer);
-        Curve c = this.curves[slot];
+        int64 slot = slotOf(id: this.shapes.read(at: at).buffer);
+        Curve c = this.curves.read(at: slot);
         float64 along = cast<float64>(c.count - 1) * (cast<float64>(frame - this.lists.frameOf(at: at)) / cast<float64>(c.frames));
         int64 k = cast<int64>(along);
         if (k >= c.count - 1) { return this.valueIn(c: c, index: c.count - 1); }
@@ -506,10 +506,10 @@ type resource Automation {
     // The value event `at` gives at `frame`, at or after its own: a set's value, a ramp's or a curve's end, or a target's
     // approach from `start`. Never a curve's: whatever follows a curve starts from its end.
     @noheap const fn float64 endOf(int64 at, float64 start, int64 frame) {
-        float64 v = cast<float64>(this.shapes[at].value);
-        if (this.lists.kindOf(at: at) != SET_TARGET || this.shapes[at].constant == 0) { return v; }
+        float64 v = cast<float64>(this.shapes.read(at: at).value);
+        if (this.lists.kindOf(at: at) != SET_TARGET || this.shapes.read(at: at).constant == 0) { return v; }
         float64 elapsed = cast<float64>(frame - this.lists.frameOf(at: at));
-        float64 tau = cast<float64>(this.shapes[at].constant) * this.rate;
+        float64 tau = cast<float64>(this.shapes.read(at: at).constant) * this.rate;
         return v + (start - v) * exp(x: -elapsed / tau);
     }
 
@@ -527,7 +527,7 @@ type resource Automation {
 
     // A first event's start, when it is a target: kept, or the held value, which nothing has moved on since it began.
     @noheap const fn float64 headStart(int64 at, int64 parameter) {
-        if (this.shapes[at].known) { return cast<float64>(this.shapes[at].start); }
-        return cast<float64>(this.params[parameter].held);
+        if (this.shapes.read(at: at).known) { return cast<float64>(this.shapes.read(at: at).start); }
+        return cast<float64>(this.params.read(at: parameter).held);
     }
 }

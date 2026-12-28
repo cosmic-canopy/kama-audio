@@ -100,7 +100,7 @@ unsafe fn Result<Sound, AudioError> longIn(ref Mixer<OfflineAudioContext> mixer,
     };
     SoundOptions o = SoundOptions.make();
     o.gain = gain;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // A sound in `mixer` of one variation, `frames` frames of `value`, at `gain`, fading over `fade` when stopped.
@@ -115,7 +115,7 @@ unsafe fn Result<Sound, AudioError> fadedIn(ref Mixer<OfflineAudioContext> mixer
     SoundOptions o = SoundOptions.make();
     o.gain = gain;
     o.fade = fade;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // "" when a stop was taken, or what it answered instead.
@@ -140,7 +140,7 @@ unsafe fn Result<Sound, AudioError> loudIn(ref Mixer<OfflineAudioContext> mixer,
     addFilled(list: list, value: value, weight: 1);
     SoundOptions o = SoundOptions.make();
     o.gain = gain;
-    return Sound.make(mixer: mixer, variations: list.view(), options: o);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
 }
 
 // "" when a play was refused with the error named `want`, or why not.
@@ -196,7 +196,7 @@ unsafe fn string weightZeroSilent() {
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     addFilled(list: list, value: 0.125, weight: 0);
     addFilled(list: list, value: 0.5, weight: 3);
-    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.viewMut(), options: SoundOptions.make());
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
     Result<Voice, AudioError> played = m.play(sound: s);
     Voice v = match (played) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play was ${n}"; } };
@@ -703,7 +703,7 @@ unsafe fn string startsOfStopped() {
         case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
         case None: { return "the buffer was refused"; }
     };
-    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.viewMut(), options: SoundOptions.make());
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
     Result<Voice, AudioError> played = m.play(sound: s);
     Voice v = match (played) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "the play was ${n}"; } };

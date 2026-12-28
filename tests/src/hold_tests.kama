@@ -328,7 +328,7 @@ unsafe fn string playStartsAtTheHold() {
         case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
         case None: { return "the buffer was refused"; }
     };
-    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.view(), options: SoundOptions.make());
+    Result<Sound, AudioError> rs = Sound.make(mixer: m, variations: list.viewMut(), options: SoundOptions.make());
     Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
     string why = takes(r: m.context().holdUntil(time: at48k(frame: 512)), what: "a hold at frame 512");
     if (!why.isEmpty()) { return why; }

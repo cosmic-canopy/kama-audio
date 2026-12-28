@@ -150,7 +150,7 @@ type resource SceneFiles {
     }
 
     // The sound of file `index`, a copy sharing its samples.
-    public const fn AudioBuffer buffer(isize index) { return copy this.buffers[index]; }
+    public fn AudioBuffer buffer(isize index) { return copy this.buffers[index]; }
 
     // The step's sound in `mixer`, as its record defines it through `assets`.
     public unsafe fn Result<Sound, AudioError> footstepIn(SoundMixer mixer, SoundAssets assets) {
@@ -186,7 +186,7 @@ type resource SceneShelf implements SoundAssets {
     GameParameter surface;
     GameParameter pace;
 
-    public unsafe ctor of(const ref SceneFiles files, Bus steps, Bus shots, GameParameter surface, GameParameter pace) {
+    public unsafe ctor of(ref SceneFiles files, Bus steps, Bus shots, GameParameter surface, GameParameter pace) {
         this.buffers = DynamicArray::<AudioBuffer>.withCapacity(capacity: SOUND_FILES);
         isize i = 0;
         while (i < SOUND_FILES) {
@@ -641,13 +641,13 @@ unsafe fn Result<Send, AudioError> duckOf(BaseAudioContext context, ref Bus step
 // The shots' send: some of them into a bus of its own under `master`, squeezed hard there and mixed back under them, so
 // a shot is bigger and no louder at its peak (decision 133). A bus with a reverb would take its place; the package has
 // none yet (AUD-30's step 10).
-unsafe fn Result<Send, AudioError> punchOf(SoundMixer mixer, BaseAudioContext context, ref Bus master, ref Bus shots) {
+unsafe fn Result<Send, AudioError> punchOf<C: BaseAudioContext>(ref Mixer<C> mixer, ref Bus master, ref Bus shots) {
     Result<Bus, AudioError> madeBus = Bus.make(mixer: mixer, parent: master, options: BusOptions.make());
     Bus squeezed = match (give madeBus) { case Ok(value: b): give b; case Err(error: e): { return Result::Err(error: e); } };
     DynamicsCompressorOptions o = DynamicsCompressorOptions.make();
     o.threshold = -40;
     o.ratio = 20;
-    Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: context, options: o);
+    Result<DynamicsCompressorNode, AudioError> made = DynamicsCompressorNode.make(context: mixer.context(), options: o);
     DynamicsCompressorNode squeeze = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Result::Err(error: e); } };
     Result<Unit, AudioError> added = squeezed.addEffect(node: squeeze);
     match (added) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
@@ -787,7 +787,7 @@ type resource Scene<C: BaseAudioContext> {
         Bus shots = match (give madeShots) { case Ok(value: b): give b; case Err(error: e): { return Result::Err(error: e); } };
         Result<Send, AudioError> madeDuck = duckOf(context: m.context(), steps: steps, shots: shots);
         Send duck = match (give madeDuck) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
-        Result<Send, AudioError> madePunch = punchOf(mixer: m, context: m.context(), master: master, shots: shots);
+        Result<Send, AudioError> madePunch = punchOf(mixer: m, master: master, shots: shots);
         Send punch = match (give madePunch) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };
         Result<Snapshot, AudioError> madeFight = fightOf(mixer: m, steps: steps, punch: punch);
         Snapshot fight = match (give madeFight) { case Ok(value: s): give s; case Err(error: e): { return Result::Err(error: e); } };

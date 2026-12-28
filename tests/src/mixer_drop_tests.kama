@@ -121,7 +121,7 @@ unsafe fn string playedAndDropped(AudioMemory memory, int32 parts, bool mixerFir
     SoundOptions o = SoundOptions.make();
     o.loop = true;
     o.placed = true;
-    Result<Sound, AudioError> madeSound = Sound.make(mixer: m, variations: list.view(), options: o);
+    Result<Sound, AudioError> madeSound = Sound.make(mixer: m, variations: list.viewMut(), options: o);
     Sound sound = match (give madeSound) { case Ok(value: x): give x; case Err(error: e): { return "the sound was refused"; } };
     noted(why: why, r: sound.setBus(bus: bus), what: "the sound's bus");
     Result<Emitter, AudioError> madeAt = Emitter.make(mixer: m, options: EmitterOptions.make());

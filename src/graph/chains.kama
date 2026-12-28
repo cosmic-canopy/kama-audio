@@ -113,9 +113,9 @@ type resource Chains {
     @noheap public const fn int64 rowOf(int64 owner, int64 index) {
         if (index < CHUNK) { return owner; }
         int64 k = (index - CHUNK) / CHUNK;
-        int64 c = this.heads[owner];
+        int64 c = this.heads.read(at: owner);
         while (k > 0 && c != NO_CHUNK) {
-            c = this.nexts[c];
+            c = this.nexts.read(at: c);
             k = k - 1;
         }
         return c == NO_CHUNK ? -1 : this.heads.count() + c;
@@ -128,9 +128,9 @@ type resource Chains {
     }
 
     // `owner`'s first chunk and a chunk's next, NO_CHUNK at the end; and a chunk's row.
-    @noheap public const fn int64 first(int64 owner) { return this.heads[owner]; }
+    @noheap public const fn int64 first(int64 owner) { return this.heads.read(at: owner); }
 
-    @noheap public const fn int64 next(int64 chunk) { return this.nexts[chunk]; }
+    @noheap public const fn int64 next(int64 chunk) { return this.nexts.read(at: chunk); }
 
     @noheap public const fn int64 rowOfChunk(int64 chunk) { return this.heads.count() + chunk; }
 

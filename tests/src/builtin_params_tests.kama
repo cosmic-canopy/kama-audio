@@ -364,7 +364,7 @@ unsafe fn Optional<AudioBuffer> placedScene(bool worked, ref string why) {
     so.loop = true;
     so.placed = true;
     so.refDistance = 4;
-    Result<Sound, AudioError> made = Sound.make(mixer: m, variations: list.view(), options: so);
+    Result<Sound, AudioError> made = Sound.make(mixer: m, variations: list.viewMut(), options: so);
     Sound engine = match (give made) { case Ok(value: s): give s; case Err(error: e): { why = "the sound was refused"; return Optional::None; } };
     GameParameterOptions o = GameParameterOptions.make();
     o.maximum = 100;

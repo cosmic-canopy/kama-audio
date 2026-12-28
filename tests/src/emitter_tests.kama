@@ -87,7 +87,7 @@ unsafe fn Result<Sound, AudioError> soundIn(ref Mixer<OfflineAudioContext> mixer
         case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
         case None: {}
     };
-    return Sound.make(mixer: mixer, variations: list.view(), options: options);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
 }
 
 // An emitter's options at `x`, `y`, `z`.

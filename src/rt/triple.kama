@@ -124,12 +124,12 @@ type resource TripleBuffer<H: value, R: value, A: Allocator = GlobalAllocator> {
     }
 
     // The header of the copy the reader holds.
-    public const fn H header() { return this.headers[this.front]; }
+    public const fn H header() { return this.headers.read(at: this.front); }
 
     // The row at `index` of the copy the reader holds, or none outside its rows.
     public const fn Optional<R> row(int64 index) {
         if (index < 0 || index >= this.rows) { return Optional::None; }
-        return Optional::Some(value: this.cells[this.front * this.rows + index]);
+        return Optional::Some(value: this.cells.read(at: this.front * this.rows + index));
     }
 
     // The rows a copy holds.

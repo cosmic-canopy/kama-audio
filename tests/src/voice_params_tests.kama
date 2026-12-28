@@ -92,7 +92,7 @@ unsafe fn Optional<Sound> loopedSound(ref Mixer<OfflineAudioContext> mixer, ref 
     SoundOptions o = SoundOptions.make();
     o.gain = gain;
     o.loop = true;
-    Result<Sound, AudioError> made = Sound.make(mixer: mixer, variations: list.view(), options: o);
+    Result<Sound, AudioError> made = Sound.make(mixer: mixer, variations: list.viewMut(), options: o);
     return match (give made) { case Ok(value: s): Optional::Some(value: give s); case Err(error: e): Optional::None; };
 }
 

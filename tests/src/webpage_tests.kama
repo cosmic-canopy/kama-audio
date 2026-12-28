@@ -122,7 +122,7 @@ unsafe fn string factoryFailsUrl() {
 }
 
 // A module that loads as an instance does and waits at its start: its factory adds a run dependency, as emscripten's
-// data loader does in an instance packed with the program's files, which a worklet cannot fetch (KAUD-21), and never
+// data loader does in an instance packed with the program's files, which a worklet cannot fetch, and never
 // settles, as such an instance's release build never starts (decision 95).
 unsafe fn string waitingUrl() {
     string text = "var createEngine = (m) => { m['monitorRunDependencies']?.(1); return new Promise(() => {}); };";

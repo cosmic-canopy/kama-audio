@@ -20,5 +20,10 @@
 # type (KR-515), an override reaching its package anywhere in the graph (KR-517), a native webgpu build's SDK found
 # beside the compiler (KR-518) and a field's query answer (KR-520), none of which changes the package's source, and
 # moves no KAUD entry.
-KAMA_VERSION=0.9.1136
-KAMA_BUILD=g856223c0
+# 2026-12-28: 0.9.1232 (94f35abb), kyoten's since its fcc942a (2026-12-20), its pin on the Mac built from a clean clone.
+# Held back since 2026-12-14 by KAUD-22, which refuses the package from 0.9.1156 to 0.9.1310: it is passed with two
+# types of the package's own (src/graph/graph.kama's RowBuffer, src/sound/sound.kama's KeptVariation), which go once
+# the pin is 0.9.1311 or later. The range carries KR-531's deep `const`, one name refused as two writable borrows in
+# one call, and KR-528, which fixes KAUD-21. The source also builds on kama's newest, 0.9.1377 (b3631af1).
+KAMA_VERSION=0.9.1232
+KAMA_BUILD=g94f35abb

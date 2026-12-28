@@ -1522,7 +1522,7 @@ unsafe fn Result<Sound, AudioError> steadyAt(ref Mixer<OfflineAudioContext> mixe
     };
     SoundOptions so = SoundOptions.make();
     so.gain = gain;
-    return Sound.make(mixer: mixer, variations: list.view(), options: so);
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: so);
 }
 
 // The bus a make answered, or a bus that is not one, `why` saying why.

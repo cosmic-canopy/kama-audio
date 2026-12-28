@@ -68,7 +68,7 @@ unsafe fn Result<Sound, AudioError> steadyIn(ref Mixer<OfflineAudioContext> mixe
         case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1));
         case None: {}
     };
-    return Sound.make(mixer: mixer, variations: list.view(), options: SoundOptions.make());
+    return Sound.make(mixer: mixer, variations: list.viewMut(), options: SoundOptions.make());
 }
 
 // "" when a bus's make was refused with the error named `want`, or why not.
@@ -835,7 +835,7 @@ unsafe fn string weighsEachParent() {
     };
     SoundOptions so = SoundOptions.make();
     so.gain = 0.3;
-    Result<Sound, AudioError> rq = Sound.make(mixer: m, variations: list.view(), options: so);
+    Result<Sound, AudioError> rq = Sound.make(mixer: m, variations: list.viewMut(), options: so);
     Sound third = match (give rq) { case Ok(value: x): give x; case Err(error: e): { return "the sound at 0.3 was refused"; } };
     string why = takes(r: deep.setBus(bus: inner), what: "the first sound's bus");
     if (why.isEmpty()) { why = takes(r: shallow.setBus(bus: outer), what: "the second sound's bus"); }

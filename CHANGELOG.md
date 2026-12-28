@@ -5,6 +5,18 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Builds on kama 0.9.1232, kyoten's, and on kama's newest, 0.9.1377 (2026-12-28). It built on none from 0.9.1156 until
+  now.
+  - Changed: `Sound.make`'s `variations` is a `View<Variation>`, where it was a `ConstView<Variation>`, so a program
+    hands it `list.viewMut()` in place of `list.view()`. The sound copies each buffer to share its samples, which can be
+    written, and kama refuses such a copy out of a read-only view. The list itself is only read.
+  - Changed: a node is connected to itself through a second handle on it, `copy node`, since kama now refuses one name
+    as both a call's receiver and an argument it may write through.
+  - A program's `assets`, and a dependency's `preloadFiles`, no longer reach a worklet's instance: kama leaves them out,
+    so a program that plays on the page route names its files as it likes, where it had to keep them out by hand.
+  - Until kyoten's kama passes 0.9.1311, a sound's variations and the graph's buffers are each held in a type of the
+    package's own that cannot be copied (KAMA_GAPS.md KAUD-22).
+
 - `examples/sfx`'s scene uses the mix (AUD-30's second part, step 6f, decision 133, 2026-12-28): the shots' bus keys a
   compressor that lowers the steps, a send squeezes some of the shots under them, a snapshot is on for the fight, the
   shots' meter dulls the steps through a game parameter, and the step's sound follows the surface and the walker's

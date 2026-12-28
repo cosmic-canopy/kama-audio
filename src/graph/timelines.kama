@@ -91,21 +91,21 @@ type resource Timelines {
     }
 
     // A walk over a timeline: its first event, or NO_EVENT; the event after `at`; and `at`'s frame and kind.
-    public const fn int64 first(int64 parameter) { return this.heads[parameter]; }
+    public const fn int64 first(int64 parameter) { return this.heads.read(at: parameter); }
 
-    public const fn int64 nextOf(int64 at) { return this.points[at].next; }
+    public const fn int64 nextOf(int64 at) { return this.points.read(at: at).next; }
 
-    public const fn int64 frameOf(int64 at) { return this.points[at].frame; }
+    public const fn int64 frameOf(int64 at) { return this.points.read(at: at).frame; }
 
-    public const fn uint8 kindOf(int64 at) { return this.points[at].kind; }
+    public const fn uint8 kindOf(int64 at) { return this.points.read(at: at).kind; }
 
     // The last event of `parameter` at or before `frame`, or NO_EVENT.
     public const fn int64 lastAtOrBefore(int64 parameter, int64 frame) {
         int64 prev = NO_EVENT;
-        int64 e = this.heads[parameter];
-        while (e != NO_EVENT && this.points[e].frame <= frame) {
+        int64 e = this.heads.read(at: parameter);
+        while (e != NO_EVENT && this.points.read(at: e).frame <= frame) {
             prev = e;
-            e = this.points[e].next;
+            e = this.points.read(at: e).next;
         }
         return prev;
     }
@@ -116,29 +116,29 @@ type resource Timelines {
     // The first event of `parameter` after `frame`, or NO_EVENT.
     public const fn int64 firstAfter(int64 parameter, int64 frame) {
         int64 at = this.lastAtOrBefore(parameter: parameter, frame: frame);
-        return at == NO_EVENT ? this.heads[parameter] : this.points[at].next;
+        return at == NO_EVENT ? this.heads.read(at: parameter) : this.points.read(at: at).next;
     }
 
     // Whether `frame` is inside a curve of `parameter`: at its first frame or after, and before its end's.
     public const fn bool inCurve(int64 parameter, int64 frame) {
         int64 at = this.lastAtOrBefore(parameter: parameter, frame: frame);
-        return at != NO_EVENT && this.points[at].kind == CURVE;
+        return at != NO_EVENT && this.points.read(at: at).kind == CURVE;
     }
 
     // The first event a cancelScheduledValues at `frame` takes out, or NO_EVENT: the curve `frame` is inside, or the
     // first at or after it.
     public const fn int64 firstCancelled(int64 parameter, int64 frame) {
         int64 at = this.lastAtOrBefore(parameter: parameter, frame: frame - 1);
-        if (at != NO_EVENT && this.points[at].kind == CURVE && this.points[this.points[at].next].frame > frame) { return at; }
-        return at == NO_EVENT ? this.heads[parameter] : this.points[at].next;
+        if (at != NO_EVENT && this.points.read(at: at).kind == CURVE && this.points.read(at: this.points.read(at: at).next).frame > frame) { return at; }
+        return at == NO_EVENT ? this.heads.read(at: parameter) : this.points.read(at: at).next;
     }
 
     // Whether `parameter`'s timeline holds a curve.
     public const fn bool holdsCurve(int64 parameter) {
-        int64 e = this.heads[parameter];
+        int64 e = this.heads.read(at: parameter);
         while (e != NO_EVENT) {
-            if (this.points[e].kind == CURVE) { return true; }
-            e = this.points[e].next;
+            if (this.points.read(at: e).kind == CURVE) { return true; }
+            e = this.points.read(at: e).next;
         }
         return false;
     }
@@ -149,7 +149,7 @@ type resource Timelines {
     // the anchor, and the two agree (decision 108).
     public const fn bool bare(int64 parameter, int64 frame, int64 ramp) {
         int64 prev = this.lastAtOrBefore(parameter: parameter, frame: ramp);
-        return prev == NO_EVENT || (this.points[prev].kind == SET_TARGET && this.points[prev].frame <= frame);
+        return prev == NO_EVENT || (this.points.read(at: prev).kind == SET_TARGET && this.points.read(at: prev).frame <= frame);
     }
 
     // Whether the last event at or before `frame` is at `frame`: a ramp from now's start, once its hold there has left
@@ -157,7 +157,7 @@ type resource Timelines {
     // (decision 108).
     public const fn bool startsAt(int64 parameter, int64 frame) {
         int64 prev = this.lastAtOrBefore(parameter: parameter, frame: frame);
-        return prev != NO_EVENT && this.points[prev].frame == frame;
+        return prev != NO_EVENT && this.points.read(at: prev).frame == frame;
     }
 
     // How many events every parameter holds, how many the pool has, and how many more it can take. A point the program
@@ -174,10 +174,10 @@ type resource Timelines {
     // How many events `parameter` holds after `frame`.
     public const fn isize countAfter(int64 parameter, int64 frame) {
         isize n = 0;
-        int64 e = this.heads[parameter];
+        int64 e = this.heads.read(at: parameter);
         while (e != NO_EVENT) {
-            if (this.points[e].frame > frame) { n = n + 1; }
-            e = this.points[e].next;
+            if (this.points.read(at: e).frame > frame) { n = n + 1; }
+            e = this.points.read(at: e).next;
         }
         return n;
     }
@@ -301,10 +301,10 @@ type resource Timelines {
     // The event of `parameter` before `at`, or the last when `at` is NO_EVENT; NO_EVENT when there is none before it.
     const fn int64 before(int64 parameter, int64 at) {
         int64 prev = NO_EVENT;
-        int64 e = this.heads[parameter];
+        int64 e = this.heads.read(at: parameter);
         while (e != at && e != NO_EVENT) {
             prev = e;
-            e = this.points[e].next;
+            e = this.points.read(at: e).next;
         }
         return prev;
     }

@@ -92,7 +92,7 @@ type resource Connections {
     public const fn bool has(int64 from, int64 to, int32 input) {
         int64 e = this.firstOut(slot: slotOf(id: from));
         while (e != NO_CONNECTION) {
-            if (this.edges[e].to == to && (input == EVERY_INPUT || this.edges[e].input == input)) { return true; }
+            if (this.edges.read(at: e).to == to && (input == EVERY_INPUT || this.edges.read(at: e).input == input)) { return true; }
             e = this.nextOut(edge: e);
         }
         return false;
@@ -167,17 +167,17 @@ type resource Connections {
     // list; and the node `edge` goes to, and which of its inputs.
     public const fn int64 firstOut(int64 slot) {
         if (slot < 0 || slot >= this.heads.count()) { return NO_CONNECTION; }
-        return this.heads[slot];
+        return this.heads.read(at: slot);
     }
 
-    public const fn int64 nextOut(int64 edge) { return cast<int64>(this.edges[edge].next); }
+    public const fn int64 nextOut(int64 edge) { return cast<int64>(this.edges.read(at: edge).next); }
 
-    public const fn int64 toOf(int64 edge) { return this.edges[edge].to; }
+    public const fn int64 toOf(int64 edge) { return this.edges.read(at: edge).to; }
 
-    public const fn int32 inputOf(int64 edge) { return this.edges[edge].input; }
+    public const fn int32 inputOf(int64 edge) { return this.edges.read(at: edge).input; }
 
     // How many connections go into `slot` (AUD-53).
-    public const fn int64 inputsOf(int64 slot) { return this.ins[slot]; }
+    public const fn int64 inputsOf(int64 slot) { return this.ins.read(at: slot); }
 
     // The count of inputs of the node `to` names, moved `by` one: a node its caller holds, so one of its slots.
     private fn void countIn(int64 to, int64 by) {

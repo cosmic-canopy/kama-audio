@@ -2316,10 +2316,13 @@ Web Audio's § Spatialization/Panning, in `audio::graph`'s `spatial.kama` and th
   forward and up, by the spec's steps: the source's direction projected onto the listener's horizontal plane, its
   angle from the right vector, 0 ahead and 90 on the right. The geometry is float64 from the parameters' float32
   values, as Chromium's azimuth and all of Gecko's are.
-- **Where the spec's normalizing is undefined, the azimuth is 0:** a source at the listener, straight above or below
-  it, or a listener whose forward lies along its up. A vector that cannot be normalized stays zero, as Chromium's
-  does, so every dot product with it is 0; and each dot product is clamped to [−1, 1] before `acos`, as Chromium's is,
-  since a direction exactly on the right can round to 1.0000000000000002.
+- **Where the spec's normalizing is undefined, the azimuth is 0:** a source at the listener, straight above or below it,
+  or a listener whose forward lies along its up. A vector that cannot be normalized stays zero, as Chromium's does, so
+  every dot product with it is 0; and each dot product is clamped to [−1, 1] before `acos`, as Chromium's is, since a
+  direction exactly on the right can round to 1.0000000000000002. Straight above a listener that is tilted, what the
+  projection leaves is a rounding and not zero, up to 1.2e-15 of a direction of length one over 800,000 turns of whole
+  numbers, and it points anywhere: a listener facing (0, 1, −1) with (1, 3, 3) up heard a source at (1, 3, 3) at 76.7°,
+  nearly hard right. No longer than 1e-14, it is zero here, so the source is in the middle. Chromium normalizes it.
 - **Equal power:** the azimuth folded into [−90, 90], a source behind panned as its mirror in front; a mono input at
   x = (azimuth + 90) / 180 goes out as its value times cos(x π/2) on the left and sin(x π/2) on the right; a stereo one,
   at x = (azimuth + 90) / 90 on the left and azimuth / 90 on the right, keeps the channel on the source's side and adds
@@ -2387,6 +2390,8 @@ panner's render):
 - in a quad context, a quad source down-mixed to stereo before it is panned and the output's two surrounds silent,
   and in a mono context the stereo output down-mixed by the destination;
 - azimuth 0 for a source at the listener, straight above it, and below and beside a listener facing along its up;
+- azimuth 0 for one straight above and straight below a tilted listener (2026-12-27, red at 76.7° before its fix), and
+  90 for one to a level listener's right by a third of a billionth of its height, which a wider bound would centre;
 - a position ramped inside a quantum, every frame panned by its own position;
 - a panner nothing feeds, and one forged with no chunks fed a constant, both silent, nothing refused;
 - in nodes of one channel, the stereo output carried down-mixed and counted once a quantum;
@@ -7728,6 +7733,7 @@ byte after each mutation):
   which no linear case stood under, now at 1 m with 2 m; and no clamped-max, a `Made` setting no bound, and the
   panner unbounded, all three hidden while the cases' contexts had two channels, so `twoChannelsAtMost` now runs in a
   quad context and holds the surrounds silent;
+- **the bound under which a projection is nothing** (2026-12-27): none, which was its case's red run, and one of 1e-9;
 - **one is equivalent:** going on with no right vector, a forward along the up, where the early return gives azimuth
   0. The spec's steps then give 0 or −180, and the equal-power fold takes −180 to 0, so the pan is the same. It is
   kept, as the spec's guard and HRTF's. Not mutated, equivalent by construction: the steady quantum forced off, which

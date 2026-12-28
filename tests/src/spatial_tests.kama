@@ -574,6 +574,45 @@ unsafe fn string undefinedAzimuth() {
     return "";
 }
 
+// A listener looking up at 45 degrees with its head tilted, a source straight above it, then straight below: azimuth 0,
+// though what the projection leaves of either is rounding, which points anywhere; then the listener level and a source
+// all but straight above it, to its right by less than a billionth of its height: azimuth 90.
+unsafe fn string aboveATiltedListener() {
+    Optional<OfflineAudioContext> got = spaceOf(channels: 2, length: 384, perUpdate: 384);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions o = PannerOptions.make();
+    o.refDistance = 5.0;
+    Optional<PannerNode> rp = pannerTo(context: context, options: o);
+    PannerNode p = match (give rp) { case Some(value: n): give n; case None: { return "the panner was refused"; } };
+    Optional<ConstantSourceNode> c = constantInto(context: context, p: p, offset: 1);
+    if (c.isNone()) { return "the constant was refused"; }
+    AudioListener l = context.listener();
+    InlineArray<AudioParam>#(6) turn = [l.forwardX(), l.forwardY(), l.forwardZ(), l.upX(), l.upY(), l.upZ()];
+    InlineArray<float32>#(12) set = [0, 1, -1, 1, 3, 3, 0, 0, -1, 0, 1, 0];
+    string why = "";
+    isize i = 0;
+    while (i < 12) {
+        if (why.isEmpty()) { why = takes(r: turn[i % 6].setValueAtTime(value: set[i], startTime: timeOf(frame: i < 6 ? 0 : 256)), what: "the turn"); }
+        i = i + 1;
+    }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 1, y: 3, z: 3, frame: 0); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: -1, y: -3, z: -3, frame: 128); }
+    if (why.isEmpty()) { why = placeAt(p: p, x: 0.000000001, y: 3, z: 0, frame: 256); }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = rendered(context: context);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 frame = 64;
+    while (frame < 384) {
+        InlineArray<float64>#(2) want = [0.0; (2)];
+        panFrame(azimuth: frame < 256 ? 0 : 90, stereo: false, l: 1, r: 0, out: want);
+        why = holdsNear(b: b, channel: 0, frame: frame, want: want[0], what: "azimuth 0, 0 and 90");
+        if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: frame, want: want[1], what: "azimuth 0, 0 and 90"); }
+        if (!why.isEmpty()) { return why; }
+        frame = frame + 128;
+    }
+    return "";
+}
+
 // positionX ramped from -1 at frame 0 to 1 at frame 128 a metre ahead: every frame of the quantum panned by its own
 // position.
 unsafe fn string everyFrame() {
@@ -892,6 +931,8 @@ unsafe fn void spatialTests(ref Tally t) {
               why: twoChannelsAtMost());
     t.verdict(name: "panning: a source at the listener, straight above it, or a listener facing along its up, is at azimuth 0",
               why: undefinedAzimuth());
+    t.verdict(name: "panning: a source straight above or below a tilted listener is at azimuth 0, and one just off it where it is",
+              why: aboveATiltedListener());
     t.verdict(name: "panning: a position automated inside a quantum pans every frame", why: everyFrame());
     t.verdict(name: "panning: a panner nothing feeds sounds nothing", why: silentWithoutInput());
     t.verdict(name: "panning: in nodes of one channel, its stereo output is carried down-mixed, half of each, and counted",

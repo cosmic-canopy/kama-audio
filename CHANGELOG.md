@@ -5,6 +5,9 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Fixed: a source straight above or below a tilted listener was panned to whichever side rounding left it, up to nearly
+  hard left or right, and is now in the middle, as one above a level listener was (2026-12-27).
+
 - Game parameters of whole numbers, their labels, and a parameter and a sound's curves as data (AUD-30's second part,
   step 6d's last part, decision 133, 2026-12-27): `GameParameterOptions.discrete`, `GameParameterRecord`, `CurveRecord`,
   `CurvePointRecord`, `GameParameter.fromRecord`, `GameParameter.valueNamed` and `GameParameter.discrete`, new.

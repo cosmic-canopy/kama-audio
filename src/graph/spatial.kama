@@ -7,8 +7,9 @@
 //   computation is, so a source a few metres off a long way from the origin still pans where it is.
 // - **Where the spec's normalizing is undefined, the azimuth is 0:** a source at the listener, straight above or below
 //   it, or a listener whose forward lies along its up. Chromium answers so: a vector it cannot normalize stays zero, so
-//   every dot product with it is 0. Each dot product is clamped to [-1, 1] before `acos`, as Chromium's is, so a
-//   rounding just past 1 is never a NaN.
+//   every dot product with it is 0. Straight above a tilted listener, though, the projection leaves a rounding, not
+//   zero, which Chromium normalizes and pans anywhere; no longer than `ROUNDING`, it is zero here. Each dot product is
+//   clamped to [-1, 1] before `acos`, as Chromium's is, so a rounding just past 1 is never a NaN.
 // - **`rolloffFactor` is clamped to its model's nominal range** while processing, [0, 1] for "linear" and [0, ∞) for
 //   the others, in every case, as the spec says and Gecko does; Chromium leaves "linear"'s unclamped where its two
 //   distances are equal.
@@ -20,6 +21,10 @@ import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::
 export { Vec3, Pan, panOf, stereoPanOf, distanceGain };
 
 comptime float64 PI = 3.141592653589793;
+
+// The most a vector of length one that projects to nothing can keep of it, measured at 1.2e-15 (SPEC.md § The panner's
+// render), with room to spare: a direction nearer straight above than this is straight above.
+comptime float64 ROUNDING = 0.00000000000001;
 
 // A point or a direction in the listener's space.
 type value Vec3 {
@@ -63,7 +68,10 @@ type value Vec3 {
     Vec3 rightNorm = unit(a: right);
     Vec3 forwardNorm = unit(a: forward);
     Vec3 upNorm = cross(a: rightNorm, b: forwardNorm);
-    Vec3 projected = unit(a: minus(a: toSource, b: scaled(a: upNorm, k: dot(a: toSource, b: upNorm))));
+    Vec3 level = minus(a: toSource, b: scaled(a: upNorm, k: dot(a: toSource, b: upNorm)));
+    float64 m = magnitude(a: level);
+    if (m <= ROUNDING) { return 0; }
+    Vec3 projected = scaled(a: level, k: 1.0 / m);
     float64 across = dot(a: projected, b: rightNorm);
     if (across < -1) { across = -1; } else if (across > 1) { across = 1; }
     float64 azimuth = 180 * acos(x: across) / PI;

@@ -1748,10 +1748,16 @@ natively. What it built is SPEC.md; how, session by session, follows.
          amount a point says, and the program sets a velocity (decision 133). Asked then whether sound bouncing off
          objects is a later item: it is AUD-20 (decision 20), the reverbs, their zones and occlusion as the program sets
          them AUD-30's steps 7 and 10.
+       - **Step 6d5 built, test-first: a curve's bent stretches** (SPEC.md §§ Game parameters, Sound records):
+         `CurvePoint.bend`, and a record's.
+         - *held by* six `bent-curves` cases, a scene and the `bent-curves` golden, all but one red against a stub,
+           forty voices at random to the bit as by hand among them. 36 mutations, all caught at the first run.
+         - *its costs:* 4 B a point of a curve, no memory of sfx's or the loop's; sfx's web code 190 B more isolated and
+           89 fewer on its page build, the loop's none.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d5, a
-            curve's bent stretches; 6e2, a voice's speed; 6f, sfx's uses, asked, which turn FEATURES'
-            Sends and returns, Ducking, Game parameters, Built-in parameters and Meters rows built.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6e2, a
+            voice's speed; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters,
+            Built-in parameters and Meters rows built.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

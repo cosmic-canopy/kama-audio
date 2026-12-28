@@ -365,7 +365,8 @@ kyoten's fps example (KYR-65).
          *Built 2026-12-27 (SPEC.md §§ Game parameters, Sound records): `GameParameterOptions.discrete`,
          `GameParameterRecord` and its labels, `SoundRecord.gainCurves` and `pitchCurves`.*
        - **6d5. a bent stretch:** `CurvePoint.bend` and the record's, -1 to 1, of the stretch after its point, the
-         owner's answer of 2026-12-28 (decision 133, *What 6d5's layout settles*).
+         owner's answer of 2026-12-28 (decision 133, *What 6d5's layout settles*). *Built 2026-12-28 (SPEC.md § Game
+         parameters).*
      - **6e. built-in parameters:** distance, direction, elevation and speed, each a voice's, worked at each update by
        FMOD's definitions in Web Audio's frame and read by a sound's curves. FEATURES: Built-in parameters. *Laid out
        2026-12-27* (decision 133, *What 6e's layout settles*), in two parts, each test-first:

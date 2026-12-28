@@ -579,6 +579,18 @@
           },
           "code": 240655,
           "why": "AUD-30's second part, step 6e1, a voice's distance, direction and elevation (decision 133): a mixer's update takes the listener's place once and each voice's sound says whether a curve of it reads one, whether or not a program has one, about 950 B. sfx has none until step 6f. The panner's azimuth straight above a tilted listener, 0 where rounding had panned it anywhere (4146d20), 202 B more."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 164485,
+            "sfx.js": 13903,
+            "sfx-worklet.js": 62178
+          },
+          "code": 240566,
+          "why": "AUD-30's second part, step 6d5, a curve's bent stretches (decision 133): a curve's reading works its stretch's bend, a sound's record reads one field more for each point, and the code that reads both is laid out again. sfx gives no curve until step 6f."
         }
       ]
     },
@@ -1112,6 +1124,17 @@
           },
           "code": 179132,
           "why": "AUD-30's second part, step 6e1, a voice's distance, direction and elevation (decision 133): a mixer's update takes the listener's place once and each voice's sound says whether a curve of it reads one, whether or not a program has one, about 950 B. sfx has none until step 6f. The panner's azimuth straight above a tilted listener, 0 where rounding had panned it anywhere (4146d20), 274 B fewer."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 165576,
+            "sfx.js": 13746
+          },
+          "code": 179322,
+          "why": "AUD-30's second part, step 6d5, a curve's bent stretches (decision 133): a curve's reading works its stretch's bend, a sound's record reads one field more for each point, and the code that reads both is laid out again. sfx gives no curve until step 6f."
         }
       ]
     }

@@ -614,11 +614,12 @@ fn string curveUnread(string src) {
 // list of curves whole and leaves the other.
 fn string curveRecords() {
     string why = "";
-    string want = "\"gainCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-9},{\"at\":7,\"label\":\"\",\"to\":-3}]}],\"pitchCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":0.5,\"label\":\"\",\"to\":1200}]}]}";
+    string want = "\"gainCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-9,\"bend\":0.25},{\"at\":7,\"label\":\"\",\"to\":-3,\"bend\":0}]}],\"pitchCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":0.5,\"label\":\"\",\"to\":1200,\"bend\":0}]}]}";
     SoundRecord made = SoundRecord.make();
     CurveRecord level = CurveRecord.of(parameter: "surface");
     level.addPointAt(label: "mud", to: -9);
     level.addPoint(at: 7, to: -3);
+    level.bendAt(index: 0, bend: 0.25);
     CurveRecord pitch = CurveRecord.of(parameter: "speed");
     pitch.addPoint(at: 0.5, to: 1200);
     made.addGainCurve(curve: give level);
@@ -697,13 +698,15 @@ unsafe fn string curveRefusals() {
     shelf.putParameter(name: "surface", parameter: give surface);
     shelf.putParameter(name: "theirs", parameter: give theirs);
     string fine = "{\"parameter\":\"surface\",\"points\":[{\"label\":\"asphalt\",\"to\":0},{\"label\":\"mud\",\"to\":-9}]}";
-    InlineArray<string>#(10) bad = ["{\"parameter\":\"speed\",\"points\":[{\"at\":0,\"to\":1}]}", "NotFound",
+    InlineArray<string>#(14) bad = ["{\"parameter\":\"speed\",\"points\":[{\"at\":0,\"to\":1}]}", "NotFound",
                                     "{\"parameter\":\"surface\",\"points\":[{\"label\":\"asphalt\",\"to\":0},{\"label\":\"snow\",\"to\":-9}]}", "NotFound",
                                     "{\"parameter\":\"surface\",\"points\":[{\"label\":\"mud\",\"to\":0},{\"label\":\"asphalt\",\"to\":-9}]}", "Range",
                                     "{\"parameter\":\"surface\",\"points\":[{\"at\":2,\"to\":0},{\"label\":\"mud\",\"to\":-9}]}", "Range",
-                                    "{\"parameter\":\"theirs\",\"points\":[{\"at\":0,\"to\":1}]}", "InvalidAccess"];
+                                    "{\"parameter\":\"theirs\",\"points\":[{\"at\":0,\"to\":1}]}", "InvalidAccess",
+                                    "{\"parameter\":\"surface\",\"points\":[{\"label\":\"asphalt\",\"to\":0,\"bend\":1.5},{\"label\":\"mud\",\"to\":-9}]}", "Range",
+                                    "{\"parameter\":\"surface\",\"points\":[{\"label\":\"asphalt\",\"to\":0},{\"label\":\"mud\",\"to\":-9,\"bend\":-1.5}]}", "Range"];
     isize i = 0;
-    while (why.isEmpty() && i < 5) {
+    while (why.isEmpty() && i < 7) {
         why = soundRefused(mixer: m, cells: cp, shelf: shelf, src: curvedBy(level: bad[i * 2], pitch: ""), want: bad[i * 2 + 1]);
         if (why.isEmpty()) { why = soundRefused(mixer: m, cells: cp, shelf: shelf, src: curvedBy(level: fine, pitch: bad[i * 2]), want: bad[i * 2 + 1]); }
         i = i + 1;

@@ -3296,22 +3296,24 @@ public API alone (decision 2), so a program could build it itself.
   default; and `gainCurves` and `pitchCurves`, its curves by game parameters (§ Game parameters), a level's in dB and a
   pitch's in cents, each a list of `CurveRecord`s: a `parameter`, by name, and its `points`, both of which it must give.
   A point is at `at`, 0 by default, or at the value `label` names in its place, and says what it comes to, `to`, which
-  it must give. The enums cross by their names: `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's
-  `DistanceModelType`. `voiceLimit` crosses as an `int64`, as kama gives an `isize` no wire form.
+  it must give, and how the stretch after it bends, `bend`, 0 by default. The enums cross by their names: `StealRule`,
+  `PickRule`, `VirtualReturn` and the lower tier's `DistanceModelType`. `voiceLimit` crosses as an `int64`, as kama
+  gives an `isize` no wire form.
 - **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
   `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`, `loop`,
   `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
-  `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label` and `to`. A
-  record read from `{}` holds the defaults and writes them all.
+  `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label`, `to` and
+  `bend`. A record read from `{}` holds the defaults and writes them all.
 - **A layer of data merges into a record** through std's `merge…` reads (`mergeJsonBuffer(src:, into:, strict:)`),
   replacing only what it names, a list of variations whole, and a layer wrong anywhere leaves the record as it was.
 - **It is made in code too:** `SoundRecord.make()`, the defaults, and `SoundRecord.of(options:, bus:)`, with
   `addVariation(name:, weight:)` adding one after the rest, and `addGainCurve(curve:)` and `addPitchCurve(curve:)` a
-  `CurveRecord.of(parameter:)` given its points by `addPoint(at:, to:)` and `addPointAt(label:, to:)`. Its readers:
-  `options()`, a `Result<SoundOptions, AudioError>`, `Range` for a voice limit `isize` cannot hold, as on wasm32 one
-  past 2^31 − 1; `bus()`; `variations()`, how many it lists; `variationName(index:)` and `variationWeight(index:)`; and
-  `gainCurves()`, `gainCurveAt(index:)`, `pitchCurves()` and `pitchCurveAt(index:)`, a curve's own being `parameter()`,
-  `points()`, `pointAt(index:)`, `pointLabel(index:)` and `pointTo(index:)`. A `VariationRecord` is made by
+  `CurveRecord.of(parameter:)` given its points by `addPoint(at:, to:)` and `addPointAt(label:, to:)`, each straight
+  until `bendAt(index:, bend:)` bends the stretch after it. Its readers: `options()`, a `Result<SoundOptions,
+  AudioError>`, `Range` for a voice limit `isize` cannot hold, as on wasm32 one past 2^31 − 1; `bus()`; `variations()`,
+  how many it lists; `variationName(index:)` and `variationWeight(index:)`; and `gainCurves()`, `gainCurveAt(index:)`,
+  `pitchCurves()` and `pitchCurveAt(index:)`, a curve's own being `parameter()`, `points()`, `pointAt(index:)`,
+  `pointLabel(index:)`, `pointTo(index:)` and `pointBend(index:)`. A `VariationRecord` is made by
   `VariationRecord.make()` or `VariationRecord.of(name:, weight:)` and answers `name()` and `weight()`.
 - **`Sound.fromRecord(mixer:, record:, assets:)` makes the sound a record defines,** as `Sound.make` makes one of the
   same options and buffers, set to the same bus and given the same curves in turn: the two render alike, sample for
@@ -3918,8 +3920,15 @@ effect's.
     ends come to past them, so no range is missed. A set of one, the mixer's, an emitter's or a voice's, is
     `InvalidState`, and so is its curve on a bus, a send or an effect's parameter, which no one voice feeds.
 - **A curve goes through its points,** each `CurvePoint.of(at:, to:)`: with the parameter at `at` it comes to `to`.
-  Between two it is a straight line, and past the first and the last it is what they come to. Of two at one value it is
-  the first's below it and the second's from it on, a step.
+  Between two it is a straight line, or bent as the first of them says, and past the first and the last it is what they
+  come to. Of two at one value it is the first's below it and the second's from it on, a step.
+  - *A stretch bends by its point's `bend`,* `CurvePoint.bent(at:, to:, bend:)`, from -1 to 1, 0 a straight line:
+    halfway along the stretch the curve has come (1 + `bend`) / 2 of its way, so above 0 it moves most at first and
+    below 0 most at its end. At 1 it is at the next point just past its own, and at -1 it holds its own until the next.
+    At `t` of the way along it has come `t (1 + bend) / (1 - bend (1 - 2 t))`, one shape for every curve, a hyperbola,
+    where Wwise names one of nine. A last point's bends nothing, nor does one of a step.
+  - A falloff takes few points: a level falling 6 dB each time the distance doubles, from 1 m to 10, is one stretch bent
+    0.52 to within 2 % of its fall.
 - **It changes the level and does not set it,** as a snapshot does (§ Snapshots) and by the same gain: `Bus.gain()` and
   `Send.level()` stay as the program set them, and may be set, and glide, while a curve drives them. The curves of a
   level and its snapshots' changes add in dB, at most 120 dB either way.
@@ -3949,11 +3958,11 @@ effect's.
   are one list of the mixer's, with a list of its curves each. An update draws none. Of the
   graph it takes no row and no connection, and of the pool of events one for a level once it has been changed.
 - **Its refusals change nothing:** a range, a value or a speed not finite, a minimum above the maximum, an initial value
-  outside them, one of the three not whole of a discrete one, a speed below 0, a point not finite or one whose `at` is
-  below the one's before it, `Range`; a label empty or there twice, `NotSupported`, and an `initialLabel` not among
-  them, `NotFound`, each before the rest; a parameter of another mixer and an `AudioParam` of another context,
-  `InvalidAccess`; one its node sets, a compressor's automatic `makeupGain`, `InvalidState`; a voice that is over,
-  `VoiceGone`; and no room in the mixer's memory, `OutOfMemory`.
+  outside them, one of the three not whole of a discrete one, a speed below 0, a point not finite, one whose `at` is
+  below the one's before it or one whose `bend` is outside -1 to 1, `Range`; a label empty or there twice,
+  `NotSupported`, and an `initialLabel` not among them, `NotFound`, each before the rest; a parameter of another mixer
+  and an `AudioParam` of another context, `InvalidAccess`; one its node sets, a compressor's automatic `makeupGain`,
+  `InvalidState`; a voice that is over, `VoiceGone`; and no room in the mixer's memory, `OutOfMemory`.
 
 ### Emitters and the listener
 
@@ -4518,6 +4527,22 @@ the thirteenth, written for two mutations the others missed, is proved by them (
   whose curves name one to the bit the sound given them in code;
 - and a car's engine that passes a listener who turns after it, its level by its distance and its direction and its
   pitch by its elevation, held to the voice by hand and to the golden `builtin-params`.
+
+`tests/src/bent_curves_tests.kama`, the `bent-curves` cases, six of them, a scene and a golden: a curve's stretches bent
+by their points. Five and the two were red against a stub that kept no bend and refused none, and so was the
+`param-data` case of a record's refusals; the sixth, a record's bends, is proved by mutation (§ Proved by mutation). The
+curve is worked in the test by what is left of a stretch over what is gone, where the package works one fraction:
+- a voice's level through three points, the first stretch bent by each of nine bends from −1 to 1 and the second by its
+  opposite, at eight values before, on, between and past the points, halfway along the first at (1 + `bend`) / 2 of it;
+- a step between two points at one value whatever its first's bend, the stretch after them bent by the second alone;
+- a bus's level, a send's and an effect's parameter's, each halfway along a bent stretch at once;
+- forty voices at random, their level and their pitch by one parameter through three points each, bent from −1 to 1, to
+  the bit as by hand;
+- a bend just past either end, not a number or infinite, on a first point or a last, `Range` from each of the five calls
+  that take a curve, drawing nothing and the curve before kept;
+- a sound from a record whose points bend, to the bit the sound given them in code;
+- and an engine that revs up and down through a bent level and a bent pitch, held to the voice by hand and to the golden
+  `bent-curves`.
 
 `tests/src/emitter_tests.kama`, the `emitters` cases, 12 of them, each placed voice held, every frame of both channels,
 to a source into a panner made by hand in a context of its own given the same calls at the same updates, the spatial
@@ -9461,3 +9486,23 @@ What they changed:
   as last sent, not as last set; its up kept as its forward; a play that reads nothing; a read uncounted; and a voice's
   value answered as the parameter's, or from the listener's own place.
 - **Its record** (3): its type not read, not kept, or not written last.
+
+### A curve's bent stretches (AUD-30's second part, step 6d5, decision 133, 2026-12-28)
+
+Five of the six `bent-curves` cases (`tests/src/bent_curves_tests.kama`), its scene, its golden and the `param-data`
+case of a record's refusals were red against a stub that kept no bend and refused none; the sixth, a record's bends, by
+mutation alone.
+
+**36 mutations: 36 caught** (`.scratch/6d5/mutate.py`, as step 6c's), none missed.
+
+What they changed:
+- **The shape** (13): its fraction turned, or either half of it alone; straight; bent the other way, by the next point's
+  or by the first's; a bend of -1 at the next point not kept from a division by nothing, or taken for there; and how far
+  along, or which point is the last, misread.
+- **The points kept** (5): a bend lost, or every one the first's, in code or from a record; and room for two values of
+  each point's three.
+- **What is refused** (8): one below -1, above 1 or not a number taken; -1 or 1 refused; and a point's in code or in a
+  record not asked, or the first's asked of each.
+- **A point and its record** (10): one made bent that is straight, or has no place or nothing it comes to; one made
+  straight that bends; and the record's bend required, not 0 by default, not set, set or read at the first, or answered
+  as what the point comes to.

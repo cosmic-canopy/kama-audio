@@ -1,0 +1,429 @@
+// bent-curves: a stretch of a curve bent by its point (AUD-30's second part, step 6d5; AGENTS.audio.md decision 133).
+// - Halfway along a stretch the curve has come (1 + bend) / 2 of its way, and at `t` of the way along, what is left of the
+//   stretch over what is gone counts (1 - bend) / (1 + bend) times what it would straight: worked here by that ratio, where
+//   the package works one fraction.
+// - At 1 it is at the next point just past its own, and at -1 at its own until the next; a last point's bend, and one between
+//   two points at one value, bends nothing.
+// - Every curve bends: a bus's, a send's, an effect's parameter's, and a sound's level and pitch, to the bit as by hand.
+// - A bend outside -1 to 1 or not a number is Range and changes nothing, in code and in a record.
+
+import { Tally, named, noted, playedFrom, readyIn, countedIn, sceneMixer, drawnFrom, underWay, heldSound, sameBits, FRAMES, golden,
+         gainOf, updated, busFrom, sentFrom, sendAt, atLevel, Shelf,
+         toneBuffer, loopedSound, paramIn, Held, Hand, handOf, levelBy, pitchBy, driven, steadyIn,
+         audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::AudioMemory, audio::RenderRequest,
+         audio::GainNode, audio::AudioParam, audio::sound::Mixer, audio::sound::Sound, audio::sound::Bus, audio::sound::Send,
+         audio::sound::Voice, audio::sound::GameParameter, audio::sound::CurvePoint, audio::sound::CurveRecord, audio::sound::SoundRecord,
+         std::collections::DynamicArray, std::math::pow, std::memory::Owned, std::random::Rng,
+         std::serialization::text::json::deserializeJsonBuffer };
+
+export { bentCurvesTests };
+
+// ---- a bent stretch, worked here alone ----------------------------------------------------------------------------------------
+
+// What a stretch from `y0` at `x0` to `y1` at `x1` bent by `bend` comes to at `v`, and what it ends at past either end.
+fn float64 bentTo(float64 x0, float64 y0, float64 x1, float64 y1, float64 bend, float64 v) {
+    if (v <= x0) { return y0; }
+    if (v >= x1) { return y1; }
+    float64 left = (x1 - v) / (v - x0);
+    return y0 + (y1 - y0) / (1 + left * (1 - bend) / (1 + bend));
+}
+
+// ---- parts --------------------------------------------------------------------------------------------------------------------
+
+fn DynamicArray<CurvePoint> points3(CurvePoint a, CurvePoint b, CurvePoint c) {
+    DynamicArray<CurvePoint> list = DynamicArray::<CurvePoint>.empty();
+    list.add(item: a);
+    list.add(item: b);
+    list.add(item: c);
+    return list;
+}
+
+fn float64 factorOf(float64 decibels) { return pow(x: 10.0, y: decibels / 20.0); }
+
+fn string answered(Result<Unit, AudioError> r) {
+    return match (r) { case Ok(value: u): "taken"; case Err(error: e): named(e: e); };
+}
+
+// ---- what a bend is --------------------------------------------------------------------------------------------------------------
+
+// A voice held at 0.5 whose level goes through 0 dB at 0, -12 dB at 2 and -3 dB at 4, the first stretch bent by `bend`, the second
+// by its opposite and the last point by it too: at each of eight values, before, on, between and past the points, once its glide
+// is over; and halfway along the first stretch, at (1 + bend) / 2 of its 12 dB, which the test's own figure is too.
+unsafe fn string bentBy(float32 bend) {
+    string why = "";
+    float64 b = cast<float64>(bend);
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = paramIn(mixer: m, at: -1, up: 0, down: 0, why: why);
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES * 2, value: 0.5);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    levelBy(why: why, sound: tune, by: p, points: points3(a: CurvePoint.bent(at: 0, to: 0, bend: bend), b: CurvePoint.bent(at: 2, to: -12, bend: -bend),
+                                                          c: CurvePoint.bent(at: 4, to: -3, bend: bend)));
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    InlineArray<float32>#(8) at = [-1, 0, 0.25, 1, 2, 2.5, 3.75, 5];
+    isize k = 0;
+    while (k < 8) {
+        noted(why: why, r: p.setValue(value: at[k]), what: "a value");
+        updated(mixer: m, n: 4);
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    k = 0;
+    while (why.isEmpty() && k < 8) {
+        float64 x = cast<float64>(at[k]);
+        float64 decibels = x < 2 ? bentTo(x0: 0, y0: 0, x1: 2, y1: -12, bend: b, v: x) : bentTo(x0: 2, y0: -12, x1: 4, y1: -3, bend: -b, v: x);
+        if (k == 3 && !(decibels + 6 * (1 + b) < 0.0000000001 && decibels + 6 * (1 + b) > -0.0000000001)) { return "the test's own middle was ${decibels} dB"; }
+        int64 end = (cast<int64>(k) + 1) * 512;
+        why = steadyIn(b: got, from: end - 24, to: end, want: 0.5 * factorOf(decibels: decibels), what: "bent by ${bend}, at ${x}");
+        k = k + 1;
+    }
+    return why;
+}
+
+unsafe fn string bendsWhereItSays() {
+    InlineArray<float32>#(9) bends = [-1, -0.9375, -0.5, -0.125, 0, 0.25, 0.5, 0.875, 1];
+    string why = "";
+    isize i = 0;
+    while (why.isEmpty() && i < 9) {
+        why = bentBy(bend: bends[i]);
+        i = i + 1;
+    }
+    return why;
+}
+
+// Two points at one value, the first bent: a step there still, and the stretch after them bent by the second alone.
+unsafe fn string bendsNoStep() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = paramIn(mixer: m, at: 0.5, up: 0, down: 0, why: why);
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES * 2, value: 0.5);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    levelBy(why: why, sound: tune, by: p, points: points3(a: CurvePoint.bent(at: 1, to: -4, bend: -1), b: CurvePoint.bent(at: 1, to: -8, bend: 0.5),
+                                                          c: CurvePoint.of(at: 3, to: -16)));
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    InlineArray<float32>#(4) at = [0.5, 1, 2, 3];
+    InlineArray<float64>#(4) due = [-4, -8, -14, -16];
+    isize k = 0;
+    while (k < 4) {
+        noted(why: why, r: p.setValue(value: at[k]), what: "a value");
+        updated(mixer: m, n: 8);
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    k = 0;
+    while (why.isEmpty() && k < 4) {
+        int64 end = (cast<int64>(k) + 1) * 1024;
+        why = steadyIn(b: got, from: end - 500, to: end, want: 0.5 * factorOf(decibels: due[k]), what: "at ${at[k]}");
+        k = k + 1;
+    }
+    return why;
+}
+
+// ---- every curve --------------------------------------------------------------------------------------------------------------------
+
+// A voice held at 0.5 on a bus halfway along a stretch of 12 dB bent by 0.5, its effect's gain along one from 1 to 0.5 bent as much,
+// and its send to the master along one of 12 dB bent by -0.5: 9 dB down, times 0.625, heard once and once more 3 dB down.
+unsafe fn string everyOneBends() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = paramIn(mixer: m, at: 1, up: 0, down: 0, why: why);
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Bus master = m.master();
+    Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "the bus");
+    Bus music = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GainNode> rg = gainOf(context: m.context(), value: 1);
+    GainNode g = match (give rg) { case Some(value: x): give x; case None: { return "the effect was refused"; } };
+    noted(why: why, r: music.addEffect(node: g), what: "the effect");
+    Optional<Send> rk = sentFrom(r: music.addSend(to: master, options: sendAt(level: 1, pre: false)), why: why, what: "the send");
+    Send more = match (give rk) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES * 2, value: 0.5);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    noted(why: why, r: tune.setBus(bus: music), what: "the sound's bus");
+    DynamicArray<CurvePoint> down = points3(a: CurvePoint.bent(at: 0, to: 0, bend: 0.5), b: CurvePoint.of(at: 2, to: -12), c: CurvePoint.of(at: 3, to: -12));
+    DynamicArray<CurvePoint> less = points3(a: CurvePoint.bent(at: 0, to: 0, bend: -0.5), b: CurvePoint.of(at: 2, to: -12), c: CurvePoint.of(at: 3, to: -12));
+    DynamicArray<CurvePoint> half = points3(a: CurvePoint.bent(at: 0, to: 1, bend: 0.5), b: CurvePoint.of(at: 2, to: 0.5), c: CurvePoint.of(at: 3, to: 0.5));
+    AudioParam level = g.gain();
+    noted(why: why, r: music.setGainCurve(parameter: p, points: down.view()), what: "the bus's curve");
+    noted(why: why, r: more.setLevelCurve(parameter: p, points: less.view()), what: "the send's curve");
+    noted(why: why, r: m.setParamCurve(param: level, parameter: p, points: half.view()), what: "the effect's curve");
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    updated(mixer: m, n: cast<isize>(FRAMES / 128));
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer got = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    float64 want = 0.5 * 0.625 * factorOf(decibels: -9) * (1 + factorOf(decibels: -3));
+    return steadyIn(b: got, from: 1024, to: FRAMES, want: want, what: "the three together");
+}
+
+// A looping voice at 0.8, its level by one parameter through three points and its pitch by it through three others, each at random
+// with bends from -1 to 1 among them, the parameter set at random and moving at speeds of its own before 32 updates: to the bit
+// the voice by hand, given each change where it is due.
+unsafe fn string voiceAtRandom(uint64 seed) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 128, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<AudioBuffer> rb = toneBuffer();
+    AudioBuffer tone = match (give rb) { case Some(value: x): give x; case None: { return "the tone was refused"; } };
+    Optional<Sound> rs = loopedSound(mixer: m, buffer: tone, gain: 0.8);
+    Sound engine = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    float32 up = rng.nextFloat() < 0.3 ? 0 : cast<float32>(cast<int32>(rng.nextFloat() * 300) + 20);
+    float32 down = rng.nextFloat() < 0.3 ? 0 : cast<float32>(cast<int32>(rng.nextFloat() * 300) + 20);
+    Optional<GameParameter> rp = paramIn(mixer: m, at: 0, up: up, down: down, why: why);
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    InlineArray<float32>#(18) c = [0.0; (18)];    // the level's three points, then the pitch's, each its place, what it comes to and its bend
+    isize i = 0;
+    while (i < 6) {
+        float32 place = cast<float32>(i % 3) * 6 - 6;
+        c[i * 3] = place + cast<float32>(cast<int32>(rng.nextFloat() * 9) - 4) * 0.5;
+        c[i * 3 + 1] = i < 3 ? cast<float32>(cast<int32>(rng.nextFloat() * 24) - 20) : cast<float32>(cast<int32>(rng.nextFloat() * 1600) - 900);
+        c[i * 3 + 2] = cast<float32>(cast<int32>(rng.nextFloat() * 17) - 8) * 0.125;
+        i = i + 1;
+    }
+    levelBy(why: why, sound: engine, by: p, points: points3(a: CurvePoint.bent(at: c[0], to: c[1], bend: c[2]), b: CurvePoint.bent(at: c[3], to: c[4], bend: c[5]),
+                                                            c: CurvePoint.bent(at: c[6], to: c[7], bend: c[8])));
+    pitchBy(why: why, sound: engine, by: p, points: points3(a: CurvePoint.bent(at: c[9], to: c[10], bend: c[11]), b: CurvePoint.bent(at: c[12], to: c[13], bend: c[14]),
+                                                            c: CurvePoint.bent(at: c[15], to: c[16], bend: c[17])));
+    Optional<Hand> rh = handOf(buffer: tone, why: why);
+    Hand hand = match (give rh) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: engine), why: why);
+    Held held = Held.at(value: 0);
+    float32 lastLevel = -1;
+    float32 lastDetune = 0;
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        if (rng.nextFloat() < 0.3) {
+            float32 next = cast<float32>(cast<int32>(rng.nextFloat() * 65) - 32) * 0.25;
+            noted(why: why, r: p.setValue(value: next), what: "a value");
+            held.set(value: cast<float64>(next), frame: u * 128, up: cast<float64>(up), down: cast<float64>(down));
+        }
+        float64 now = held.now(frame: u * 128, up: cast<float64>(up), down: cast<float64>(down));
+        InlineArray<float64>#(2) due = [0, 0];
+        i = 0;
+        while (i < 2) {
+            isize j = now < cast<float64>(c[i * 9 + 3]) ? i * 9 : i * 9 + 3;
+            due[i] = bentTo(x0: cast<float64>(c[j]), y0: cast<float64>(c[j + 1]), x1: cast<float64>(c[j + 3]), y1: cast<float64>(c[j + 4]),
+                            bend: cast<float64>(c[j + 2]), v: now);
+            i = i + 1;
+        }
+        float32 level = driven(own: 0.8, decibels: due[0]);
+        float32 detune = cast<float32>(due[1]);
+        if (u == 0) {
+            hand.start(level: level, detune: detune, why: why);
+        } else {
+            if (level != lastLevel) { hand.levelTo(level: level, over: 0.01, why: why); }
+            if (detune != lastDetune) { hand.detuneTo(detune: detune, why: why); }
+        }
+        lastLevel = level;
+        lastDetune = detune;
+        m.update();
+        hand.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<AudioBuffer> rw = hand.ready();
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "seed ${seed}");
+}
+
+unsafe fn string voicesAtRandom() {
+    uint64 seed = 1;
+    while (seed <= 40) {
+        string why = voiceAtRandom(seed: seed);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// ---- refusals and data ---------------------------------------------------------------------------------------------------------------
+
+// A bend just past either end, not a number or infinite, on a first point or on a last, is Range from each of the five that take a
+// curve, drawing nothing and leaving the curve it had.
+unsafe fn string bendsRefused() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = paramIn(mixer: m, at: 0, up: 0, down: 0, why: why);
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Bus master = m.master();
+    Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "the bus");
+    Bus music = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Send> rk = sentFrom(r: music.addSend(to: master, options: sendAt(level: 1, pre: false)), why: why, what: "the send");
+    Send more = match (give rk) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GainNode> rg = gainOf(context: m.context(), value: 1);
+    GainNode g = match (give rg) { case Some(value: x): give x; case None: { return "the gain was refused"; } };
+    AudioParam level = g.gain();
+    Optional<Sound> rs = heldSound(mixer: m, frames: 128, value: 0.5);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    float32 inf = 1.0 / 0.0;
+    InlineArray<float32>#(5) bad = [1.0000001, -1.0000001, inf - inf, inf, -inf];
+    isize i = 0;
+    while (i < 10) {
+        float32 bend = bad[i % 5];
+        CurvePoint wild = CurvePoint.bent(at: i < 5 ? 0 : 2, to: 0, bend: bend);
+        DynamicArray<CurvePoint> list = i < 5 ? points3(a: wild, b: CurvePoint.of(at: 1, to: 0), c: CurvePoint.of(at: 2, to: 0))
+                                              : points3(a: CurvePoint.of(at: 0, to: 0), b: CurvePoint.of(at: 1, to: 0), c: wild);
+        int64 drawn = cells[2];
+        isize k = 0;
+        while (k < 5) {
+            string got = k == 0 ? answered(r: music.setGainCurve(parameter: p, points: list.view()))
+                : (k == 1 ? answered(r: more.setLevelCurve(parameter: p, points: list.view()))
+                : (k == 2 ? answered(r: m.setParamCurve(param: level, parameter: p, points: list.view()))
+                : (k == 3 ? answered(r: tune.setGainCurve(parameter: p, points: list.view())) : answered(r: tune.setPitchCurve(parameter: p, points: list.view())))));
+            if (got != "Range") { return "curve ${k} with a bend of ${bend} was ${got}, where Range was due"; }
+            k = k + 1;
+        }
+        if (cells[2] != drawn) { return "a bend of ${bend} drew memory"; }
+        i = i + 1;
+    }
+    return why;
+}
+
+// A looping tone's voice, its level and its pitch by a parameter moving at 60 units a second, each with bent stretches, the sound made
+// from a record with `data` and in code without.
+unsafe fn Optional<AudioBuffer> authoredScene(bool data, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 128, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Optional<AudioBuffer> rb = toneBuffer();
+    AudioBuffer tone = match (give rb) { case Some(value: x): give x; case None: { why = "the tone was refused"; return Optional::None; } };
+    Optional<GameParameter> rp = paramIn(mixer: m, at: -2, up: 60, down: 60, why: why);
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<Sound> rs = Optional::None;
+    if (data) {
+        Shelf shelf = Shelf.make();
+        shelf.putBuffer(name: "tone", buffer: copy tone);
+        shelf.putParameter(name: "speed", parameter: copy p);
+        Result<SoundRecord, Owned<Error>> read = deserializeJsonBuffer::<SoundRecord>(src: "{\"gain\":0.5,\"loop\":true,\"variations\":[{\"name\":\"tone\"}],\"gainCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":-2,\"to\":0,\"bend\":0.625},{\"at\":3,\"to\":-20}]}]}", strict: true);
+        SoundRecord record = match (give read) { case Ok(value: x): give x; case Err(error: e): { why = "the sound's record was not read"; return Optional::None; } };
+        CurveRecord pitch = CurveRecord.of(parameter: "speed");
+        pitch.addPoint(at: -2, to: -300);
+        pitch.addPoint(at: 1, to: 100);
+        pitch.addPoint(at: 3, to: 900);
+        pitch.bendAt(index: 1, bend: -0.75);
+        if (pitch.pointBend(index: 0) != 0 || pitch.pointBend(index: 1) != -0.75) { why = "a record's bends were not what they were set to"; return Optional::None; }
+        record.addPitchCurve(curve: give pitch);
+        Result<Sound, AudioError> made = Sound.fromRecord(mixer: m, record: record, assets: shelf);
+        rs = match (give made) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+    } else {
+        rs = loopedSound(mixer: m, buffer: tone, gain: 0.5);
+    }
+    Sound engine = match (give rs) { case Some(value: x): give x; case None: { why = "the sound was refused"; return Optional::None; } };
+    if (!data) {
+        DynamicArray<CurvePoint> down = DynamicArray::<CurvePoint>.empty();
+        down.add(item: CurvePoint.bent(at: -2, to: 0, bend: 0.625));
+        down.add(item: CurvePoint.of(at: 3, to: -20));
+        levelBy(why: why, sound: engine, by: p, points: down);
+        pitchBy(why: why, sound: engine, by: p, points: points3(a: CurvePoint.of(at: -2, to: -300), b: CurvePoint.bent(at: 1, to: 100, bend: -0.75), c: CurvePoint.of(at: 3, to: 900)));
+    }
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest q = match (give rr) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Voice v = playedFrom(r: m.play(sound: engine), why: why);
+    noted(why: why, r: p.setValue(value: 3), what: "3");
+    updated(mixer: m, n: cast<isize>(FRAMES / 128));
+    if (!why.isEmpty()) { return Optional::None; }
+    return readyIn(r: q);
+}
+
+unsafe fn string crossesAsData() {
+    string why = "";
+    Optional<AudioBuffer> rw = authoredScene(data: false, why: why);
+    Optional<AudioBuffer> rg = authoredScene(data: true, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { return "the twin was not ready"; } };
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the scene was not ready"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "from a record");
+}
+
+// ---- its golden ------------------------------------------------------------------------------------------------------------------------
+
+// An engine revving from idle to its limit and back, its level and pitch each through a bent rise: held to the voice by hand and to
+// its bits on every leg.
+unsafe fn void bentCurvesGolden(ref Tally t) {
+    string name = "bent-curves: an engine revving through bent rises is what its voice by hand is";
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 256, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { t.verdict(name: name, why: "the mixer was refused"); return; } };
+    Optional<AudioBuffer> rb = toneBuffer();
+    AudioBuffer tone = match (give rb) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the tone was refused"); return; } };
+    Optional<Sound> rs = loopedSound(mixer: m, buffer: tone, gain: 0.9);
+    Sound engine = match (give rs) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the sound was refused"); return; } };
+    Optional<GameParameter> rp = paramIn(mixer: m, at: 0, up: 240, down: 160, why: why);
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    DynamicArray<CurvePoint> loud = DynamicArray::<CurvePoint>.empty();
+    loud.add(item: CurvePoint.bent(at: 0, to: -24, bend: 0.8125));
+    loud.add(item: CurvePoint.of(at: 8, to: 0));
+    DynamicArray<CurvePoint> high = DynamicArray::<CurvePoint>.empty();
+    high.add(item: CurvePoint.bent(at: 0, to: -1200, bend: -0.4375));
+    high.add(item: CurvePoint.of(at: 8, to: 1200));
+    levelBy(why: why, sound: engine, by: p, points: loud);
+    pitchBy(why: why, sound: engine, by: p, points: high);
+    Optional<Hand> rh = handOf(buffer: tone, why: why);
+    Hand hand = match (give rh) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Voice v = playedFrom(r: m.play(sound: engine), why: why);
+    Held held = Held.at(value: 0);
+    float32 lastLevel = -1;
+    float32 lastDetune = 0;
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        if (u == 1 || u == 16) {
+            float32 goal = u == 1 ? 8 : 0;
+            noted(why: why, r: p.setValue(value: goal), what: "a value");
+            held.set(value: cast<float64>(goal), frame: u * 128, up: 240, down: 160);
+        }
+        float64 now = held.now(frame: u * 128, up: 240, down: 160);
+        float32 level = driven(own: 0.9, decibels: bentTo(x0: 0, y0: -24, x1: 8, y1: 0, bend: 0.8125, v: now));
+        float32 detune = cast<float32>(bentTo(x0: 0, y0: -1200, x1: 8, y1: 1200, bend: -0.4375, v: now));
+        if (u == 0) {
+            hand.start(level: level, detune: detune, why: why);
+        } else {
+            if (level != lastLevel) { hand.levelTo(level: level, over: 0.01, why: why); }
+            if (detune != lastDetune) { hand.detuneTo(detune: detune, why: why); }
+        }
+        lastLevel = level;
+        lastDetune = detune;
+        m.update();
+        hand.update();
+        u = u + 1;
+    }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the render was not ready"); return; } };
+    Optional<AudioBuffer> rw = hand.ready();
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the render by hand was not ready"); return; } };
+    if (why.isEmpty()) { why = sameBits(want: want, got: got, channels: 1, what: "the engine"); }
+    t.verdict(name: name, why: why);
+    golden(t: t, test: "bent-curves", buffer: got);
+}
+
+unsafe fn void bentCurvesTests(ref Tally t) {
+    t.verdict(name: "bent-curves: halfway along a stretch it has come (1 + bend) / 2 of its way, from holding at -1 to there at once at 1", why: bendsWhereItSays());
+    t.verdict(name: "bent-curves: a step between two points at one value stays one, whatever its first's bend", why: bendsNoStep());
+    t.verdict(name: "bent-curves: a bus's curve, a send's and an effect's parameter's bend", why: everyOneBends());
+    t.verdict(name: "bent-curves: forty voices at random, their levels and pitches through bent stretches, are to the bit as by hand", why: voicesAtRandom());
+    t.verdict(name: "bent-curves: a bend outside -1 to 1 or not a number is Range on every curve, and draws nothing", why: bendsRefused());
+    t.verdict(name: "bent-curves: a sound's record bends its curves, to the bit as in code", why: crossesAsData());
+    bentCurvesGolden(t: t);
+}

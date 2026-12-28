@@ -5,6 +5,17 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A curve's bent stretches (AUD-30's second part, step 6d's fifth part, decision 133, 2026-12-28): `CurvePoint.bend`,
+  `CurvePoint.bent(at:, to:, bend:)`, `CurvePointRecord`'s `bend` and `CurveRecord.bendAt(index:, bend:)`, new.
+  - The stretch of a curve after a point bends by its `bend`, from -1 to 1, 0 a straight line: halfway along it the
+    curve has come (1 + `bend`) / 2 of its way. So one stretch is a falloff, a swell, or at -1 a value held to the next
+    point.
+  - Every curve and record written before reads the same. A `CurvePointRecord` writes its `bend` last.
+  - Held by six `bent-curves` cases, forty voices at random to the bit as by hand among them, and the golden
+    `bent-curves`.
+  - Its costs: 4 B a point of a curve; after brotli 190 B more of web code on sfx's isolated build and 89 fewer on its
+    page, which uses none yet, and none of the loop's.
+
 - A voice's distance, direction and elevation as game parameters (AUD-30's second part, step 6e's first part, decision
   133, 2026-12-28): `GameParameterOptions.type` and `GameParameterRecord.type`, a `ParameterType`, and
   `GameParameter.type()`, new.

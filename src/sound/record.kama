@@ -106,12 +106,13 @@ type resource GameParameterRecord {
 }
 
 // A point of a curve as data (decision 133): at its parameter's value `at`, or the one `label` names in its place, it
-// comes to `to`, which it must give.
+// comes to `to`, which it must give, and the stretch after it bends by `bend`, 0 straight.
 @generate(Serializable, Deserializable)
 type resource CurvePointRecord {
     @field(default) float32 at = 0;
     @field(default) string label = "";
     @field float32 to = 0;
+    @field(default) float32 bend = 0;
 
     public ctor make() {}
 
@@ -126,6 +127,10 @@ type resource CurvePointRecord {
     public const fn const ref string name() { return this.label; }
 
     public const fn float32 comesTo() { return this.to; }
+
+    public const fn float32 bentBy() { return this.bend; }
+
+    public fn void bendTo(float32 bend) { this.bend = bend; }
 }
 
 // A curve by a game parameter as data (decision 133): the parameter's name, which a program's `SoundAssets` resolves,
@@ -148,18 +153,24 @@ type resource CurveRecord {
         this.listed.add(item: CurvePointRecord.of(at: 0, label: give label, to: to));
     }
 
+    // Bends the stretch from its point at `index` to the next by `bend`, 0 straight, as `CurvePoint.bend` does.
+    public fn void bendAt(isize index, float32 bend) { this.listed[index].bendTo(bend: bend); }
+
     // Its parameter's name.
     public const fn const ref string parameter() { return this.by; }
 
     // How many points it lists.
     public const fn isize points() { return this.listed.length(); }
 
-    // Its point at `index`: the value it is at, the label in its place or "", and what it comes to.
+    // Its point at `index`: the value it is at, the label in its place or "", what it comes to, and the bend of the
+    // stretch after it.
     public const fn float32 pointAt(isize index) { return this.listed[index].value(); }
 
     public const fn const ref string pointLabel(isize index) { return this.listed[index].name(); }
 
     public const fn float32 pointTo(isize index) { return this.listed[index].comesTo(); }
+
+    public const fn float32 pointBend(isize index) { return this.listed[index].bentBy(); }
 }
 
 // One of a record's variations: its buffer's name, which it must give, and its weight, 1 by default.

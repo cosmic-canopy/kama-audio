@@ -11,8 +11,8 @@
 // - **Curves read it,** each held by what it changes: a bus's level (`Bus.setGainCurve`), a send's
 //   (`Send.setLevelCurve`) and a sound's (`Sound.setGainCurve`), in dB, a sound's pitch (`Sound.setPitchCurve`), in
 //   cents, and an effect's parameter (`Mixer.setParamCurve`), in its own unit. A curve goes through its `CurvePoint`s
-//   in straight lines, its first's and its last's value past them, and of two at one value of the parameter it is the
-//   first's up to there and the second's from there on.
+//   in lines each straight or bent as its first point says, its first's and its last's value past them, and of two at
+//   one value of the parameter it is the first's up to there and the second's from there on.
 // - **An emitter and a voice may each hold a value of it of their own** (`Emitter.setParameter`, `Mixer.setParameter`),
 //   which a sound's curves read in place of this one: the voice's, else its emitter's, else this.
 // - **It is a counted resource:** its copies share it, and a curve holds it, so one whose handles a program dropped
@@ -48,10 +48,19 @@ type value GameParameterOptions {
 type value CurvePoint {
     public float32 at = 0;
     public float32 to = 0;
+    public float32 bend = 0;    // the stretch from it to the next point's, -1 to 1: halfway along, (1 + bend) / 2 of the way
 
+    // With the stretch after it straight.
     public ctor of(float32 at, float32 to) {
         this.at = at;
         this.to = to;
+    }
+
+    // With the stretch after it bent by `bend`.
+    public ctor bent(float32 at, float32 to, float32 bend) {
+        this.at = at;
+        this.to = to;
+        this.bend = bend;
     }
 }
 
@@ -83,10 +92,10 @@ fn float32 mostOf(GameParameterOptions options) {
 // Whether `value`, a finite one, is a whole number.
 fn bool isWhole(float32 value) { return whole(v: cast<float64>(value)) == cast<float64>(value); }
 
-// Whether a curve may have a point at `at` that comes to `to` after one at `last`: each finite, and `at` no less than
-// `last`, which the first has none of.
-fn bool follows(float32 at, float32 to, float32 last, bool first) {
-    return finite(value: at) && finite(value: to) && (first || at >= last);
+// Whether a curve may have a point at `at` that comes to `to`, the stretch after it bent by `bend`, after one at
+// `last`: each finite, `at` no less than `last`, which the first has none of, and `bend` from -1 to 1.
+fn bool follows(float32 at, float32 to, float32 bend, float32 last, bool first) {
+    return finite(value: at) && finite(value: to) && bend >= -1 && bend <= 1 && (first || at >= last);
 }
 
 type resource GameParameter implements Copyable<This>(bare: give) {
@@ -221,9 +230,10 @@ type resource GameParameter implements Copyable<This>(bare: give) {
     }
 
     // The curve through `points` by it, for what the mixer whose state is at `mixer` holds, reached with a key only the
-    // package mints: no curve for no points. `Range` for a value not finite, or an `at` below the one before it;
-    // `InvalidAccess` for a mixer that did not make it; `InvalidState` for one the mixer works out, each voice's own,
-    // on what is not each voice's (`voices` false); `OutOfMemory` with no room in the mixer's memory for the points.
+    // package mints: no curve for no points. `Range` for a value not finite, a bend outside -1 to 1, or an `at` below
+    // the one before it; `InvalidAccess` for a mixer that did not make it; `InvalidState` for one the mixer works out,
+    // each voice's own, on what is not each voice's (`voices` false); `OutOfMemory` with no room in the mixer's memory
+    // for the points.
     public unsafe fn Result<Curve, AudioError> curveFor(MixerKey key, UnsafeConstPtr<MixerState> mixer, ConstView<CurvePoint> points,
                                                         bool voices) {
         isize n = points.length();
@@ -231,7 +241,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
         isize i = 0;
         while (i < n) {
             CurvePoint p = points[i];
-            if (!follows(at: p.at, to: p.to, last: last, first: i == 0)) { return Result::Err(error: AudioError::Range); }
+            if (!follows(at: p.at, to: p.to, bend: p.bend, last: last, first: i == 0)) { return Result::Err(error: AudioError::Range); }
             last = p.at;
             i = i + 1;
         }
@@ -240,8 +250,9 @@ type resource GameParameter implements Copyable<This>(bare: give) {
         i = 0;
         while (i < n) {
             CurvePoint p = points[i];
-            held[i * 2] = p.at;
-            held[i * 2 + 1] = p.to;
+            held[i * 3] = p.at;
+            held[i * 3 + 1] = p.to;
+            held[i * 3 + 2] = p.bend;
             i = i + 1;
         }
         return Result::Ok(value: Curve.make(by: copy this.state, points: give held));
@@ -256,7 +267,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
         while (i < n) {
             Optional<float32> found = this.placeIn(record: record, point: i);
             float32 at = match (found) { case Some(value: v): v; case None: { return Result::Err(error: AudioError::NotFound); } };
-            if (!follows(at: at, to: record.pointTo(index: i), last: last, first: i == 0)) { return Result::Err(error: AudioError::Range); }
+            if (!follows(at: at, to: record.pointTo(index: i), bend: record.pointBend(index: i), last: last, first: i == 0)) { return Result::Err(error: AudioError::Range); }
             last = at;
             i = i + 1;
         }
@@ -266,8 +277,9 @@ type resource GameParameter implements Copyable<This>(bare: give) {
         while (i < n) {
             Optional<float32> found = this.placeIn(record: record, point: i);
             float32 at = match (found) { case Some(value: v): v; case None: 0; };
-            held[i * 2] = at;
-            held[i * 2 + 1] = record.pointTo(index: i);
+            held[i * 3] = at;
+            held[i * 3 + 1] = record.pointTo(index: i);
+            held[i * 3 + 2] = record.pointBend(index: i);
             i = i + 1;
         }
         return Result::Ok(value: Curve.make(by: copy this.state, points: give held));
@@ -286,7 +298,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
         if (!voices && this.state.builtIn()) { return Result::Err(error: AudioError::InvalidState); }
         Result<FixedArray<float32, AudioMemory>, AllocError> drawn =
-            FixedArray::<float32, AudioMemory>.tryWithAllocator(allocator: this.state.memory(), size: points * 2);
+            FixedArray::<float32, AudioMemory>.tryWithAllocator(allocator: this.state.memory(), size: points * 3);
         return match (give drawn) {
             case Ok(value: a): Result::Ok(value: give a);
             case Err(error: e): Result::Err(error: AudioError::OutOfMemory);

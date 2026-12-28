@@ -7,8 +7,9 @@
 //   itself has a `Sense`, which each curve that reads it asks of its voice's `Vantage`, and stays at 0 here.
 // - **`OwnValues`** is the values an emitter or a voice holds of its own, each in place of the mixer's for what plays
 //   there.
-// - **`Curve`** is a parameter and the points a curve goes through, each the parameter's value and what the curve comes
-//   to there, and **`Curves`** those of one thing they change, which holds them: a level, or a sound's level or pitch.
+// - **`Curve`** is a parameter and the points a curve goes through, each the parameter's value, what the curve comes to
+//   there and how the stretch after it bends, and **`Curves`** those of one thing they change, which holds them: a
+//   level, or a sound's level or pitch.
 // - **`Parameters`** is what a mixer keeps of both, in its shared state: each parameter and each level curves drive,
 //   weakly, so it keeps neither, and each of a node's parameters they set (`DrivenParam`). `drive` moves the parameters
 //   and reads the curves of those that moved, before the voices are weighed; the snapshots then send each level whose
@@ -302,7 +303,7 @@ type resource OwnValues {
 
 type resource Curve {
     Shared<ParameterState, AudioMemory> by;
-    FixedArray<float32, AudioMemory> points;   // the parameter's value at each point, then what it comes to there
+    FixedArray<float32, AudioMemory> points;   // at each point the parameter's value, what it comes to, and its bend
     int64 readAt = -1;                         // the parameter's moves when it was last read
     float64 value = 0;                         // what it came to then
 
@@ -327,17 +328,23 @@ type resource Curve {
 
     public const fn bool isEmpty() { return this.points.length() == 0; }
 
-    // What it comes to with the parameter at `v`: a straight line between the two points it is between, and the first's
-    // and the last's past them; of two at one value the later's from it on.
+    // What it comes to with the parameter at `v`: on the stretch between the two points it is between, bent as the
+    // first says, and the first's and the last's past them; of two at one value the later's from it on. At `t` of the
+    // way along a stretch of bend `b` it has come t (1 + b) / (1 - b (1 - 2t)) of its way, `t` itself at 0, and (1 + b)
+    // / 2 halfway.
     public const fn float64 at(float64 v) {
         isize n = this.points.length();
         if (v < cast<float64>(this.points[0])) { return cast<float64>(this.points[1]); }
-        isize i = n - 2;
-        while (cast<float64>(this.points[i]) > v) { i = i - 2; }
+        isize i = n - 3;
+        while (cast<float64>(this.points[i]) > v) { i = i - 3; }
         float64 y = cast<float64>(this.points[i + 1]);
-        if (i == n - 2) { return y; }
+        if (i == n - 3) { return y; }
         float64 x = cast<float64>(this.points[i]);
-        return y + (cast<float64>(this.points[i + 3]) - y) * ((v - x) / (cast<float64>(this.points[i + 2]) - x));
+        float64 t = (v - x) / (cast<float64>(this.points[i + 3]) - x);
+        float64 b = cast<float64>(this.points[i + 2]);
+        float64 under = 1 - b * (1 - 2 * t);
+        if (under == 0) { return y; }   // at a point whose bend is 1, or as near the next as a float64 goes from one of -1
+        return y + (cast<float64>(this.points[i + 4]) - y) * (t * (1 + b) / under);
     }
 
     // Reads it where the parameter is: whether that moved since it was last read.

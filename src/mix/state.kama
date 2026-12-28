@@ -10,6 +10,8 @@
 //   A bus's state, at its drop, marks each node still wired into it `GONE`, so the mixer's next update cuts those at
 //   rest from a bus no one can play into again, and its row comes back. The mixer walks its nodes for that only from
 //   such a drop until a walk leaves none marked.
+// - **It keeps the mixer's game parameters** (decision 133, `Parameters`), and the levels their curves drive, each
+//   named weakly, so it keeps none; and it counts the mixer's updates, by which a bus made since the last is told.
 // - **`EmitterPlace`** is where an emitter was last set and the seconds its moves glide over, drawn from the mixer's
 //   memory and shared by the emitter and each voice playing at it, so a voice holds where its emitter last was once the
 //   emitter is dropped (decision 104).
@@ -19,7 +21,7 @@
 // - **`MixerKey`** is what `SoundMixer`'s members ask for. This module is internal, so a program can name neither the
 //   key nor the state, as `audio::graph`'s `ContextKey` keeps a context's.
 
-import { audio::AudioMemory, std::collections::FixedArray };
+import { audio::AudioMemory, Parameters, std::collections::FixedArray };
 
 export { MixerState, MixerKey, EmitterPlace, inRange, finite, countable, MOST_FLOAT, UNWIRED, GONE };
 
@@ -61,11 +63,15 @@ type resource MixerState {
     bool dropped = false;        // a bus dropped, and the mixer has not yet found every voice node cut from one
     int64 mixes = 0;             // the changes of its mix that move a voice's weight: a bus's or a send's level set, a
                                  // send added or removed (decision 103, as amended on 2026-12-26)
+    Parameters driving;          // its game parameters, and the levels their curves drive (decision 133)
+    int64 at = 0;                // the frame its context is at, as its mixer last read it
+    int64 updated = 0;           // its mixer's updates, the one under way not among them until it has sent the mix
 
     // `wired` is the table of the mixer's voice nodes, drawn by the mixer before this, each `UNWIRED`.
     public ctor make(AudioMemory memory, isize soundCapacity, isize busCapacity, isize emitterCapacity, float32 sampleRate,
                      FixedArray<int64, AudioMemory> wired) {
         this.heap = memory;
+        this.driving = Parameters.make(memory: memory);
         this.capacity = soundCapacity;
         this.busCapacity = busCapacity;
         this.emitterCapacity = emitterCapacity;
@@ -78,6 +84,19 @@ type resource MixerState {
 
     // The memory the mixer was made with, from which each sound's state is drawn.
     public const fn AudioMemory memory() { return this.heap; }
+
+    // Its game parameters, and the levels their curves drive.
+    public fn ref Parameters parameters() { return this.driving; }
+
+    // The frame its context is at, as its mixer last read it: where a value set now begins to move from.
+    public const fn int64 frame() { return this.at; }
+
+    public fn void reachedFrame(int64 frame) { this.at = frame; }
+
+    // How many of its mixer's updates have sent the mix, and one more has.
+    public const fn int64 updates() { return this.updated; }
+
+    public fn void mixSent() { this.updated = this.updated + 1; }
 
     // Whether a sound can be taken now.
     public const fn bool hasRoom() { return this.held < this.capacity; }

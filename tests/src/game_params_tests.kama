@@ -1,0 +1,1373 @@
+// game-params: a value a game sets that curves turn into levels, audio::sound::GameParameter (AUD-30's second part,
+// step 6d; AGENTS.audio.md decision 133).
+// - A curve goes through its points in straight lines, holding its first's and its last's value past them, the second
+//   of two at one value from there on, and a level it drives is each frame of the render the program's times its dB: a
+//   glide of 10 ms from where it had reached as the parameter moves, from its first frame on a bus or a send made since
+//   the last update. Several add, and to the snapshots' changes, through every end of their fades.
+// - A value is clamped to its range and moves at its seek speed, up and down, on a straight line of the clock's,
+//   however the updates fall; a jump passes the speed, and a value set after one is moved to from there.
+// - `Bus.gain()` and `Send.level()` stay as set, and glide as set.
+// - A voice is weighed by the levels parameters drive in the update that moves them, before which are real is chosen.
+// - A curve holds its parameter, and a parameter keeps no bus and no send; what is dropped gives its memory back.
+// - A refusal changes nothing: a value, a range, a speed or a point not finite, a range upside down and a point below
+//   the one before it, Range; a parameter of another mixer, InvalidAccess; no room in the mixer's memory, OutOfMemory.
+
+import { Tally, named, takes, refuses, noted, busFrom, sentFrom, atLevel, sendAt, playedFrom, readyIn, filledTo, gainOf, countedIn,
+         drawnFrom, weighedMixer, steadyAt, workedIn, golden, roomFor, mixerWorkedIn, mixerFor, sceneMixer, underWay,
+         heldSound, snapshotFrom, FRAMES, Fades, keyedWith, sameBits,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest, audio::AudioMemory, audio::GainNode, audio::sound::Mixer, audio::sound::MixerOptions,
+         audio::sound::Refusal, audio::sound::Sound, audio::sound::Bus, audio::sound::Send, audio::sound::Snapshot,
+         audio::sound::Voice, audio::sound::GameParameter, audio::sound::GameParameterOptions, audio::sound::CurvePoint,
+         std::collections::DynamicArray, std::math::pow, std::random::Rng };
+
+export { gameParamsTests };
+
+// The sample at `frame` of `channel` in `b`, or -1000 past it.
+unsafe fn float32 heardAt(ref AudioBuffer b, int32 channel, int64 frame) {
+    InlineArray<float32>#(1) one = [-1000.0; (1)];
+    borrow one.viewMut() as v {
+        Result<Unit, AudioError> r = b.copyFromChannel(destination: v, channelNumber: channel, bufferOffset: frame);
+    }
+    return one[0];
+}
+
+// A whole number in [lo, hi).
+fn int64 wholeIn(ref Rng rng, int64 lo, int64 hi) { return lo + cast<int64>(rng.below(n: cast<isize>(hi - lo))); }
+
+// ---- what a level is due --------------------------------------------------------------------------------------------
+
+// A level's dB at each frame of a scene, worked here alone: 0 until it glides or steps.
+type resource Track {
+    DynamicArray<float64> db;
+
+    public ctor make() {
+        this.db = DynamicArray::<float64>.empty();
+        int64 k = 0;
+        while (k < FRAMES) { this.db.add(item: 0); k = k + 1; }
+    }
+
+    // `to` from `frame` on.
+    public fn void step(int64 frame, float64 to) {
+        isize k = cast<isize>(frame);
+        while (k < this.db.length()) { this.db[k] = to; k = k + 1; }
+    }
+
+    // A straight line from what it is at `frame` to `to`, 480 frames on, and `to` after.
+    public fn void glide(int64 frame, float64 to) { this.line(frame: frame, to: to, over: 480); }
+
+    public fn void line(int64 frame, float64 to, int64 over) {
+        float64 from = this.db[cast<isize>(frame)];
+        int64 k = 0;
+        while (frame + k < FRAMES) {
+            this.db[cast<isize>(frame + k)] = k >= over ? to : from + (to - from) * cast<float64>(k) / cast<float64>(over);
+            k = k + 1;
+        }
+    }
+
+    public const fn float64 at(int64 frame) { return this.db[cast<isize>(frame)]; }
+}
+
+// "" when each frame of `got` from `from` to `to` is `level` times the sum of `a`'s and `b`'s dB there, within 3 parts
+// in a million, or the first that is not.
+unsafe fn string follows(ref AudioBuffer got, float64 level, const ref Track a, const ref Track b, int64 from, int64 to, const ref string what) {
+    int64 k = from;
+    while (k < to) {
+        float64 want = level * pow(x: 10.0, y: (a.at(frame: k) + b.at(frame: k)) / 20.0);
+        float32 v = heardAt(b: got, channel: 0, frame: k);
+        float64 off = cast<float64>(v) - want;
+        if (off < 0) { off = -off; }
+        if (!(off <= want * 0.000003)) { return "${what}: frame ${k} held ${v}, where ${want} was due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// ---- a scene's parts ------------------------------------------------------------------------------------------------
+
+// A parameter's options: its range, its value at its make, and its speeds.
+fn GameParameterOptions paramOf(float32 lo, float32 hi, float32 at, float32 up, float32 down) {
+    GameParameterOptions o = GameParameterOptions.make();
+    o.minimum = lo;
+    o.maximum = hi;
+    o.initial = at;
+    o.riseSpeed = up;
+    o.fallSpeed = down;
+    return o;
+}
+
+fn Optional<GameParameter> paramFrom(Result<GameParameter, AudioError> r, ref string why, const ref string what) {
+    return match (give r) {
+        case Ok(value: p): Optional::Some(value: give p);
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "${what} was ${n}"; } return Optional::None; }
+    };
+}
+
+// A curve of two points, and a point more.
+fn DynamicArray<CurvePoint> lineOf(float32 at, float32 to, float32 at2, float32 to2) {
+    DynamicArray<CurvePoint> list = DynamicArray::<CurvePoint>.empty();
+    list.add(item: CurvePoint.of(at: at, to: to));
+    list.add(item: CurvePoint.of(at: at2, to: to2));
+    return list;
+}
+
+fn void point(ref DynamicArray<CurvePoint> list, float32 at, float32 to) { list.add(item: CurvePoint.of(at: at, to: to)); }
+
+unsafe fn void curves(ref string why, ref Bus bus, ref GameParameter by, const ref DynamicArray<CurvePoint> points, const ref string what) {
+    noted(why: why, r: bus.setGainCurve(parameter: by, points: points.view()), what: what);
+}
+
+// The music's bus M, at 0.8 under `mixer`'s master, and the music, 0.5 for the whole scene, on it.
+unsafe fn Optional<Bus> musicBus(ref Mixer<OfflineAudioContext> mixer, ref string why) {
+    Bus master = mixer.master();
+    return busFrom(r: Bus.make(mixer: mixer, parent: master, options: atLevel(gain: 0.8)), why: why, what: "M");
+}
+
+unsafe fn Optional<Sound> musicOn(ref Mixer<OfflineAudioContext> mixer, ref Bus bus, ref string why) {
+    Optional<Sound> made = heldSound(mixer: mixer, frames: FRAMES, value: 0.5);
+    match (made) {
+        case Some(value: s): noted(why: why, r: s.setBus(bus: bus), what: "the music's bus");
+        case None: { why = "the music was refused"; }
+    };
+    return made;
+}
+
+comptime float64 LEVEL = 0.4000000059604645;   // the music's level through M: 0.5 at the float32 0.8
+
+// ---- a curve --------------------------------------------------------------------------------------------------------
+
+// The level M is each frame what its curve comes to: through (2, -3), (4, -6), (6, -30), (6, -12) and (9, -12.5), the
+// parameter at 0 at its make and set to a value every 512 frames, past either end, on a point, between two, at the two
+// of one value and just under them.
+unsafe fn string followsItsCurve() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 10, at: 0, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<CurvePoint> c = lineOf(at: 2, to: -3, at2: 4, to2: -6);
+    point(list: c, at: 6, to: -30);
+    point(list: c, at: 6, to: -12);
+    point(list: c, at: 9, to: -12.5);
+    curves(why: why, bus: music, by: p, points: c, what: "M's curve");
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    InlineArray<float32>#(8) at = [0.0, 3.0, 4.0, 5.0, 6.0, 5.75, 7.5, 10.0];
+    InlineArray<float64>#(8) due = [-3.0, -4.5, -6.0, -18.0, -12.0, -27.0, -12.25, -12.5];
+    Track want = Track.make();
+    Track none = Track.make();
+    want.step(frame: 0, to: due[0]);
+    isize k = 0;
+    while (k < 8) {
+        if (k > 0) {
+            noted(why: why, r: p.setValue(value: at[k]), what: "value ${k}");
+            want.glide(frame: cast<int64>(k) * 512, to: due[k]);
+        }
+        int32 u = 0;
+        while (u < 4) {
+            m.update();
+            float32 read = p.reached();
+            if (read != at[k] && why.isEmpty()) { why = "set to ${at[k]}, the update after read ${read}"; }
+            u = u + 1;
+        }
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    return follows(got: got, level: LEVEL, a: want, b: none, from: 0, to: FRAMES, what: "M");
+}
+
+// A curve worked here apart: `at` and `to`, `n` points of each from `from` on, read at `v`.
+fn float64 readAt(const ref DynamicArray<float64> at, const ref DynamicArray<float64> to, isize from, isize n, float64 v) {
+    if (v < at[from]) { return to[from]; }
+    float64 y = to[from];
+    isize i = 0;
+    while (i < n) {
+        if (at[from + i] <= v) {
+            bool last = i + 1 == n;
+            float64 span = last ? 0 : at[from + i + 1] - at[from + i];
+            y = to[from + i] + (span > 0 ? (to[from + i + 1] - to[from + i]) * (v - at[from + i]) / span : 0);
+        }
+        i = i + 1;
+    }
+    return y;
+}
+
+// Three parameters at random, each of a speed up and down of its own or none, driving M and the master by curves at
+// random of one to five points, a third of them two at one value, each set or jumped at random over 32 updates: every
+// frame of the render is the sum of what each came to at the updates before, each level gliding from where it had
+// reached to there.
+unsafe fn string atRandom(uint64 seed) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 256, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    DynamicArray<GameParameter> params = DynamicArray::<GameParameter>.empty();
+    DynamicArray<float64> up = DynamicArray::<float64>.empty();
+    DynamicArray<float64> down = DynamicArray::<float64>.empty();
+    DynamicArray<float64> value = DynamicArray::<float64>.empty();
+    DynamicArray<float64> goal = DynamicArray::<float64>.empty();
+    DynamicArray<float64> leftAt = DynamicArray::<float64>.empty();
+    DynamicArray<int64> since = DynamicArray::<int64>.empty();
+    DynamicArray<float64> at = DynamicArray::<float64>.empty();   // each curve's points, five places a curve
+    DynamicArray<float64> to = DynamicArray::<float64>.empty();
+    DynamicArray<isize> count = DynamicArray::<isize>.empty();
+    isize i = 0;
+    while (i < 3) {
+        float32 rise = wholeIn(rng: rng, lo: 0, hi: 3) == 0 ? 0 : cast<float32>(wholeIn(rng: rng, lo: 20, hi: 400));
+        float32 fall = wholeIn(rng: rng, lo: 0, hi: 3) == 0 ? 0 : cast<float32>(wholeIn(rng: rng, lo: 20, hi: 400));
+        float32 first = cast<float32>(wholeIn(rng: rng, lo: -8, hi: 9));
+        Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: -8, hi: 8, at: first, up: rise, down: fall)), why: why, what: "parameter ${i}");
+        GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        up.add(item: cast<float64>(rise));
+        down.add(item: cast<float64>(fall));
+        value.add(item: cast<float64>(first));
+        goal.add(item: cast<float64>(first));
+        leftAt.add(item: cast<float64>(first));
+        since.add(item: 0);
+        isize which = 0;
+        while (which < 2) {
+            isize n = cast<isize>(wholeIn(rng: rng, lo: 1, hi: 6));
+            DynamicArray<CurvePoint> c = DynamicArray::<CurvePoint>.empty();
+            int64 x = wholeIn(rng: rng, lo: -9, hi: -3);
+            isize k = 0;
+            while (k < 5) {
+                float32 y = cast<float32>(wholeIn(rng: rng, lo: -16, hi: 9)) * 0.5;
+                if (k < n) { point(list: c, at: cast<float32>(x), to: y); }
+                at.add(item: cast<float64>(x));
+                to.add(item: cast<float64>(y));
+                x = x + wholeIn(rng: rng, lo: 0, hi: 6);
+                k = k + 1;
+            }
+            count.add(item: n);
+            if (which == 0) { curves(why: why, bus: music, by: p, points: c, what: "M's curve ${i}"); }
+            else { curves(why: why, bus: master, by: p, points: c, what: "the master's curve ${i}"); }
+            which = which + 1;
+        }
+        params.add(item: give p);
+        i = i + 1;
+    }
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    Track onM = Track.make();
+    Track onMaster = Track.make();
+    float64 lastM = 0;
+    float64 lastMaster = 0;
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        int64 f = u * 128;
+        float64 sumM = 0;
+        float64 sumMaster = 0;
+        i = 0;
+        while (i < 3) {
+            // Where its line has it now, then where it is set to go from there.
+            float64 speed = goal[i] > leftAt[i] ? up[i] : down[i];
+            float64 went = speed * cast<float64>(f - since[i]) / 48000.0;
+            float64 now = speed == 0 || goal[i] == leftAt[i] ? goal[i] : (goal[i] > leftAt[i] ? leftAt[i] + went : leftAt[i] - went);
+            if (goal[i] > leftAt[i] && now > goal[i]) { now = goal[i]; }
+            if (goal[i] < leftAt[i] && now < goal[i]) { now = goal[i]; }
+            if (wholeIn(rng: rng, lo: 0, hi: 5) == 0) {
+                float32 next = cast<float32>(wholeIn(rng: rng, lo: -40, hi: 41)) * 0.25;
+                goal[i] = next > 8 ? 8 : (next < -8 ? -8 : cast<float64>(next));
+                if (wholeIn(rng: rng, lo: 0, hi: 4) == 0) {
+                    noted(why: why, r: params[i].jumpTo(value: next), what: "a jump of parameter ${i}");
+                    now = goal[i];
+                } else {
+                    noted(why: why, r: params[i].setValue(value: next), what: "a value of parameter ${i}");
+                }
+                leftAt[i] = now;
+                since[i] = f;
+                if ((goal[i] > now ? up[i] : down[i]) == 0) { now = goal[i]; }
+            }
+            value[i] = now;
+            sumM = sumM + readAt(at: at, to: to, from: i * 10, n: count[i * 2], v: now);
+            sumMaster = sumMaster + readAt(at: at, to: to, from: i * 10 + 5, n: count[i * 2 + 1], v: now);
+            i = i + 1;
+        }
+        if (u == 0) {
+            onM.step(frame: 0, to: sumM);
+            onMaster.step(frame: 0, to: sumMaster);
+        } else {
+            if (sumM != lastM) { onM.glide(frame: f, to: sumM); }
+            if (sumMaster != lastMaster) { onMaster.glide(frame: f, to: sumMaster); }
+        }
+        lastM = sumM;
+        lastMaster = sumMaster;
+        m.update();
+        i = 0;
+        while (i < 3) {
+            float32 read = params[i].reached();
+            float64 off = cast<float64>(read) - value[i];
+            if ((off > 0.00001 || off < -0.00001) && why.isEmpty()) { why = "update ${u} read parameter ${i} at ${read}, where ${value[i]} was due"; }
+            i = i + 1;
+        }
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    return follows(got: got, level: LEVEL, a: onM, b: onMaster, from: 0, to: FRAMES, what: "seed ${seed}");
+}
+
+unsafe fn string manyAtRandom() {
+    uint64 seed = 1;
+    while (seed <= 40) {
+        string why = atRandom(seed: seed);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// A bus made since the last update is heard at what its curve comes to from its first frame, and so is a send, and a
+// bus a snapshot names that is on, part-way into its fade; where a bus an update has run since glides there from its
+// own level. `what`: 0 a bus's curve, 1 a send's, before a level of 0, 2 a snapshot's change, 3 a curve set one update
+// late.
+unsafe fn string fromItsFirstFrame(int32 what) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0.5, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Fades f = Fades.make(fadeIn: 1024, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rn = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rn) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<CurvePoint> c = lineOf(at: 0, to: 0, at2: 1, to2: -40);
+    int32 u = 0;
+    while (u < 4) { m.update(); u = u + 1; }
+    snap.start();
+    while (u < 8) { m.update(); u = u + 1; }
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: what == 1 ? 0 : 0.8)), why: why, what: "B");
+    Bus b = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    Track want = Track.make();
+    Track none = Track.make();
+    float64 level = LEVEL;
+    if (what == 3) { m.update(); u = u + 1; }
+    int64 at = cast<int64>(u) * 128;
+    if (what == 0 || what == 3) { curves(why: why, bus: b, by: p, points: c, what: "B's curve"); }
+    if (what == 0) { want.step(frame: at, to: -20); }
+    if (what == 3) { want.glide(frame: at, to: -20); }
+    if (what == 1) {
+        Optional<Send> rk = sentFrom(r: b.addSend(to: master, options: sendAt(level: 0.8, pre: true)), why: why, what: "B's send");
+        match (rk) {
+            case Some(value: k): noted(why: why, r: k.setLevelCurve(parameter: p, points: c.view()), what: "the send's curve");
+            case None: {}
+        };
+        want.step(frame: at, to: -20);
+    }
+    if (what == 2) {
+        // Half into its fade of 1,024 frames from frame 512, and on to its end.
+        noted(why: why, r: snap.setBus(bus: b, decibels: -12), what: "B's change");
+        want.step(frame: at, to: -6);
+        want.line(frame: at, to: -12, over: 512);
+    }
+    Optional<Sound> rs = musicOn(mixer: m, bus: b, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    if (!why.isEmpty()) { return why; }
+    while (cast<int64>(u) < FRAMES / 128) { m.update(); u = u + 1; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    return follows(got: got, level: level, a: want, b: none, from: at, to: FRAMES, what: "way ${what}");
+}
+
+unsafe fn string newOnesAreThereAtOnce() {
+    int32 what = 0;
+    while (what < 4) {
+        string why = fromItsFirstFrame(what: what);
+        if (!why.isEmpty()) { return why; }
+        what = what + 1;
+    }
+    return "";
+}
+
+// The program's own level stays its own: `gain()` and `level()` as set, and a set under a curve glides on its straight
+// line of the gain, the curve's dB times it at each frame, both gliding at once.
+unsafe fn string levelsStayAsSet() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Send> rk = sentFrom(r: music.addSend(to: master, options: sendAt(level: 0.5, pre: false)), why: why, what: "M's send");
+    Send k = match (give rk) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<CurvePoint> c = lineOf(at: 0, to: 0, at2: 1, to2: -9);
+    DynamicArray<CurvePoint> d = lineOf(at: 0, to: 6, at2: 1, to2: -6);
+    curves(why: why, bus: music, by: p, points: c, what: "M's curve");
+    noted(why: why, r: k.setLevelCurve(parameter: p, points: d.view()), what: "the send's curve");
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    Track onM = Track.make();
+    Track onSend = Track.make();
+    onSend.step(frame: 0, to: 6);
+    int32 u = 0;
+    while (u < 32) {
+        if (u == 8) { noted(why: why, r: p.setValue(value: 1), what: "the value"); }
+        if (u == 9) { noted(why: why, r: music.setGain(gain: 0.25), what: "M's level"); }
+        if (u == 16) { noted(why: why, r: k.setLevel(gain: 0.75), what: "the send's level"); }
+        m.update();
+        u = u + 1;
+    }
+    onM.glide(frame: 1024, to: -9);
+    onSend.glide(frame: 1024, to: -6);
+    float32 g = music.gain();
+    float32 l = k.level();
+    if (g != 0.25 || l != 0.75) { return "M's level read ${g} and the send's ${l}, where 0.25 and 0.75 were set"; }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < FRAMES) {
+        float64 set = f < 1152 ? 0.800000011920929 : (f >= 1632 ? 0.25 : 0.800000011920929 + (0.25 - 0.800000011920929) * cast<float64>(f - 1152) / 480.0);
+        float64 sent = f < 2048 ? 0.5 : (f >= 2528 ? 0.75 : 0.5 + 0.25 * cast<float64>(f - 2048) / 480.0);
+        float64 bus = 0.5 * set * pow(x: 10.0, y: onM.at(frame: f) / 20.0);
+        float64 want = bus + bus * sent * pow(x: 10.0, y: onSend.at(frame: f) / 20.0);
+        float32 h = heardAt(b: got, channel: 0, frame: f);
+        float64 off = cast<float64>(h) - want;
+        if (off < 0) { off = -off; }
+        if (!(off <= want * 0.000003)) { return "frame ${f} held ${h}, where ${want} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A key's curve is how hard it drives its compressor: a key at 1 under a curve at -20 dB is heard to the bit as one at
+// 0.1.
+unsafe fn string aKeyDriven() {
+    string why = "";
+    Optional<AudioBuffer> r0 = keyedWith(level: 1, decibels: -20, curved: true, why: why);
+    Optional<AudioBuffer> r1 = keyedWith(level: 0.1, decibels: 0, curved: false, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer got = match (give r0) { case Some(value: b): give b; case None: { return "none"; } };
+    AudioBuffer want = match (give r1) { case Some(value: b): give b; case None: { return "none"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "a key at 1 driven to -20 dB, against one at 0.1");
+}
+
+// A level's snapshots and its curves add in dB, whichever moves: a parameter set inside a fade of -12 dB over 1,920
+// frames glides over 480 to where both are, then runs on to the fade's end; a fade begun inside a glide runs from where
+// that had reached, straight to its own end; and both together come to at most 120 dB down.
+unsafe fn string addsToSnapshots() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 2, at: 0, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<CurvePoint> c = lineOf(at: 0, to: 0, at2: 1, to2: -6);
+    curves(why: why, bus: music, by: p, points: c, what: "M's curve");
+    Fades f = Fades.make(fadeIn: 1920, fadeOut: 960, hold: 0);
+    Optional<Snapshot> rn = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rn) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: snap.setBus(bus: music, decibels: -12), what: "M's change");
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    int32 u = 0;
+    while (u < 32) {
+        if (u == 2) { snap.start(); }
+        if (u == 8) { noted(why: why, r: p.setValue(value: 1), what: "a value inside the fade"); }
+        if (u == 20) { noted(why: why, r: p.setValue(value: 0.5), what: "a value at rest"); }
+        if (u == 21) { snap.stop(); }
+        m.update();
+        u = u + 1;
+    }
+    Track want = Track.make();
+    want.line(frame: 256, to: -12, over: 1920);
+    want.line(frame: 1024, to: -7.8 - 6.0, over: 480);
+    want.line(frame: 1504, to: -18, over: 672);
+    want.line(frame: 2560, to: -15, over: 480);
+    want.line(frame: 2688, to: -3, over: 960);
+    if (!why.isEmpty()) { return why; }
+    Track none = Track.make();
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    return follows(got: got, level: LEVEL, a: want, b: none, from: 0, to: FRAMES, what: "M");
+}
+
+// A parameter's curve is set again in place of its last, taken out by no points, gliding back, and set once more; two
+// parameters' add; and what they come to is held within 120 dB, so a level raised 200 is up 120, and one of 100 and
+// -200 down
+// 100. No points for a bus no curve drives is nothing.
+unsafe fn string setInPlaceOfItsLast() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 1, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rq = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 1, up: 0, down: 0)), why: why, what: "the second");
+    GameParameter q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<CurvePoint> none = DynamicArray::<CurvePoint>.empty();
+    curves(why: why, bus: music, by: p, points: none, what: "no curve");
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    Track want = Track.make();
+    int32 u = 0;
+    while (u < 32) {
+        int64 at = cast<int64>(u) * 128;
+        if (u == 1) { curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -6), what: "-6"); want.glide(frame: at, to: -6); }
+        if (u == 5) { curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -9), what: "-9"); want.glide(frame: at, to: -9); }
+        if (u == 9) { curves(why: why, bus: music, by: q, points: lineOf(at: 0, to: 0, at2: 1, to2: 4), what: "the second's 4"); want.glide(frame: at, to: -5); }
+        if (u == 13) { curves(why: why, bus: music, by: p, points: none, what: "the first's out"); want.glide(frame: at, to: 4); }
+        if (u == 17) { curves(why: why, bus: music, by: q, points: none, what: "the second's out"); want.glide(frame: at, to: 0); }
+        if (u == 21) { curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: 200), what: "200"); want.glide(frame: at, to: 120); }
+        if (u == 25) { curves(why: why, bus: music, by: q, points: lineOf(at: 0, to: 0, at2: 1, to2: -300), what: "-300"); want.glide(frame: at, to: -100); }
+        m.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    // Down 100 dB, the voice is virtual from the update that says so, and fades out: heard until then alone.
+    return follows(got: got, level: LEVEL, a: want, b: Track.make(), from: 0, to: 25 * 128, what: "M");
+}
+
+// ---- a value --------------------------------------------------------------------------------------------------------
+
+// A mixer over a render of 8,192 frames, `pace` of them an update; or none.
+fn Optional<Mixer<OfflineAudioContext>> pacedMixer(int32 pace) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 8192, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.framesPerUpdate = cast<int64>(pace);
+    o.nodeCapacity = 32;
+    o.connectionCapacity = 32;
+    o.backlogCapacity = 128;
+    o.bufferCapacity = 4;
+    o.eventCapacity = 32;
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 2;
+    m.fadeCapacity = 1;
+    m.virtualCapacity = 2;
+    m.busCapacity = 2;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A value moves up at its rise speed and down at its fall speed, on a straight line from where it had reached, to the
+// value set and no further: at 100 and 50 units a second, a quarter of a thousandth a frame and half that, each
+// update's reading held to the line worked here, turned part-way, and set past its range, where it stops at its end.
+// The readings are the same whether 128 frames an update or 512.
+unsafe fn string movesAtItsSpeeds() {
+    string why = "";
+    DynamicArray<float32> fine = DynamicArray::<float32>.empty();
+    DynamicArray<float32> coarse = DynamicArray::<float32>.empty();
+    int32 pass = 0;
+    while (pass < 2) {
+        int32 pace = pass == 0 ? 128 : 512;
+        Optional<Mixer<OfflineAudioContext>> rm = pacedMixer(pace: pace);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: -2, hi: 5, at: 1, up: 100, down: 50)), why: why, what: "the parameter");
+        GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+        int64 f = 0;
+        while (f < 8192) {
+            if (f == 512) { noted(why: why, r: p.setValue(value: 4), what: "4"); }
+            if (f == 1536) { noted(why: why, r: p.setValue(value: 0.5), what: "0.5"); }
+            if (f == 5120) { noted(why: why, r: p.setValue(value: 9), what: "9"); }
+            m.update();
+            float32 read = p.reached();
+            if (pass == 0) { fine.add(item: read); } else { coarse.add(item: read); }
+            // From 1 at frame 512 up to 3.1333 at 1,536; down to 0.5 there on, reached after 2,528 frames; and up to 5.
+            float64 due = 1;
+            if (f >= 512) { due = 1 + 100.0 * cast<float64>(f - 512) / 48000.0; }
+            if (f >= 1536) {
+                due = 1 + 100.0 * 1024.0 / 48000.0 - 50.0 * cast<float64>(f - 1536) / 48000.0;
+                if (due < 0.5) { due = 0.5; }
+            }
+            if (f >= 5120) {
+                due = 0.5 + 100.0 * cast<float64>(f - 5120) / 48000.0;
+                if (due > 5) { due = 5; }
+            }
+            float64 off = cast<float64>(read) - due;
+            if ((off > 0.000001 || off < -0.000001) && why.isEmpty()) { why = "${pace} frames an update: frame ${f} read ${read}, where ${due} was due"; }
+            f = f + cast<int64>(pace);
+        }
+        float32 set = p.value();
+        if (set != 5 && why.isEmpty()) { why = "set to 9 of a range to 5, it read ${set}"; }
+        if (!why.isEmpty()) { return why; }
+        pass = pass + 1;
+    }
+    isize i = 0;
+    while (i < coarse.length()) {
+        float32 one = fine[i * 4];
+        if (coarse[i] != one) { return "frame ${i} of 512 read ${coarse[i]} at 512 frames an update and ${one} at 128"; }
+        i = i + 1;
+    }
+    return coarse.length() == 16 && fine.length() == 64 ? "" : "the scenes ran short";
+}
+
+// A mixer made on a context 1,024 frames under way: a value set before its first update moves from there, not from the
+// context's start.
+unsafe fn string movesFromItsMake() {
+    string why = "";
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 4096, sampleRate: 48000);
+    o.numberOfChannels = 1;
+    o.framesPerUpdate = 128;
+    MixerOptions options = MixerOptions.make();
+    options.voiceCapacity = 2;
+    roomFor(o: o, mixer: options);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    bool runs = match (started) { case Ok(value: q): true; case Err(error: e): false; };
+    if (!runs) { return "the render was refused"; }
+    int32 k = 0;
+    while (k < 8) { context.update(); k = k + 1; }
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: options);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Ok(value: x): give x; case Err(error: e): { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 10, at: 0, up: 100, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: p.setValue(value: 5), what: "5");
+    k = 0;
+    while (k < 4) {
+        m.update();
+        float64 due = 100.0 * cast<float64>(k * 128) / 48000.0;
+        float64 read = cast<float64>(p.reached());
+        float64 off = read - due;
+        if ((off > 0.000001 || off < -0.000001) && why.isEmpty()) { why = "update ${k} read ${read}, where ${due} was due"; }
+        k = k + 1;
+    }
+    return why;
+}
+
+// A jump is there at the next update whatever the speeds; a value set after one in the same frame is moved to from
+// there; and a jump past the range is its end.
+unsafe fn string jumps() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = pacedMixer(pace: 128);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 8, at: 0, up: 75, down: 75)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    InlineArray<float32>#(8) due = [0.0, 0.2, 6.0, 6.0, 2.0, 2.2, 2.4, 8.0];
+    int32 u = 0;
+    while (u < 8) {
+        if (u == 0) { noted(why: why, r: p.setValue(value: 4), what: "4"); }
+        if (u == 2) { noted(why: why, r: p.jumpTo(value: 6), what: "a jump to 6"); }
+        if (u == 4) {
+            noted(why: why, r: p.jumpTo(value: 2), what: "a jump to 2");
+            noted(why: why, r: p.setValue(value: 7), what: "7 after it");
+        }
+        if (u == 7) { noted(why: why, r: p.jumpTo(value: 100), what: "a jump to 100"); }
+        float32 before = p.reached();
+        float32 last = u > 0 ? due[cast<isize>(u - 1)] : 0;
+        float32 off = before - last;
+        if ((off > 0.000001 || off < -0.000001) && why.isEmpty()) { why = "a value set before update ${u} read ${before}, where ${last} was due until it"; }
+        m.update();
+        float32 read = p.reached();
+        float32 want = due[cast<isize>(u)];
+        off = read - want;
+        if ((off > 0.000001 || off < -0.000001) && why.isEmpty()) { why = "update ${u} read ${read}, where ${want} was due"; }
+        u = u + 1;
+    }
+    float32 lo = p.minimum();
+    float32 hi = p.maximum();
+    if (why.isEmpty() && (lo != 0 || hi != 8)) { why = "its range read ${lo} to ${hi}"; }
+    return why;
+}
+
+// ---- a voice weighed ------------------------------------------------------------------------------------------------
+
+// Which of two voices, one on A at 1 and one on the master at 0.25, a third play steals once a parameter has moved A,
+// or A's send, to -20 dB of the curve, with `moved`, and the update after: "a" or "b", or "", `why` saying why.
+unsafe fn string stolenAfter(bool send, bool moved, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = weighedMixer();
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return ""; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: send ? 0 : 1)), why: why, what: "A");
+    Bus a = match (give r0) { case Some(value: b): give b; case None: { return ""; } };
+    Optional<Bus> r1 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "R");
+    Bus ret = match (give r1) { case Some(value: b): give b; case None: { return ""; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return ""; } };
+    DynamicArray<CurvePoint> c = lineOf(at: 0, to: 0, at2: 1, to2: -20);
+    if (send) {
+        Optional<Send> rk = sentFrom(r: a.addSend(to: ret, options: sendAt(level: 1, pre: true)), why: why, what: "A's send");
+        match (rk) { case Some(value: k): noted(why: why, r: k.setLevelCurve(parameter: p, points: c.view()), what: "the send's curve"); case None: {} };
+    } else {
+        curves(why: why, bus: a, by: p, points: c, what: "A's curve");
+    }
+    Result<Sound, AudioError> rsa = steadyAt(mixer: m, gain: 1);
+    Sound onA = match (give rsa) { case Ok(value: x): give x; case Err(error: x): { why = "the sound on A was refused"; return ""; } };
+    Result<Sound, AudioError> rsb = steadyAt(mixer: m, gain: 0.25);
+    Sound onMaster = match (give rsb) { case Ok(value: x): give x; case Err(error: x): { why = "the sound on the master was refused"; return ""; } };
+    Result<Sound, AudioError> rsc = steadyAt(mixer: m, gain: 1);
+    Sound third = match (give rsc) { case Ok(value: x): give x; case Err(error: x): { why = "the third sound was refused"; return ""; } };
+    noted(why: why, r: onA.setBus(bus: a), what: "the first sound's bus");
+    Optional<RenderRequest> r = underWay(mixer: m, why: why);
+    if (!why.isEmpty()) { return ""; }
+    Voice va = playedFrom(r: m.play(sound: onA), why: why);
+    m.update();
+    Voice vb = playedFrom(r: m.play(sound: onMaster), why: why);
+    m.update();
+    if (moved) {
+        noted(why: why, r: p.setValue(value: 1), what: "the value");
+        m.update();
+    }
+    Voice vc = playedFrom(r: m.play(sound: third), why: why);
+    if (!why.isEmpty()) { return ""; }
+    bool aOn = m.playing(voice: va);
+    bool bOn = m.playing(voice: vb);
+    if (aOn == bOn) { why = aOn ? "neither voice was stolen" : "both voices were stolen"; return ""; }
+    return aOn ? "b" : "a";
+}
+
+unsafe fn string weighsAVoice() {
+    int32 way = 0;
+    while (way < 2) {
+        string what = way == 0 ? "A" : "A's send";
+        string why = "";
+        string before = stolenAfter(send: way == 1, moved: false, why: why);
+        string after = stolenAfter(send: way == 1, moved: true, why: why);
+        if (!why.isEmpty()) { return "${what}: ${why}"; }
+        if (before != "b" || after != "a") { return "the play stole ${before} with ${what} at 0 dB and ${after} with it at -20, where b and a were due"; }
+        way = way + 1;
+    }
+    return "";
+}
+
+// A voice a parameter takes below -57 dB is virtual in the update that moves it, and real again in the one that moves
+// it back; with a snapshot of -30 dB on its bus too, whose change it is weighed with, a curve of -30 is enough. So is
+// that snapshot over the curve, in the update after the one that turns it, since an update works its snapshots once its
+// voices are weighed.
+unsafe fn string silencedGoVirtual() {
+    string why = "";
+    int32 way = 0;
+    while (way < 3) {
+        Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Optional<Bus> r0 = musicBus(mixer: m, why: why);
+        Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+        Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: way == 2 ? 0 : 1, up: 0, down: 0)), why: why, what: "the parameter");
+        GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: way == 0 ? -70 : -30, at2: 1, to2: 0), what: "M's curve");
+        Fades f = Fades.make(fadeIn: 0, fadeOut: 0, hold: 0);
+        Optional<Snapshot> rn = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+        Snapshot snap = match (give rn) { case Some(value: x): give x; case None: { return why; } };
+        if (way > 0) { noted(why: why, r: snap.setBus(bus: music, decibels: -30), what: "M's change"); }
+        if (way < 2) { snap.start(); }
+        Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+        Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+        Voice v = playedFrom(r: m.play(sound: tune), why: why);
+        int64 gone = -1;
+        int64 back = -1;
+        int64 u = 0;
+        while (u < 24) {
+            if (u == 8 && way < 2) { noted(why: why, r: p.setValue(value: 0), what: "0"); }
+            if (u == 16 && way < 2) { noted(why: why, r: p.setValue(value: 1), what: "1"); }
+            if (u == 7 && way == 2) { snap.start(); }
+            if (u == 15 && way == 2) { snap.stop(); }
+            m.update();
+            bool ghost = m.isVirtual(voice: v);
+            if (ghost && gone < 0) { gone = u; }
+            if (!ghost && gone >= 0 && back < 0) { back = u; }
+            u = u + 1;
+        }
+        if (!why.isEmpty()) { return why; }
+        if (gone != 8 || back != 16) { return "way ${way}: the voice went virtual at update ${gone} and came back at ${back}, where 8 and 16 were due"; }
+        way = way + 1;
+    }
+    return "";
+}
+
+// ---- what it keeps --------------------------------------------------------------------------------------------------
+
+// A curve holds its parameter, so a level stays where it was driven once the program's handle is gone; and a parameter
+// keeps no bus and no send: twenty of each driven and dropped, the parameter at rest, leave no more drawn than the
+// second; nor do twenty parameters made, driving a bus and dropped, their curves taken out first.
+unsafe fn string keepsNothing() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = mixerFor(memory: countedIn(cells: cp), frames: 16384, events: 64, voices: 4, buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<RenderRequest> r = underWay(mixer: m, why: why);
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "the bus that stays");
+    Bus stays = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0.5, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<CurvePoint> c = lineOf(at: 0, to: 0, at2: 1, to2: -12);
+    m.update();
+    int64 second = 0;
+    int32 k = 0;
+    while (k < 20) {
+        {
+            Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "bus ${k}");
+            Bus b = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+            Optional<Send> rk = sentFrom(r: b.addSend(to: stays, options: sendAt(level: 1, pre: false)), why: why, what: "its send");
+            match (rk) { case Some(value: x): noted(why: why, r: x.setLevelCurve(parameter: p, points: c.view()), what: "the send's curve"); case None: {} };
+            curves(why: why, bus: b, by: p, points: c, what: "bus ${k}'s curve");
+            m.update();
+        }
+        m.update();
+        m.update();
+        if (!why.isEmpty()) { return why; }
+        if (k == 1) { second = cells[1]; }
+        k = k + 1;
+    }
+    if (cells[1] != second) { return "twenty buses driven and dropped left ${cells[1]} bytes drawn, where the second left ${second}"; }
+    k = 0;
+    while (k < 20) {
+        {
+            Optional<GameParameter> rq = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0.5, up: 0, down: 0)), why: why, what: "parameter ${k}");
+            GameParameter q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+            curves(why: why, bus: stays, by: q, points: c, what: "its curve");
+            m.update();
+            curves(why: why, bus: stays, by: q, points: DynamicArray::<CurvePoint>.empty(), what: "its curve out");
+            m.update();
+        }
+        m.update();
+        m.update();
+        if (!why.isEmpty()) { return why; }
+        if (k == 1) { second = cells[1]; }
+        k = k + 1;
+    }
+    if (cells[1] != second) { return "twenty parameters made and dropped left ${cells[1]} bytes drawn, where the second left ${second}"; }
+    // One made and dropped with nothing else set gives its block back at the next update all the same.
+    noted(why: why, r: p.setValue(value: 0.25), what: "a value");
+    m.update();
+    int64 before = cells[1];
+    {
+        Optional<GameParameter> rq = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0.5, up: 0, down: 0)), why: why, what: "the last parameter");
+    }
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    if (cells[1] != before) { return "one made and dropped at rest left ${cells[1]} bytes drawn, where ${before} were before it"; }
+    // So does a driven send taken out at rest: the second leaves what the first did, which a value set had looked at.
+    k = 0;
+    while (k < 2) {
+        {
+            Optional<Send> rk = sentFrom(r: stays.addSend(to: master, options: sendAt(level: 1, pre: false)), why: why, what: "a send");
+            Send mine = match (give rk) { case Some(value: x): give x; case None: { return why; } };
+            noted(why: why, r: mine.setLevelCurve(parameter: p, points: c.view()), what: "the send's curve");
+            m.update();
+            m.update();
+            noted(why: why, r: stays.removeSend(send: mine), what: "the send taken out");
+        }
+        if (k == 0) { noted(why: why, r: p.setValue(value: 0.75), what: "another value"); }
+        m.update();
+        if (!why.isEmpty()) { return why; }
+        if (k == 0) { before = cells[1]; }
+        k = k + 1;
+    }
+    if (cells[1] != before) { return "a driven send taken out at rest left ${cells[1]} bytes drawn, where ${before} were due"; }
+    // And a driven bus dropped at rest.
+    k = 0;
+    while (k < 2) {
+        {
+            Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "a bus");
+            Bus b = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+            curves(why: why, bus: b, by: p, points: c, what: "its curve");
+            m.update();
+            m.update();
+        }
+        if (k == 0) { noted(why: why, r: p.setValue(value: 0.5), what: "a last value"); }
+        m.update();
+        if (!why.isEmpty()) { return why; }
+        if (k == 0) { before = cells[1]; }
+        k = k + 1;
+    }
+    if (cells[1] != before) { return "a driven bus dropped at rest left ${cells[1]} bytes drawn, where ${before} were due"; }
+    return "";
+}
+
+// Its last handle dropped, a parameter's curve still holds M where it was, a set of its level and a snapshot's change
+// on it heard as ever.
+unsafe fn string aCurveHoldsIt() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    {
+        Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 46.875, down: 0)), why: why, what: "the parameter");
+        GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -16), what: "M's curve");
+        m.update();
+        GameParameter again = copy p;
+        noted(why: why, r: again.setValue(value: 0.375), what: "0.375 by a copy");
+        float32 set = p.value();
+        if (set != 0.375 && why.isEmpty()) { why = "a copy set to 0.375 left the first at ${set}"; }
+        m.update();
+    }
+    int32 u = 2;
+    while (u < 32) { m.update(); u = u + 1; }
+    if (!why.isEmpty()) { return why; }
+    // It rises an eighth an update from frame 128 to its 0.375 at 512, dropped before the first of them.
+    Track want = Track.make();
+    want.glide(frame: 256, to: -2);
+    want.glide(frame: 384, to: -4);
+    want.glide(frame: 512, to: -6);
+    Track none = Track.make();
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    return follows(got: got, level: LEVEL, a: want, b: none, from: 0, to: FRAMES, what: "M");
+}
+
+// It outlives its mixer, answering as it was left, and what it drives may be set still.
+unsafe fn string outlivesItsMixer() {
+    string why = "";
+    Optional<GameParameter> kept = Optional::None;
+    Optional<Bus> held = Optional::None;
+    {
+        Optional<Mixer<OfflineAudioContext>> rm = pacedMixer(pace: 128);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Optional<RenderRequest> r = underWay(mixer: m, why: why);
+        Bus master = m.master();
+        Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "the bus");
+        Bus b = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+        Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 75, down: 0)), why: why, what: "the parameter");
+        GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        curves(why: why, bus: b, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -10), what: "its curve");
+        noted(why: why, r: p.setValue(value: 1), what: "1");
+        m.update();
+        m.update();
+        kept = Optional::Some(value: give p);
+        held = Optional::Some(value: give b);
+    }
+    match (kept) {
+        case Some(value: p): {
+            noted(why: why, r: p.setValue(value: 0.5), what: "a value once the mixer is gone");
+            match (held) {
+                case Some(value: b): curves(why: why, bus: b, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -3), what: "a curve once the mixer is gone");
+                case None: {}
+            };
+            float32 at = p.reached();
+            float32 to = p.value();
+            if (why.isEmpty() && (at != 0.2 || to != 0.5)) { why = "it read ${at} on its way to ${to} with its mixer gone, where 0.2 and 0.5 were due"; }
+        }
+        case None: {}
+    };
+    return why;
+}
+
+// ---- refusals and room ----------------------------------------------------------------------------------------------
+
+// A refusal changes nothing: each way a make's options are out of range, a value or a jump not finite, a point not
+// finite or below the one before it, Range; a parameter of another mixer, InvalidAccess; and then the curve and the
+// value taken first are what the next update hears.
+unsafe fn string refusals() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> rn = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> other = match (give rn) { case Some(value: v): give v; case None: { return "the second mixer was refused"; } };
+    float32 nan32 = cast<float32>(0.0 / 0.0);
+    float32 inf32 = cast<float32>(1.0 / 0.0);
+    InlineArray<float32>#(3) bad = [nan32, inf32, -inf32];
+    isize i = 0;
+    while (i < 3) {
+        int32 which = 0;
+        while (which < 5) {
+            GameParameterOptions o = paramOf(lo: which == 0 ? bad[i] : 0, hi: which == 1 ? bad[i] : 1, at: which == 2 ? bad[i] : 0.5,
+                                             up: which == 3 ? bad[i] : 0, down: which == 4 ? bad[i] : 0);
+            Result<GameParameter, AudioError> r = GameParameter.make(mixer: m, options: o);
+            string got = match (r) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+            if (got != "Range") { return "option ${which} of ${bad[i]} was ${got}, where Range was due"; }
+            which = which + 1;
+        }
+        i = i + 1;
+    }
+    int32 w = 0;
+    while (w < 5) {
+        GameParameterOptions o = w == 0 ? paramOf(lo: 1, hi: 0, at: 0.5, up: 0, down: 0)
+            : (w == 1 ? paramOf(lo: 0, hi: 1, at: -0.001, up: 0, down: 0)
+            : (w == 2 ? paramOf(lo: 0, hi: 1, at: 1.001, up: 0, down: 0)
+            : (w == 3 ? paramOf(lo: 0, hi: 1, at: 0, up: -0.001, down: 0) : paramOf(lo: 0, hi: 1, at: 0, up: 0, down: -0.001))));
+        Result<GameParameter, AudioError> r = GameParameter.make(mixer: m, options: o);
+        string got = match (r) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+        if (got != "Range") { return "options ${w} were ${got}, where Range was due"; }
+        w = w + 1;
+    }
+    Optional<GameParameter> rs = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 3, hi: 3, at: 3, up: 0, down: 0)), why: why, what: "a range of one value");
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Bus master = m.master();
+    Optional<Send> rk = sentFrom(r: music.addSend(to: master, options: sendAt(level: 0, pre: false)), why: why, what: "a send");
+    Send mine = match (give rk) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 1, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rq = paramFrom(r: GameParameter.make(mixer: other, options: paramOf(lo: 0, hi: 1, at: 1, up: 0, down: 0)), why: why, what: "the second mixer's");
+    GameParameter theirs = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -6), what: "M's curve");
+    i = 0;
+    while (i < 3 && why.isEmpty()) {
+        why = refuses(r: p.setValue(value: bad[i]), want: "Range", what: "a value of ${bad[i]}");
+        if (why.isEmpty()) { why = refuses(r: p.jumpTo(value: bad[i]), want: "Range", what: "a jump to ${bad[i]}"); }
+        DynamicArray<CurvePoint> a = lineOf(at: bad[i], to: 0, at2: 1, to2: 0);
+        DynamicArray<CurvePoint> b = lineOf(at: 0, to: 0, at2: 1, to2: bad[i]);
+        if (why.isEmpty()) { why = refuses(r: music.setGainCurve(parameter: p, points: a.view()), want: "Range", what: "a point at ${bad[i]}"); }
+        if (why.isEmpty()) { why = refuses(r: mine.setLevelCurve(parameter: p, points: b.view()), want: "Range", what: "a point to ${bad[i]}"); }
+        i = i + 1;
+    }
+    DynamicArray<CurvePoint> back = lineOf(at: 0.5, to: -1, at2: 0.4, to2: -2);
+    DynamicArray<CurvePoint> fine = lineOf(at: 0, to: -20, at2: 1, to2: -20);
+    if (why.isEmpty()) { why = refuses(r: music.setGainCurve(parameter: p, points: back.view()), want: "Range", what: "a point below the one before it"); }
+    if (why.isEmpty()) { why = refuses(r: music.setGainCurve(parameter: theirs, points: fine.view()), want: "InvalidAccess", what: "another mixer's parameter for a bus"); }
+    if (why.isEmpty()) { why = refuses(r: mine.setLevelCurve(parameter: theirs, points: fine.view()), want: "InvalidAccess", what: "another mixer's parameter for a send"); }
+    if (!why.isEmpty()) { return why; }
+    float32 set = p.value();
+    if (set != 1) { return "a value refused left it set to ${set}"; }
+    Optional<Sound> rt = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rt) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    int32 u = 0;
+    while (u < 32) { m.update(); u = u + 1; }
+    Track want = Track.make();
+    want.step(frame: 0, to: -6);
+    Track none = Track.make();
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    return follows(got: got, level: LEVEL, a: want, b: none, from: 0, to: FRAMES, what: "M");
+}
+
+// With no room in the mixer's memory a parameter's make, a bus's first curve, a send's, and a second of a bus are each
+// OutOfMemory at every budget short of what it draws, the one before it heard still, and each is taken with the budget
+// lifted; no points for a level no curve drives draw nothing; and a curve set again on a level whose list is full draws
+// no more than it gave back.
+unsafe fn string outOfMemory() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 1)), why: why, what: "a bus");
+    Bus b = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Send> r1 = sentFrom(r: b.addSend(to: master, options: sendAt(level: 1, pre: false)), why: why, what: "a send");
+    Send mine = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<CurvePoint> c = lineOf(at: 0, to: 0, at2: 1, to2: -12);
+    DynamicArray<CurvePoint> none = DynamicArray::<CurvePoint>.empty();
+    Optional<GameParameter> made = Optional::None;
+    int32 what = 0;
+    while (what < 4) {
+        int64 held = cells[1];
+        int64 budget = held;
+        bool took = false;
+        int32 refused = 0;
+        while (!took && budget < held + 4096) {
+            cells[3] = budget;
+            string got = "";
+            if (what == 0) {
+                Result<GameParameter, AudioError> r = GameParameter.make(mixer: m, options: GameParameterOptions.make());
+                got = match (r) { case Ok(value: x): ""; case Err(error: e): named(e: e); };
+                match (give r) { case Ok(value: x): { made = Optional::Some(value: give x); } case Err(error: e): {} };
+            } else {
+                match (made) {
+                    case Some(value: x): {
+                        Result<Unit, AudioError> r = what == 2 ? mine.setLevelCurve(parameter: x, points: c.view())
+                                                               : b.setGainCurve(parameter: x, points: c.view());
+                        got = match (r) { case Ok(value: u): ""; case Err(error: e): named(e: e); };
+                    }
+                    case None: {}
+                };
+            }
+            cells[3] = -1;
+            if (got.isEmpty()) {
+                took = true;
+            } else {
+                if (got != "OutOfMemory") { return "call ${what} with ${budget} bytes was ${got}, where OutOfMemory was due"; }
+                if (cells[1] != held && what == 0) { return "a make refused with ${budget} bytes left ${cells[1]} drawn, where ${held} were due"; }
+                refused = refused + 1;
+            }
+            budget = budget + 8;
+        }
+        if (!took || refused == 0) { return "call ${what} was refused at ${refused} budgets, taken ${took}, where some were due and then one taken"; }
+        what = what + 1;
+    }
+    // No points for the master or for a send, which no curve drives, with no memory left.
+    Optional<Send> r2 = sentFrom(r: b.addSend(to: master, options: sendAt(level: 1, pre: true)), why: why, what: "a second send");
+    Send plain = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+    int64 before = cells[2];
+    cells[3] = cells[1];
+    match (made) {
+        case Some(value: x): {
+            noted(why: why, r: master.setGainCurve(parameter: x, points: none.view()), what: "no points for the master, with no memory left");
+            noted(why: why, r: plain.setLevelCurve(parameter: x, points: none.view()), what: "no points for a send, with no memory left");
+        }
+        case None: {}
+    };
+    cells[3] = -1;
+    if (!why.isEmpty()) { return why; }
+    if (cells[2] != before) { return "no points for a level no curve drives made ${cells[2]} allocations in all, where the ${before} before it were due"; }
+    // The master, its list of curves full at four, draws no more for one of them set again than it gave back.
+    DynamicArray<GameParameter> four = DynamicArray::<GameParameter>.empty();
+    while (four.length() < 4) {
+        Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: GameParameterOptions.make()), why: why, what: "one of four");
+        GameParameter q = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        noted(why: why, r: master.setGainCurve(parameter: q, points: c.view()), what: "a curve of four");
+        four.add(item: give q);
+    }
+    int64 bytes = cells[1];
+    noted(why: why, r: master.setGainCurve(parameter: four[3], points: c.view()), what: "the fourth again");
+    if (cells[1] != bytes) { return "a curve set again with its list full left ${cells[1]} bytes drawn, where ${bytes} were due"; }
+    return why;
+}
+
+// A curve's move the backlog has no room for is sent at the next update, gliding from where the level had reached,
+// though the parameter rests; and one taken out with no room is let go once it is back.
+unsafe fn string sentAgainWithRoom() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 0, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -12), what: "M's curve");
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GainNode> rf = gainOf(context: m.context(), value: 1);
+    GainNode filler = match (give rf) { case Some(value: x): give x; case None: { return "the filler was refused"; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    int32 u = 0;
+    while (u < 32) {
+        if (u == 4) { noted(why: why, r: p.setValue(value: 1), what: "1"); }
+        if (u == 16) { curves(why: why, bus: music, by: p, points: DynamicArray::<CurvePoint>.empty(), what: "no points"); }
+        if (u == 17 || u == 19) { noted(why: why, r: p.setValue(value: 0.5), what: "0.5"); }
+        if (u == 22) { curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -12), what: "M's curve again"); }
+        if (u == 4 || u == 16) { if (!filledTo(filler: filler, context: m.context(), room: 0)) { return "the backlog was not filled at update ${u}"; } }
+        m.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Track want = Track.make();
+    want.glide(frame: 640, to: -12);
+    want.glide(frame: 2176, to: 0);
+    want.glide(frame: 2816, to: -6);
+    Track none = Track.make();
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: b): give b; case None: { return "the render was not ready"; } };
+    return follows(got: got, level: LEVEL, a: want, b: none, from: 0, to: FRAMES, what: "M");
+}
+
+// ---- what it costs --------------------------------------------------------------------------------------------------
+
+// Once made and set, a parameter draws no memory over 32 updates of values set, moved to, jumped to and at rest; at
+// rest an update visits none, and the audio side ends no parameter in a quantum; and one a mixer's parameters are all
+// on their way in visits each and each level they drive once.
+unsafe fn string costsNothingAtRest() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: countedIn(cells: cp), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Bus master = m.master();
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 75, down: 0)), why: why, what: "the parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -12), what: "M's curve");
+    curves(why: why, bus: master, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: 3), what: "the master's curve");
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    int64 drawn = cells[2];
+    int32 u = 0;
+    while (u < 31) {
+        if (u == 4) { noted(why: why, r: p.setValue(value: 1), what: "1"); }
+        if (u == 16) { noted(why: why, r: p.jumpTo(value: 0.5), what: "a jump to 0.5"); }
+        m.update();
+        int64 seen = mixerWorkedIn(mixer: m);
+        int64 ended = match (workedIn(context: m.context(), what: 0)) { case Some(value: n): n; case None: -1; };
+        // On its way from update 4, which finds it where it was, to 9, which finds it there: a fifth of it each; and
+        // once at the jump. Each finds the parameter and the two levels, and once it moved, reads the two curves and
+        // works the mix.
+        int64 due = u == 4 ? 3 : ((u > 4 && u <= 9) || u == 16 ? 6 : 0);
+        if (seen != due) { return "update ${u} visited ${seen}, where ${due} were due"; }
+        bool rests = u < 4 || (u >= 14 && u < 16) || u >= 21;
+        if (rests && ended != 0) { return "at rest, update ${u}'s quantum ended ${ended} parameters"; }
+        if (u == 7 && ended != 2) { return "with two levels gliding, update ${u}'s quantum ended ${ended} parameters, where 2 were due"; }
+        u = u + 1;
+    }
+    int64 drew = cells[2] - drawn;
+    if (drew != 0) { return "the updates drew ${drew} blocks"; }
+    return why;
+}
+
+// Two parameters drive M by a curve each, both set before an update: the next visits the two and M once and reads both
+// curves, and one after both are taken out and one put back does the same and reads that one; and with none left an
+// update visits M no more.
+unsafe fn string visitsALevelOnce() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { return why; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 0, down: 0)), why: why, what: "the first");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rq = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 0, up: 0, down: 0)), why: why, what: "the second");
+    GameParameter q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: 0, at2: 1, to2: -12), what: "M by the first");
+    curves(why: why, bus: music, by: q, points: lineOf(at: 0, to: -1, at2: 1, to2: -2), what: "M by the second");
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    int64 first = mixerWorkedIn(mixer: m);
+    if (first != 6) { return "two curves set before an update had it visit, read and send ${first}, where 6 were due"; }
+    DynamicArray<CurvePoint> none = DynamicArray::<CurvePoint>.empty();
+    curves(why: why, bus: music, by: p, points: none, what: "the first taken out");
+    curves(why: why, bus: music, by: q, points: none, what: "the second taken out");
+    curves(why: why, bus: music, by: p, points: lineOf(at: 0, to: -3, at2: 1, to2: -12), what: "the first put back");
+    m.update();
+    int64 second = mixerWorkedIn(mixer: m);
+    if (second != 5) { return "a curve taken out and put back before an update had it visit, read and send ${second}, where 5 were due"; }
+    m.update();
+    int64 third = mixerWorkedIn(mixer: m);
+    if (third != 0) { return "at rest, an update visited ${third}"; }
+    // With no curve left M is let go once its way back is sent, so what moves its parameter visits the parameters
+    // alone.
+    curves(why: why, bus: music, by: p, points: none, what: "the last curve out");
+    m.update();
+    noted(why: why, r: p.setValue(value: 0.5), what: "0.5");
+    m.update();
+    noted(why: why, r: p.setValue(value: 1), what: "1");
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    int64 fourth = mixerWorkedIn(mixer: m);
+    if (fourth != 2) { return "with no curve left, a value set had an update visit ${fourth}, where the 2 parameters were due"; }
+    return why;
+}
+
+// ---- its golden -----------------------------------------------------------------------------------------------------
+
+// A scene of a car's: its speed, up fast and down slowly, driving M's and the master's level through curves of three
+// and four points, a storm's distance driving M too, and the music down 9 dB while a snapshot is on, held to its own
+// lines and to its bits on every leg.
+unsafe fn void gameParamsGolden(ref Tally t) {
+    string name = "game-params: a scene of two parameters, a snapshot and a level set is each frame the sum of what each comes to";
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 256, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { t.verdict(name: name, why: "the mixer was refused"); return; } };
+    Bus master = m.master();
+    Optional<Bus> r0 = musicBus(mixer: m, why: why);
+    Bus music = match (give r0) { case Some(value: b): give b; case None: { t.verdict(name: name, why: why); return; } };
+    Optional<GameParameter> rp = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 200, at: 10, up: 7500, down: 1875)), why: why, what: "the speed");
+    GameParameter speed = match (give rp) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Optional<GameParameter> rq = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1000, at: 1000, up: 0, down: 0)), why: why, what: "the storm");
+    GameParameter storm = match (give rq) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    DynamicArray<CurvePoint> a = lineOf(at: 0, to: -14, at2: 80, to2: -4);
+    point(list: a, at: 180, to: 1.5);
+    DynamicArray<CurvePoint> b = lineOf(at: 0, to: 0, at2: 50, to2: -1);
+    point(list: b, at: 50, to: -2.5);
+    point(list: b, at: 200, to: -4);
+    curves(why: why, bus: music, by: speed, points: a, what: "M by the speed");
+    curves(why: why, bus: master, by: speed, points: b, what: "the master by the speed");
+    curves(why: why, bus: music, by: storm, points: lineOf(at: 0, to: -10, at2: 700, to2: 0), what: "M by the storm");
+    Fades f = Fades.make(fadeIn: 640, fadeOut: 640, hold: 0);
+    Optional<Snapshot> rn = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot snap = match (give rn) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    noted(why: why, r: snap.setBus(bus: music, decibels: -9), what: "M's change");
+    Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Voice v = playedFrom(r: m.play(sound: tune), why: why);
+    int32 u = 0;
+    while (u < 32) {
+        if (u == 2) { noted(why: why, r: speed.setValue(value: 130), what: "130"); }
+        if (u == 13) { snap.start(); }
+        if (u == 22) { noted(why: why, r: storm.setValue(value: 350), what: "the storm at 350"); }
+        if (u == 28) { noted(why: why, r: speed.setValue(value: 0), what: "0"); }
+        m.update();
+        u = u + 1;
+    }
+    Track onM = Track.make();
+    Track onMaster = Track.make();
+    // The speed at 10 is -12.75 dB of M's and -0.2 of the master's; up 20 an update from frame 256 to 130 at 1,024.
+    onM.step(frame: 0, to: -12.75);
+    onMaster.step(frame: 0, to: -0.2);
+    int64 k = 1;
+    while (k <= 6) {
+        float64 s = 10.0 + 20.0 * cast<float64>(k);
+        onM.glide(frame: 256 + k * 128, to: s < 80 ? -14.0 + s / 8.0 : -4.0 + (s - 80.0) * 0.055);
+        onMaster.glide(frame: 256 + k * 128, to: s < 50 ? -s / 50.0 : -2.5 - (s - 50.0) / 100.0);
+        k = k + 1;
+    }
+    onM.line(frame: 1664, to: -1.25 - 9.0, over: 640);
+    onM.glide(frame: 2816, to: -1.25 - 9.0 - 5.0);
+    // Down 5 an update from 130 at frame 3,584.
+    k = 1;
+    while (k <= 3) {
+        float64 s = 130.0 - 5.0 * cast<float64>(k);
+        onM.glide(frame: 3584 + k * 128, to: -4.0 + (s - 80.0) * 0.055 - 14.0);
+        onMaster.glide(frame: 3584 + k * 128, to: -2.5 - (s - 50.0) / 100.0);
+        k = k + 1;
+    }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the render was not ready"); return; } };
+    if (why.isEmpty()) { why = follows(got: got, level: LEVEL, a: onM, b: onMaster, from: 0, to: FRAMES, what: "the scene"); }
+    t.verdict(name: name, why: why);
+    golden(t: t, test: "game-params", buffer: got);
+}
+
+unsafe fn void gameParamsTests(ref Tally t) {
+    t.verdict(name: "game-params: a level is each frame what its curve comes to, past its ends, between its points and at a step", why: followsItsCurve());
+    t.verdict(name: "game-params: forty scenes at random of three parameters over two buses are each frame the sum of their curves", why: manyAtRandom());
+    t.verdict(name: "game-params: a bus or a send made since the last update is driven, or changed by a snapshot, from its first frame",
+              why: newOnesAreThereAtOnce());
+    t.verdict(name: "game-params: a bus's and a send's levels stay as set, and glide as set under their curves", why: levelsStayAsSet());
+    t.verdict(name: "game-params: a key's curve is how hard it drives its compressor, to the bit as a key at that level", why: aKeyDriven());
+    t.verdict(name: "game-params: a curve's dB adds to its level's snapshots', whichever moves inside the other's way", why: addsToSnapshots());
+    t.verdict(name: "game-params: a curve set again is in place of its parameter's last, no points take it out, and several come to 120 dB at most",
+              why: setInPlaceOfItsLast());
+    t.verdict(name: "game-params: a value moves at its speeds up and down, on one line however the updates fall, within its range", why: movesAtItsSpeeds());
+    t.verdict(name: "game-params: a value set before its mixer's first update moves from the frame the context is at", why: movesFromItsMake());
+    t.verdict(name: "game-params: a jump passes the speed, and a value set after it is moved to from there", why: jumps());
+    t.verdict(name: "game-params: a steal weighs a voice by its bus's and its send's curves, as the last update read them", why: weighsAVoice());
+    t.verdict(name: "game-params: a voice driven below -57 dB is virtual in the update that moves it, its snapshots counted", why: silencedGoVirtual());
+    t.verdict(name: "game-params: it keeps no bus and no send, and dropped leaves nothing drawn", why: keepsNothing());
+    t.verdict(name: "game-params: a curve holds its parameter, moving on once the program's handle is gone", why: aCurveHoldsIt());
+    t.verdict(name: "game-params: it outlives its mixer, answering as it was left", why: outlivesItsMixer());
+    t.verdict(name: "game-params: options, values and points out of range, and another mixer's parameter, are refused, changing nothing", why: refusals());
+    t.verdict(name: "game-params: each call that draws memory is OutOfMemory at every budget short of it, and taken with it", why: outOfMemory());
+    t.verdict(name: "game-params: a move the backlog has no room for is sent at the next update, the parameter at rest", why: sentAgainWithRoom());
+    t.verdict(name: "game-params: it draws no memory in an update, and at rest none is visited and the audio side ends nothing", why: costsNothingAtRest());
+    t.verdict(name: "game-params: an update visits a level its curves drive once, however many were set before it", why: visitsALevelOnce());
+    gameParamsGolden(t: t);
+}

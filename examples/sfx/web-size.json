@@ -519,6 +519,18 @@
           },
           "code": 231398,
           "why": "AUD-30's second part, step 6c, snapshots (decision 133): a mixer's update turns its snapshots and sends their fades, linked whether or not the program makes one, about 4.6 KB of the page build and 4.9 isolated; a gain's second parameter and a ramp after the last, the engine's, the rest. sfx makes no snapshot until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 157654,
+            "sfx.js": 13917,
+            "sfx-worklet.js": 62196
+          },
+          "code": 233767,
+          "why": "AUD-30's second part, step 6d1, game parameters (decision 133): a mixer's update moves its parameters and reads the curves of those that moved, and a level is changed by its curves and its snapshots together, linked whether or not the program makes a parameter, as a bus reaches them. sfx makes none until step 6f."
         }
       ]
     },
@@ -997,6 +1009,17 @@
           },
           "code": 169737,
           "why": "AUD-30's second part, step 6c, snapshots (decision 133): a mixer's update turns its snapshots and sends their fades, linked whether or not the program makes one, about 4.6 KB of the page build and 4.9 isolated; a gain's second parameter and a ramp after the last, the engine's, the rest. sfx makes no snapshot until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 158344,
+            "sfx.js": 13746
+          },
+          "code": 172090,
+          "why": "AUD-30's second part, step 6d1, game parameters (decision 133): a mixer's update moves its parameters and reads the curves of those that moved, and a level is changed by its curves and its snapshots together, linked whether or not the program makes a parameter, as a bus reaches them. sfx makes none until step 6f."
         }
       ]
     }

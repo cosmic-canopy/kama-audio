@@ -24,10 +24,11 @@ import { Tally, named, takes, refuses, rowsHeldIn, linksHeldIn, backlogRoomIn, e
          audio::GainNode, audio::AudioBufferSourceNode, audio::AudioDestinationNode, audio::sound::Mixer,
          audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound, audio::sound::SoundOptions,
          audio::sound::Variation, audio::sound::Bus, audio::sound::BusOptions, audio::sound::Send, audio::sound::SendOptions,
-         audio::sound::Snapshot, audio::sound::SnapshotOptions, audio::sound::Voice, std::collections::DynamicArray,
+         audio::sound::Snapshot, audio::sound::SnapshotOptions, audio::sound::Voice, audio::sound::GameParameter,
+         audio::sound::GameParameterOptions, audio::sound::CurvePoint, std::collections::DynamicArray,
          std::math::pow, std::random::Rng };
 
-export { snapshotsTests };
+export { snapshotsTests, mixerFor, sceneMixer, underWay, heldSound, snapshotFrom, FRAMES, Fades, keyedWith };
 
 // The sample at `frame` of `channel` in `b`, or -1000 past it.
 unsafe fn float32 sampleOf(ref AudioBuffer b, int32 channel, int64 frame) {
@@ -881,9 +882,10 @@ fn Result<Unit, AudioError> changed(ref GainNode node, float64 decibels) {
     return p.exponentialRampToValue(value: cast<float32>(pow(x: 10.0, y: decibels / 20.0)), duration: 0.01);
 }
 
-// The render of a wave on V, sent as the key of a compressor on the music's bus at `level`, and the same wave on that bus,
-// the key changed by `decibels` with a snapshot, or by none at 0; or none.
-unsafe fn Optional<AudioBuffer> keyedWith(float32 level, float32 decibels, ref string why) {
+// The render of a wave on V, sent as the key of a compressor on the music's bus at `level`, and the same wave on that
+// bus, the key changed by `decibels` with a snapshot, or with a game parameter's curve when `curved`, or by none at 0;
+// or none.
+unsafe fn Optional<AudioBuffer> keyedWith(float32 level, float32 decibels, bool curved, ref string why) {
     Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
     Bus master = m.master();
@@ -899,7 +901,13 @@ unsafe fn Optional<AudioBuffer> keyedWith(float32 level, float32 decibels, ref s
     Fades f = Fades.make(fadeIn: 0, fadeOut: 0, hold: 0);
     Optional<Snapshot> rs = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
     Snapshot snap = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
-    if (decibels != 0) {
+    Result<GameParameter, AudioError> rp = GameParameter.make(mixer: m, options: GameParameterOptions.make());
+    GameParameter p = match (give rp) { case Ok(value: x): give x; case Err(error: e): { why = "the parameter was refused"; return Optional::None; } };
+    if (curved) {
+        DynamicArray<CurvePoint> c = DynamicArray::<CurvePoint>.empty();
+        c.add(item: CurvePoint.of(at: 0, to: decibels));
+        noted(why: why, r: key.setLevelCurve(parameter: p, points: c.view()), what: "the key's curve");
+    } else if (decibels != 0) {
         noted(why: why, r: snap.setSend(send: key, decibels: decibels), what: "the key's change");
         snap.start();
     }
@@ -926,9 +934,9 @@ unsafe fn Optional<AudioBuffer> keyedWith(float32 level, float32 decibels, ref s
 // not as one at 1.
 unsafe fn string aKeyChanged() {
     string why = "";
-    Optional<AudioBuffer> r0 = keyedWith(level: 1, decibels: -20, why: why);
-    Optional<AudioBuffer> r1 = keyedWith(level: 0.1, decibels: 0, why: why);
-    Optional<AudioBuffer> r2 = keyedWith(level: 1, decibels: 0, why: why);
+    Optional<AudioBuffer> r0 = keyedWith(level: 1, decibels: -20, curved: false, why: why);
+    Optional<AudioBuffer> r1 = keyedWith(level: 0.1, decibels: 0, curved: false, why: why);
+    Optional<AudioBuffer> r2 = keyedWith(level: 1, decibels: 0, curved: false, why: why);
     if (!why.isEmpty()) { return why; }
     AudioBuffer got = match (give r0) { case Some(value: b): give b; case None: { return "none"; } };
     AudioBuffer want = match (give r1) { case Some(value: b): give b; case None: { return "none"; } };

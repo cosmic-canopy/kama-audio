@@ -76,9 +76,12 @@
 //   meter's time below 0 or not finite; no
 //   room in its memory for its state or its master's is `OutOfMemory`, all drawn before the graph is asked for anything;
 //   a context with no room for the master or for a voice node answers as the graph does, what was made for it dropped.
+// - **Its `update()` moves its game parameters** (decision 133, `audio::sound::GameParameter`) before it weighs its
+//   voices, and reads the curves of those that moved, so a level they drive counts in which voices are real; one none
+//   of whose parameters is on its way visits none.
 // - **Its `update()` turns its snapshots** (decision 133) once the frame's voices are started, so a voice begun this
 //   frame turns on what its bus triggers from its first frame: `audio::mix::Snapshots`, one block it holds, keeps each
-//   snapshot made on it, and sends each level they change the ramps its fades make.
+//   snapshot made on it, and sends each level they change, or its parameters' curves moved, the ramps its fades make.
 // - **Levels are linear gains** (decision 104), as the graph's `GainNode` is: `gainOf(decibels:)` and
 //   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
 
@@ -976,7 +979,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     InlineArray<float32>#(9) heardFrom = [0; (9)];     // the listener as last set: position, forward and up (decision 110)
     InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
     float32 listenerGlide = 0.01;                      // the seconds a move of the listener glides over
-    int64 workedCount = 0;                             // the voices, freed rows and voice nodes the last update visited (AUD-53)
+    int64 workedCount = 0;                             // the voices, freed rows, voice nodes, game parameters, the levels they
+                                                       // drive and the curves read there that the last update visited,
+                                                       // and its working of the mix, if it did (AUD-53)
 
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
         if (options.voiceCapacity < 1 || options.fadeCapacity < 0 || options.soundCapacity < 1 || options.busCapacity < 0
@@ -1005,6 +1010,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Some(value: s): give s;
             case None: { return Result::Err(error: Refusal::Refused(error: AudioError::OutOfMemory, context: give context)); }
         };
+        state.reachedFrame(frame: cast<int64>(floor(x: context.currentTime() * cast<float64>(context.sampleRate()) + 0.5)));
         Result<SlotTable<AudioMemory>, CapacityError> table =
             SlotTable::<AudioMemory>.withCapacityAndAllocator(allocator: options.memory, capacity: options.virtualCapacity);
         SlotTable<AudioMemory> slots = match (give table) {
@@ -1142,7 +1148,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         }
     }
 
-    // A frame's work (decision 10): the listener and each voice at an emitter moved; the voices weighed, each real one
+    // A frame's work (decision 10): the listener and each voice at an emitter moved; its game parameters moved, and the
+    // levels their curves drive worked (decision 133); the voices weighed, each real one
     // not chosen gone virtual, and each chosen that is not given a voice node and started (decisions 116 and 126); its
     // snapshots turned on or off, and their fades sent (decision 133); then the context's update, then the upper
     // tier's: each voice freed before its start was read takes it now (decision 111); each voice whose playback the
@@ -1153,11 +1160,13 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.workedCount = 0;
         this.moveListener();
         this.followEmitters();
+        this.driveLevels();
         this.rank();
         this.startPlays();
         this.turnSnapshots();
         this.held.update();
         int64 now = this.frameNow();
+        this.sounds.reachedFrame(frame: now);
         // Each walk is over its list (AUD-53), and one that leaves it takes the last listed into its place, visited next.
         isize u = 0;
         while (u < this.unread.count()) {
@@ -1198,12 +1207,25 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         if (this.sounds.anyGone()) { this.cutGone(); }
     }
 
-    // The snapshots turned on and off (decision 133), once the frame's plays have started, so a voice turns one on in the
-    // update that starts it: with one a bus's voices turn on, each voice that sounds marks its bus and those above it, then
-    // each level whose way changed is sent it, to land in the flush that follows. A gain that moved is a change of the
-    // mix, by which the next update weighs each voice.
+    // The game parameters on their way moved, and each level whose curves read one that did worked again (decision
+    // 133): a gain that moved is a change of the mix, by which the voices are weighed next.
+    private unsafe fn void driveLevels() {
+        bool driven = this.sounds.parameters().drive(frame: this.frameNow(), rate: this.held.sampleRate());
+        this.workedCount = this.workedCount + this.sounds.parameters().visited();
+        if (driven) { this.sounds.mixChanged(); }
+    }
+
+    // The snapshots turned on and off (decision 133), once the frame's plays have started, so a voice turns one on in
+    // the update that starts it: with one a bus's voices turn on, each voice that sounds marks its bus and those above
+    // it, then each level whose way changed is sent it, its curves' among them, to land in the flush that follows. A
+    // gain that moved is a change of the mix, by which the next update weighs each voice.
     private unsafe fn void turnSnapshots() {
-        if (!this.snapshots.any()) { return; }
+        if (this.snapshots.any() || this.snapshots.owing() || this.sounds.parameters().pends()) { this.sendMix(); }
+        this.sounds.mixSent();
+    }
+
+    private unsafe fn void sendMix() {
+        this.workedCount = this.workedCount + 1;
         int64 stamp = this.sounds.nextSerial();
         if (this.snapshots.triggers()) {
             isize i = 0;
@@ -1216,7 +1238,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                 i = i + 1;
             }
         }
-        bool louder = this.snapshots.turn(frame: this.frameNow(), rate: this.held.sampleRate(), stamp: stamp);
+        bool louder = this.snapshots.turn(frame: this.frameNow(), rate: this.held.sampleRate(), stamp: stamp, mixer: this.sounds);
         if (louder) { this.sounds.mixChanged(); }
     }
 
@@ -1752,7 +1774,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // The context the mixer owns, as its own type.
     public fn ref C context() { return this.held; }
 
-    // The voices, freed rows and voice nodes the last update visited (AUD-53): the tests' seam.
+    // What the last update visited, and whether it worked the mix (AUD-53, `workedCount`): the tests' seam.
     private const fn int64 worked() { return this.workedCount; }
 
     // What the lists an update walks and the tables they stand for disagree on, 0 when nothing (AUD-53): a slot holding

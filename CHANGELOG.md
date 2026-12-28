@@ -5,6 +5,23 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Game parameters, and a bus's and a send's level by one (AUD-30's second part, step 6d's first part, decision 133,
+  2026-12-27): `GameParameter`, `GameParameterOptions`, `CurvePoint`, `Bus.setGainCurve` and `Send.setLevelCurve`, new.
+  - A `GameParameter` is a value a game sets, an engine's speed or a player's health, within the range its options say.
+    `setValue(value:)` has it move there at its `riseSpeed` and `fallSpeed`, in units a second, 0 for at once;
+    `jumpTo(value:)` passes them; `value()` answers what was set and `reached()` where the last update found it.
+  - `Bus.setGainCurve(parameter:, points:)` and `Send.setLevelCurve(parameter:, points:)` change a level by a curve of
+    it in dB, through `CurvePoint.of(at:, to:)`s in straight lines, a key's too; no points take it out. The level the
+    program set stays its own, and several curves and a snapshot's changes add.
+  - A change glides over 10 ms, and a voice is weighed by it in the update that reads it.
+  - Changed: a snapshot's change on a bus or a send made since the last update is heard from its first frame, where it
+    glided there.
+  - Held by twenty-one `game-params` cases, most of them each frame of a scene against its curves worked apart in
+    float64, and the golden `game-params`.
+  - Its costs: a mixer 216 bytes more with three buses, 136 on wasm32, and a parameter's and a curve's own blocks as
+    they are made, none drawn in an update. sfx, which makes none yet, is 2,369 bytes more of web code on the page build
+    after brotli and 2,353 isolated, since a mixer's update moves whatever parameters it has; the loop nothing.
+
 - Snapshots, and a duck on an event (AUD-30's second part, step 6c, decision 133, 2026-12-27): `Snapshot` and
   `SnapshotOptions`, new.
   - A `Snapshot` is a set of level changes on buses and sends, in dB, faded in and out together: the music down while

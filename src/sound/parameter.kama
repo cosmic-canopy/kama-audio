@@ -1,0 +1,135 @@
+// audio::sound::GameParameter, a value a game sets that curves turn into levels (AUD-30's second part, step 6d;
+// AGENTS.audio.md decision 133): an engine's speed, a player's health, how far a storm has come.
+// `GameParameter.make(mixer:, options:)` makes one, at `GameParameterOptions.initial`.
+//
+// - **Its value is within its range,** `GameParameterOptions.minimum` to `maximum`: `setValue(value:)` takes one past
+//   either as that end, and `value()` answers it.
+// - **It moves to a value set at a seek speed,** `riseSpeed` up and `fallSpeed` down, in units of it a second, 0 for at
+//   once: a straight line from where it had reached, on the audio side's clock, so it is the same however often the
+//   mixer's updates fall. `reached()` is where the last update found it. `jumpTo(value:)` passes its speed, and a value
+//   set after it in the same frame is moved to from there.
+// - **Curves read it,** each held by what it changes: a bus's level (`Bus.setGainCurve`) and a send's
+//   (`Send.setLevelCurve`), in dB. A curve goes through its `CurvePoint`s in straight lines, its first's and its last's
+//   value past them, and of two at one value of the parameter it is the first's up to there and the second's from there
+//   on.
+// - **It is a counted resource:** its copies share it, and a curve holds it, so one whose handles a program dropped
+//   goes on to the value last set and stays there. Its state is one block of its mixer's memory, and the mixer holds as
+//   many as its memory has room for.
+
+import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::ParameterState,
+         audio::mix::Curve, audio::mix::inRange, audio::mix::finite, SoundMixer, std::memory::Shared,
+         std::memory::AllocError, std::collections::ConstView, std::collections::FixedArray };
+
+export { GameParameter, GameParameterOptions, CurvePoint };
+
+// How a game parameter is made (decision 133).
+type value GameParameterOptions {
+    public float32 minimum = 0;     // its range
+    public float32 maximum = 1;
+    public float32 initial = 0;     // its value from its make
+    public float32 riseSpeed = 0;   // the units a second it moves up at to a value set, 0 for at once
+    public float32 fallSpeed = 0;   // and down
+
+    public ctor make() {}
+}
+
+// A point of a curve: at a parameter's value `at` it comes to `to`, in the unit of what it changes, a level's dB.
+type value CurvePoint {
+    public float32 at = 0;
+    public float32 to = 0;
+
+    public ctor of(float32 at, float32 to) {
+        this.at = at;
+        this.to = to;
+    }
+}
+
+type resource GameParameter implements Copyable<This>(bare: give) {
+    Shared<ParameterState, AudioMemory> state;
+
+    private ctor adopt(Shared<ParameterState, AudioMemory> state) { this.state = give state; }
+
+    // A parameter in `mixer` as `options` says, its state drawn from the mixer's memory. `Range` for a range, a value
+    // or a speed not finite, a minimum above the maximum, an initial value outside them or a speed below 0;
+    // `OutOfMemory` with no room in the mixer's memory; and then nothing changes.
+    public unsafe ctor Result<GameParameter, AudioError> make(SoundMixer mixer, GameParameterOptions options) {
+        if (!finite(value: options.minimum) || !finite(value: options.maximum) || !inRange(value: options.riseSpeed)
+            || !inRange(value: options.fallSpeed) || !(options.initial >= options.minimum && options.initial <= options.maximum)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
+        AudioMemory memory = shared.memory();
+        Optional<Shared<ParameterState, AudioMemory>> boxed =
+            try new(allocator: memory) ParameterState.make(mixer: copy shared, minimum: options.minimum, maximum: options.maximum,
+                                                           initial: options.initial, rise: options.riseSpeed, fall: options.fallSpeed);
+        Shared<ParameterState, AudioMemory> state = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        match (shared.parameters().keep(state: copy state)) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return Result::Ok(value: GameParameter.adopt(state: give state));
+    }
+
+    public ctor copy(ref GameParameter source) { this.state = copy source.state; }
+
+    // Its value as last set: what it is on its way to.
+    public const fn float32 value() { return this.state.value(); }
+
+    // Where the mixer's last update found it.
+    public const fn float32 reached() { return cast<float32>(this.state.now()); }
+
+    public const fn float32 minimum() { return this.state.minimum(); }
+
+    public const fn float32 maximum() { return this.state.maximum(); }
+
+    // Sets its value, one past its range the end it is past: from the mixer's next update it moves there at its seek
+    // speed. `Range` for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setValue(float32 value) {
+        if (!finite(value: value)) { return Result::Err(error: AudioError::Range); }
+        this.state.set(value: value, jumps: false);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Sets its value, where the mixer's next update finds it whatever its seek speed. `setValue`'s refusal.
+    public fn Result<Unit, AudioError> jumpTo(float32 value) {
+        if (!finite(value: value)) { return Result::Err(error: AudioError::Range); }
+        this.state.set(value: value, jumps: true);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // The curve through `points` by it, for what the mixer whose state is at `mixer` holds, reached with a key only the
+    // package mints: no curve for no points. `Range` for a value not finite, or an `at` below the one before it;
+    // `InvalidAccess` for a mixer that did not make it; `OutOfMemory` with no room in the mixer's memory for the
+    // points.
+    public unsafe fn Result<Curve, AudioError> curveFor(MixerKey key, UnsafeConstPtr<MixerState> mixer, ConstView<CurvePoint> points) {
+        isize n = points.length();
+        isize i = 0;
+        while (i < n) {
+            CurvePoint p = points[i];
+            if (!finite(value: p.at) || !finite(value: p.to)) { return Result::Err(error: AudioError::Range); }
+            if (i > 0) {
+                CurvePoint before = points[i - 1];
+                if (p.at < before.at) { return Result::Err(error: AudioError::Range); }
+            }
+            i = i + 1;
+        }
+        if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<FixedArray<float32, AudioMemory>, AllocError> drawn =
+            FixedArray::<float32, AudioMemory>.tryWithAllocator(allocator: this.state.memory(), size: n * 2);
+        FixedArray<float32, AudioMemory> held = match (give drawn) {
+            case Ok(value: a): give a;
+            case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+        };
+        i = 0;
+        while (i < n) {
+            CurvePoint p = points[i];
+            held[i * 2] = p.at;
+            held[i * 2 + 1] = p.to;
+            i = i + 1;
+        }
+        return Result::Ok(value: Curve.make(by: copy this.state, points: give held));
+    }
+}

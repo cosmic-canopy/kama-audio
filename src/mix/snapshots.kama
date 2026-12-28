@@ -1,25 +1,27 @@
 // audio::mix, internal: a mixer's snapshots, the level changes they fade in and out together (AUD-30's second part, step
 // 6c; AGENTS.audio.md decision 133). `audio::sound::Snapshot` is a program's handle to one.
 //
-// - **`MixLevel`** is a bus's or a send's level as snapshots reach it: its gain node, whose second parameter is their
-//   change, multiplied after the first, which the program sets; their sum in dB as an update last worked it; and the
-//   last update that found a voice sounding on it, for a bus that turns one on. Drawn from the mixer's memory when a
-//   snapshot first names the bus or the send, which holds it; a snapshot names it weakly, so it keeps neither.
+// - **`MixLevel`** is a bus's or a send's level as snapshots and game parameters reach it: its gain node, whose second
+//   parameter is their change, multiplied after the first, which the program sets; the curves that drive it; the sum of
+//   both in dB as an update last worked it; and the last update that found a voice sounding on it, for a bus that turns
+//   a snapshot on. Drawn from the mixer's memory when a snapshot or a curve first names the bus or the send, which
+//   holds it; a snapshot names it weakly, and so does the mixer's list of those curves drive, so neither keeps it.
 // - **`SnapshotState`** is what every handle to a snapshot shares: its fade times, its changes, how often it is started,
 //   its trigger, and how far it is faded in, from 0 to 1, a straight line between two frames.
 // - **`Snapshots`** is the mixer's list of them, worked once an update by `turn`. A change is a snapshot's dB times how
-//   far it is in, and a level's changes add, so however many overlap their sum is straight between any two of the frames
-//   their fades end at, and the gain an exponential curve there. So when a snapshot turns on or off, each level it names
-//   is sent its whole way to rest at once: a ramp from where the sum has reached to the first of those frames, and one
-//   from each to the next (`NodeHold.rampAfter`). The audio side runs them from where they land, whatever the program's
-//   frame does.
+//   far it is in, and a level's changes add, so however many overlap their sum is straight between any two of the
+//   frames their fades end at, and the gain an exponential curve there. So when a snapshot turns on or off, each level
+//   it names is sent its whole way to rest at once: a ramp from where the sum has reached to the first of those frames,
+//   and one from each to the next (`NodeHold.rampAfter`). The audio side runs them from where they land, whatever the
+//   program's frame does. What a level's curves come to (`Parameters`) is one more dB of its sum, the same at each of
+//   those frames: when it moves, the level's way is sent again, gliding there first.
 
-import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, std::memory::Shared, std::memory::Weak,
+import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, Curve, std::memory::Shared, std::memory::Weak,
          std::memory::AllocError, std::collections::DynamicArray, std::math::pow };
 
-export { MixLevel, SnapshotState, Snapshots };
+export { MixLevel, SnapshotState, Snapshots, roomForOne };
 
-// A gain node's second parameter, its snapshots' change.
+// A gain node's second parameter, its snapshots' and its curves' change.
 comptime int32 CHANGE = 1;
 
 // The seconds a change set while its snapshot is heard glides over: the package's one declick length (decision 109).
@@ -53,23 +55,100 @@ unsafe fn Result<Unit, AudioError> roomForOne<T>(ref DynamicArray<T, AudioMemory
 
 type resource MixLevel {
     NodeHold node;
-    float64 sum = 0;          // its changes' sum in dB, at the frame being worked
-    float32 factor = 1;       // the gain they came to as the last update worked them, which weighs a voice
+    int64 madeIn = 0;         // the mixer's update its bus or its send was made before
+    DynamicArray<Curve, AudioMemory> curves;   // what drives it, one a parameter
+    bool listed = false;      // whether the mixer lists it among those curves drive
+    bool pending = false;     // whether they moved it since it was sent
+    int64 reads = 0;          // how many of them the last update that visited it read
+    float64 driven = 0;       // their sum in dB, as the last update read them
+    float64 sum = 0;          // its snapshots' changes' sum in dB, at the frame being worked
+    float64 kept = 0;         // and at the last update that worked them
+    float32 factor = 1;       // the gain both came to as the last update worked them, which weighs a voice
     bool stale = false;       // whether this update sends it its way again
     bool glides = false;      // whether it is first taken over `GLIDE` to where it would have been
+    bool steps = false;       // whether it is first taken where it is at once, its bus or send heard from this update on
     bool due = false;         // whether a fade of a snapshot naming it ends at the frame being worked
     bool refused = false;     // whether the graph had no room for its way in this update's sending
     bool owed = false;        // whether it had none in the last's: sent again at the next update
     int64 sentTo = -1;        // how far its way is sent, in frames from now, -1 for none yet
     int64 soundedAt = 0;      // the last update, by its stamp, that found a voice sounding on it or under it
 
-    public ctor make(NodeHold node) { this.node = give node; }
+    // A level of the gain `node`, its bus or its send made before the mixer's `update`th update, its curves drawn from
+    // `memory`.
+    public ctor make(NodeHold node, int64 update, AudioMemory memory) {
+        this.node = give node;
+        this.madeIn = update;
+        this.curves = DynamicArray::<Curve, AudioMemory>.withAllocator(allocator: memory);
+    }
 
     // What names it among a snapshot's changes: its node's id, no other level's.
     public const fn int64 id() { return this.node.id(); }
 
-    // The gain its snapshots' changes come to, as the last update worked them.
+    // The gain its snapshots' changes and its curves come to, as the last update worked them.
     public const fn float32 change() { return this.factor; }
+
+    // ---- its curves (`Parameters`) ----------------------------------------------------------------------------------
+
+    // Room for `parameter`'s curve, one it has or one more: `OutOfMemory` with none in `memory`, changing nothing.
+    public unsafe fn Result<Unit, AudioError> roomForCurve(int64 parameter, AudioMemory memory) {
+        isize i = 0;
+        while (i < this.curves.length()) {
+            if (this.curves[i].parameter() == parameter) { return Result::Ok(value: Unit::Unit); }
+            i = i + 1;
+        }
+        return roomForOne(list: this.curves, memory: memory);
+    }
+
+    // `curve` in place of its parameter's one before, which has room, the mixer listing it from then on; an empty one
+    // takes that out alone.
+    public fn void setCurve(Curve curve) {
+        isize i = 0;
+        while (i < this.curves.length()) {
+            if (this.curves[i].parameter() == curve.parameter()) {
+                Curve old = this.curves.remove(index: i);
+            } else {
+                i = i + 1;
+            }
+        }
+        if (curve.isEmpty()) {
+            Curve none = give curve;
+        } else {
+            this.curves.add(item: give curve);
+            this.listed = true;
+        }
+    }
+
+    public const fn bool isDriven() { return this.listed; }
+
+    // An update reads its curves: whether what they come to moved, and with it its gain.
+    public fn bool drive() {
+        this.reads = 0;
+        float64 to = 0;
+        isize i = 0;
+        while (i < this.curves.length()) {
+            if (this.curves[i].read()) { this.reads = this.reads + 1; }
+            to = to + this.curves[i].last();
+            i = i + 1;
+        }
+        if (to == this.driven) { return false; }
+        this.driven = to;
+        this.pending = true;
+        this.factor = gainIn(decibels: this.kept + this.driven);
+        return true;
+    }
+
+    // How many of its curves that read: those of the parameters that moved, and those set since.
+    public const fn int64 curvesRead() { return this.reads; }
+
+    // Whether no curve drives it and its way back is sent, so the mixer need not list it: it does not from then on.
+    public fn bool undriven() {
+        if (this.curves.length() > 0 || this.pending || this.owed) { return false; }
+        this.listed = false;
+        return true;
+    }
+
+    // Its way is sent again this update, the mixer's `update`th, if its curves moved it.
+    public fn void spoilDriven(int64 update) { if (this.pending) { this.spoil(glides: true, update: update); } }
 
     public fn void soundsAt(int64 stamp) { this.soundedAt = stamp; }
 
@@ -79,17 +158,23 @@ type resource MixLevel {
     public fn void begin() {
         this.stale = this.owed;
         this.glides = this.owed;
+        this.steps = false;
         this.refused = false;
         this.sentTo = -1;
     }
 
     // An update's sending ends: what it had no room for is owed.
-    public fn void close() { this.owed = this.refused; }
+    public fn void close() {
+        this.owed = this.refused;
+        this.pending = false;
+    }
 
-    // Its way is sent again this update, first over `GLIDE` with `glides`.
-    public fn void spoil(bool glides) {
+    // Its way is sent again this update, the mixer's `update`th, with `glides` first over `GLIDE` to where it would be,
+    // or at once where it is for one made since the last, which nothing was heard through yet.
+    public fn void spoil(bool glides, int64 update) {
         this.stale = true;
-        if (glides) { this.glides = true; }
+        if (!glides) { return; }
+        if (this.madeIn == update) { this.steps = true; } else { this.glides = true; }
     }
 
     // A frame's working begins: nothing summed, no fade's end found there.
@@ -105,13 +190,14 @@ type resource MixLevel {
     }
 
     // Its way sent on to its sum at `offset` frames from now, when it is stale and a line of its sum ends there: from
-    // where its change has reached to begin with, then from where the last left it. One that glides goes to where it would
-    // be in `glide` frames first, past any end before that. A graph with no room for one end has none for those after it.
+    // where its change has reached to begin with, then from where the last left it. One that steps goes where it is at
+    // once first, and one that glides to where it would be in `glide` frames, past any end before that. A graph with no
+    // room for one end has none for those after it.
     public fn void sendTo(int64 offset, int64 glide, float64 rate) {
         if (!this.stale) { return; }
-        bool wanted = this.glides && offset <= glide ? offset == glide : this.due;
+        bool wanted = this.steps ? offset == 0 || this.due : (this.glides && offset <= glide ? offset == glide : this.due);
         if (!wanted || offset <= this.sentTo) { return; }
-        float32 to = gainIn(decibels: this.sum);
+        float32 to = gainIn(decibels: this.sum + this.driven);
         Result<Unit, AudioError> r = this.sentTo < 0
             ? this.node.rampNow(index: CHANGE, value: to, duration: cast<float64>(offset) / rate, exponential: true)
             : this.node.rampAfter(index: CHANGE, value: to, duration: cast<float64>(offset - this.sentTo) / rate, exponential: true);
@@ -123,11 +209,14 @@ type resource MixLevel {
 
     public const fn bool glidesNow() { return this.glides; }
 
+    public const fn bool stepsNow() { return this.steps; }
+
     public const fn bool owes() { return this.owed; }
 
     // The gain its sum comes to, kept: whether it moved.
     public fn bool settle() {
-        float32 now = gainIn(decibels: this.sum);
+        this.kept = this.sum;
+        float32 now = gainIn(decibels: this.sum + this.driven);
         bool moved = now != this.factor;
         this.factor = now;
         return moved;
@@ -331,23 +420,39 @@ type resource SnapshotState {
         }
     }
 
-    // Each whose way changes for it, turned, or its change set while it is heard, which glides there. Whether any it names
-    // glides.
-    public unsafe fn bool spoilLevels() {
-        bool any = false;
+    // Each whose way changes for it at the mixer's `update`th update, turned, or its change set while it is heard,
+    // which glides there, or is there at once on a bus or a send made since the last.
+    public unsafe fn void spoilLevels(int64 update) {
         isize i = 0;
         while (i < this.changes.length()) {
             bool set = this.glides && this.changes[i].wasSet();
             match (this.changes[i].reach()) {
-                case Some(value: x): {
-                    if (set || this.turned) { x.spoil(glides: set); }
-                    if (x.glidesNow()) { any = true; }
-                }
+                case Some(value: x): { if (set || this.turned) { x.spoil(glides: set, update: update); } }
                 case None: {}
             };
             i = i + 1;
         }
-        return any;
+    }
+
+    // Whether any it names glides, and whether any is sent where it is at once.
+    public unsafe fn bool anyGlides() {
+        isize i = 0;
+        while (i < this.changes.length()) {
+            bool does = match (this.changes[i].reach()) { case Some(value: x): x.glidesNow(); case None: false; };
+            if (does) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    public unsafe fn bool anySteps() {
+        isize i = 0;
+        while (i < this.changes.length()) {
+            bool does = match (this.changes[i].reach()) { case Some(value: x): x.stepsNow(); case None: false; };
+            if (does) { return true; }
+            i = i + 1;
+        }
+        return false;
     }
 
     public unsafe fn void zeroLevels() {
@@ -448,6 +553,9 @@ type resource Snapshots {
 
     public const fn bool any() { return this.list.length() > 0; }
 
+    // Whether a level had no room for its way at the last update.
+    public const fn bool owing() { return this.owes; }
+
     // Whether a bus's voices turn any of them on.
     public const fn bool triggers() {
         isize i = 0;
@@ -458,11 +566,11 @@ type resource Snapshots {
         return false;
     }
 
-    // An update's work on them at `frame`, the graph's frame it goes by, `stamp` the update's, which marks each bus a voice
-    // sounds on: each turned on or off, each level whose way changes sent it, and each let go that nothing holds and
-    // nothing hears. Whether any level's gain moved since the last.
-    public unsafe fn bool turn(int64 frame, float32 rate, int64 stamp) {
-        bool sends = this.owes;
+    // An update's work on them at `frame`, the graph's frame it goes by, `stamp` the update's, which marks each bus a
+    // voice sounds on: each turned on or off, each level whose way changes sent it, those `mixer`'s curves moved among
+    // them, and each let go that nothing holds and nothing hears. Whether any level's gain moved since the last.
+    public unsafe fn bool turn(int64 frame, float32 rate, int64 stamp, ref MixerState mixer) {
+        bool sends = this.owes || mixer.parameters().pends();
         bool works = false;
         isize i = 0;
         while (i < this.list.length()) {
@@ -470,7 +578,7 @@ type resource Snapshots {
             if (!this.list[i].isSettled()) { works = true; }
             i = i + 1;
         }
-        if (sends) { this.send(now: frame, rate: cast<float64>(rate)); }
+        if (sends) { this.send(now: frame, rate: cast<float64>(rate), mixer: mixer); }
         if (!works) { return false; }
         this.sumAt(frame: frame, now: frame);
         bool moved = false;
@@ -486,7 +594,8 @@ type resource Snapshots {
         return moved;
     }
 
-    // Each level's sum at `frame`, and whether a line of it ends there.
+    // Each level's sum at `frame`, and whether a line of it ends there. One that no snapshot names any more has none: a
+    // snapshot lets a level go once its change there is nothing.
     unsafe fn void sumAt(int64 frame, int64 now) {
         isize i = 0;
         while (i < this.list.length()) { this.list[i].zeroLevels(); i = i + 1; }
@@ -494,21 +603,28 @@ type resource Snapshots {
         while (i < this.list.length()) { this.list[i].addLevels(frame: frame, now: now); i = i + 1; }
     }
 
-    // Each level whose way changed at `now` sent all of it: the frames any fade ends at and the glide's, in order, each
-    // level's sum worked at each, and the level sent there when it is one of its own.
-    unsafe fn void send(int64 now, float64 rate) {
+    // Each level whose way changed at `now` sent all of it: `now` itself for one that steps, the frames any fade ends
+    // at and the glide's, in order, each level's sum worked at each, and the level sent there when it is one of its
+    // own.
+    unsafe fn void send(int64 now, float64 rate, ref MixerState mixer) {
         isize i = 0;
         while (i < this.list.length()) { this.list[i].beginLevels(); i = i + 1; }
-        bool glides = false;
+        mixer.parameters().beginLevels();
+        i = 0;
+        while (i < this.list.length()) { this.list[i].spoilLevels(update: mixer.updates()); i = i + 1; }
+        mixer.parameters().spoilLevels(update: mixer.updates());
+        bool glides = mixer.parameters().anyGlides();
+        bool steps = mixer.parameters().anySteps();
         i = 0;
         while (i < this.list.length()) {
-            if (this.list[i].spoilLevels()) { glides = true; }
+            if (this.list[i].anyGlides()) { glides = true; }
+            if (this.list[i].anySteps()) { steps = true; }
             i = i + 1;
         }
         int64 glide = cast<int64>(GLIDE * rate + 0.5);
         int64 last = now - 1;
         while (true) {
-            int64 next = glides && now + glide > last ? now + glide : NEVER;
+            int64 next = steps && now > last ? now : (glides && now + glide > last ? now + glide : NEVER);
             i = 0;
             while (i < this.list.length()) {
                 int64 e = this.list[i].endAfter(last: last, now: now);
@@ -522,9 +638,10 @@ type resource Snapshots {
                 this.list[i].sendLevels(offset: next - now, glide: glide, rate: rate);
                 i = i + 1;
             }
+            mixer.parameters().sendLevels(offset: next - now, glide: glide, rate: rate);
             last = next;
         }
-        this.owes = false;
+        this.owes = mixer.parameters().closeLevels();
         i = 0;
         while (i < this.list.length()) {
             if (this.list[i].closeLevels()) { this.owes = true; }

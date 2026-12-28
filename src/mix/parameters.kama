@@ -1,0 +1,316 @@
+// audio::mix, internal: a mixer's game parameters, and the levels their curves drive (AUD-30's second part, step 6d;
+// AGENTS.audio.md decision 133). `audio::sound::GameParameter` is a program's handle to one.
+//
+// - **`ParameterState`** is what every handle to a parameter shares, and each curve that reads it: its range, its value
+//   as last set, and where an update found it, on a straight line there at its seek speed.
+// - **`Curve`** is a parameter and the points a curve goes through, each the parameter's value and what the curve comes
+//   to there, held by what it changes.
+// - **`Parameters`** is what a mixer keeps of both, in its shared state: each parameter and each level curves drive,
+//   weakly, so it keeps neither. `drive` moves the parameters and reads the curves of those that moved, before the
+//   voices are weighed; the snapshots then send each level whose curves moved its way (`Snapshots.turn`). With none set
+//   or on its way, an update visits none.
+
+import { audio::AudioError, audio::AudioMemory, MixerState, MixLevel, roomForOne, std::memory::Shared, std::memory::Weak,
+         std::collections::DynamicArray, std::collections::FixedArray };
+
+export { ParameterState, Curve, Parameters };
+
+// A value on its way from `from`, where it was at the frame `begun`, to `to`, on a straight line.
+type value Line {
+    public float64 from = 0;
+    public float64 to = 0;
+    public int64 begun = 0;
+
+    // There, not moving.
+    public ctor still(float32 value) {
+        this.from = cast<float64>(value);
+        this.to = this.from;
+    }
+
+    public ctor of(float64 from, float32 to, int64 begun) {
+        this.from = from;
+        this.to = cast<float64>(to);
+        this.begun = begun;
+    }
+
+    // Where it is at `frame` of a clock of `rate` Hz, moving at `rise` and `fall` units a second, 0 for at once.
+    public const fn float64 at(int64 frame, float64 rate, float32 rise, float32 fall) {
+        float32 speed = this.to > this.from ? rise : fall;
+        if (speed == 0) { return this.to; }
+        float64 went = cast<float64>(speed) * cast<float64>(frame - this.begun) / rate;
+        if (this.to > this.from) { return this.from + went < this.to ? this.from + went : this.to; }
+        return this.from - went > this.to ? this.from - went : this.to;
+    }
+}
+
+type resource ParameterState {
+    Shared<MixerState, AudioMemory> mixer;
+    int64 named = 0;          // what tells it from its mixer's others
+    float32 least = 0;        // its range
+    float32 most = 1;
+    float32 rise = 0;         // its seek speeds, in units a second, up and down, 0 for at once
+    float32 fall = 0;
+    float32 asked = 0;        // its value as last set
+    Line line;                // its way there
+    float64 reached = 0;      // where the last update found it
+    int64 moves = 0;          // how often an update found it moved
+
+    public ctor make(Shared<MixerState, AudioMemory> mixer, float32 minimum, float32 maximum, float32 initial, float32 rise,
+                     float32 fall) {
+        this.named = mixer.nextSerial();
+        this.mixer = give mixer;
+        this.least = minimum;
+        this.most = maximum;
+        this.rise = rise;
+        this.fall = fall;
+        this.asked = initial;
+        this.line = Line.still(value: initial);
+        this.reached = cast<float64>(initial);
+    }
+
+    public const fn int64 id() { return this.named; }
+
+    public const fn AudioMemory memory() { return this.mixer.memory(); }
+
+    // Whether the mixer whose state is at `mixer` made it.
+    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+
+    public const fn float32 minimum() { return this.least; }
+
+    public const fn float32 maximum() { return this.most; }
+
+    public const fn float32 value() { return this.asked; }
+
+    public const fn float64 now() { return this.reached; }
+
+    public const fn int64 moved() { return this.moves; }
+
+    // `value` within its range.
+    const fn float32 within(float32 value) {
+        return value < this.least ? this.least : (value > this.most ? this.most : value);
+    }
+
+    // Set to `value`, within its range, which it moves to at its seek speed from the frame its mixer is at, where the
+    // next update finds it; there at once with `jumps`.
+    public fn void set(float32 value, bool jumps) {
+        int64 frame = this.mixer.frame();
+        this.asked = this.within(value: value);
+        float64 from = jumps ? cast<float64>(this.asked)
+                             : this.line.at(frame: frame, rate: cast<float64>(this.mixer.sampleRate()), rise: this.rise, fall: this.fall);
+        this.line = Line.of(from: from, to: this.asked, begun: frame);
+        this.mixer.parameters().stir();
+    }
+
+    // An update finds it at `frame`: whether it has further to go.
+    public fn bool advance(int64 frame, float64 rate) {
+        float64 was = this.reached;
+        this.reached = this.line.at(frame: frame, rate: rate, rise: this.rise, fall: this.fall);
+        if (this.reached != was) { this.moves = this.moves + 1; }
+        return this.reached != this.line.to;
+    }
+
+    ~ParameterState() { this.mixer.parameters().stir(); }
+}
+
+type resource Curve {
+    Shared<ParameterState, AudioMemory> by;
+    FixedArray<float32, AudioMemory> points;   // the parameter's value at each point, then what it comes to there
+    int64 readAt = -1;                         // the parameter's moves when it was last read
+    float64 value = 0;                         // what it came to then
+
+    // The curve through `points` by `by`, their values of it rising or alike; none is no curve.
+    public ctor make(Shared<ParameterState, AudioMemory> by, FixedArray<float32, AudioMemory> points) {
+        this.by = give by;
+        this.points = give points;
+    }
+
+    // The parameter it is by.
+    public const fn int64 parameter() { return this.by.id(); }
+
+    public const fn bool isEmpty() { return this.points.length() == 0; }
+
+    // What it comes to with the parameter at `v`: a straight line between the two points it is between, and the first's
+    // and the last's past them; of two at one value the later's from it on.
+    const fn float64 at(float64 v) {
+        isize n = this.points.length();
+        if (v < cast<float64>(this.points[0])) { return cast<float64>(this.points[1]); }
+        isize i = n - 2;
+        while (cast<float64>(this.points[i]) > v) { i = i - 2; }
+        float64 y = cast<float64>(this.points[i + 1]);
+        if (i == n - 2) { return y; }
+        float64 x = cast<float64>(this.points[i]);
+        return y + (cast<float64>(this.points[i + 3]) - y) * ((v - x) / (cast<float64>(this.points[i + 2]) - x));
+    }
+
+    // Reads it where the parameter is: whether that moved since it was last read.
+    public fn bool read() {
+        if (this.readAt == this.by.moved()) { return false; }
+        this.readAt = this.by.moved();
+        this.value = this.at(v: this.by.now());
+        return true;
+    }
+
+    public const fn float64 last() { return this.value; }
+}
+
+type resource Parameters {
+    AudioMemory memory;
+    DynamicArray<Weak<ParameterState, AudioMemory>, AudioMemory> list;
+    DynamicArray<Weak<MixLevel, AudioMemory>, AudioMemory> levels;   // those with curves, each once
+    bool stirred = false;    // whether one was set, dropped or on its way, or a level's curves set or its level dropped,
+                             // since the last update's end
+    bool pending = false;    // whether a level's curves moved it since it was sent
+    int64 seen = 0;          // the parameters and levels the last update visited, and the curves it read
+
+    public ctor make(AudioMemory memory) {
+        this.list = DynamicArray::<Weak<ParameterState, AudioMemory>, AudioMemory>.withAllocator(allocator: memory);
+        this.levels = DynamicArray::<Weak<MixLevel, AudioMemory>, AudioMemory>.withAllocator(allocator: memory);
+        this.memory = memory;
+    }
+
+    // The next update visits them.
+    public fn void stir() { this.stirred = true; }
+
+    // `state` listed until it is dropped: `OutOfMemory` with no room, changing nothing.
+    public unsafe fn Result<Unit, AudioError> keep(Shared<ParameterState, AudioMemory> state) {
+        match (roomForOne(list: this.list, memory: this.memory)) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        this.list.add(item: state.downgrade());
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // `curve` drives `level` in place of its parameter's one before, an empty one taking that out: `OutOfMemory` with
+    // no room, changing nothing. Heard from the next update.
+    public unsafe fn Result<Unit, AudioError> drives(Shared<MixLevel, AudioMemory> level, Curve curve) {
+        if (!curve.isEmpty()) {
+            match (level.roomForCurve(parameter: curve.parameter(), memory: this.memory)) {
+                case Ok(value: u): {}
+                case Err(error: e): { return Result::Err(error: e); }
+            };
+            if (!level.isDriven()) {
+                match (roomForOne(list: this.levels, memory: this.memory)) {
+                    case Ok(value: u): {}
+                    case Err(error: e): { return Result::Err(error: e); }
+                };
+                this.levels.add(item: level.downgrade());
+            }
+        }
+        level.setCurve(curve: give curve);
+        this.stirred = true;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // An update at `frame` of a clock of `rate` Hz moves each parameter on its way and reads each level's curves of
+    // those that moved: whether any level's gain moved. One dropped is let go, and a level no curve drives.
+    public unsafe fn bool drive(int64 frame, float32 rate) {
+        this.seen = 0;
+        if (!this.stirred) { return false; }
+        this.stirred = false;
+        isize i = 0;
+        while (i < this.list.length()) {
+            this.seen = this.seen + 1;
+            bool gone = true;
+            match (this.list[i].tryUpgrade()) {
+                case Some(value: x): {
+                    gone = false;
+                    if (x.advance(frame: frame, rate: cast<float64>(rate))) { this.stirred = true; }
+                }
+                case None: {}
+            };
+            if (gone) { Weak<ParameterState, AudioMemory> old = this.list.remove(index: i); } else { i = i + 1; }
+        }
+        bool moved = false;
+        i = 0;
+        while (i < this.levels.length()) {
+            this.seen = this.seen + 1;
+            bool drops = true;
+            match (this.levels[i].tryUpgrade()) {
+                case Some(value: x): {
+                    if (x.drive()) {
+                        moved = true;
+                        this.pending = true;
+                    }
+                    this.seen = this.seen + x.curvesRead();
+                    drops = x.undriven();
+                }
+                case None: {}
+            };
+            if (drops) { Weak<MixLevel, AudioMemory> old = this.levels.remove(index: i); } else { i = i + 1; }
+        }
+        return moved;
+    }
+
+    // How many it visited in the last update, and the curves it read there.
+    public const fn int64 visited() { return this.seen; }
+
+    // ---- the levels they drive, as `Snapshots` sends them -----------------------------------------------------------
+
+    // Whether one's curves moved it since it was sent.
+    public const fn bool pends() { return this.pending; }
+
+    public unsafe fn void beginLevels() {
+        isize i = 0;
+        while (i < this.levels.length()) {
+            match (this.levels[i].tryUpgrade()) { case Some(value: x): x.begin(); case None: {} };
+            i = i + 1;
+        }
+    }
+
+    // Each whose curves moved it is sent its way, gliding, or at once for one made since the last update.
+    public unsafe fn void spoilLevels(int64 update) {
+        isize i = 0;
+        while (i < this.levels.length()) {
+            match (this.levels[i].tryUpgrade()) { case Some(value: x): x.spoilDriven(update: update); case None: {} };
+            i = i + 1;
+        }
+    }
+
+    // Whether any glides, and whether any is sent where it is at once.
+    public unsafe fn bool anyGlides() {
+        isize i = 0;
+        while (i < this.levels.length()) {
+            bool does = match (this.levels[i].tryUpgrade()) { case Some(value: x): x.glidesNow(); case None: false; };
+            if (does) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    public unsafe fn bool anySteps() {
+        isize i = 0;
+        while (i < this.levels.length()) {
+            bool does = match (this.levels[i].tryUpgrade()) { case Some(value: x): x.stepsNow(); case None: false; };
+            if (does) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+
+    public unsafe fn void sendLevels(int64 offset, int64 glide, float64 rate) {
+        isize i = 0;
+        while (i < this.levels.length()) {
+            match (this.levels[i].tryUpgrade()) { case Some(value: x): x.sendTo(offset: offset, glide: glide, rate: rate); case None: {} };
+            i = i + 1;
+        }
+    }
+
+    // Whether any is owed its way.
+    public unsafe fn bool closeLevels() {
+        this.pending = false;
+        bool owes = false;
+        isize i = 0;
+        while (i < this.levels.length()) {
+            match (this.levels[i].tryUpgrade()) {
+                case Some(value: x): {
+                    x.close();
+                    if (x.owes()) { owes = true; }
+                }
+                case None: {}
+            };
+            i = i + 1;
+        }
+        return owes;
+    }
+}

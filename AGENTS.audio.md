@@ -1664,11 +1664,35 @@ natively. What it built is SPEC.md; how, session by session, follows.
          1,535,076 instructions a second of audio for the loop, 87 % under what was recorded, and 24,925,217 for sfx, 43
          % under, AUD-55's all but 21,750 more and 57,311 fewer, which are 6c's, counted by function in the container
          (`.scratch/aud30-6c-count/`).
+       - **The gate had forgotten failures, found and fixed** (`7f98004`): its check of the instruction counter's
+         crafted cases, there since `c9d43cb` (2026-12-19), set the gate's count of failures back to 0, so a FAIL in a
+         step before it, the native and node test legs among them, still ended "all passed". A crafted case of the
+         gate's own, seen red, holds it now. The newest green runs' annotations were read again for what it may have let
+         through: nothing but the Windows runner's players refused with no output, which is expected there.
+       - **CI's Linux red on `0d3a1f2`** (run 52196454307), Windows and macOS green: sfx's render 2,625 instructions a
+         second over its record on the same code. The length of the process's environment moves its stack, and at one
+         alignment in several glibc's `memset` takes one more turn of 7 instructions, once a quantum, reproduced in an
+         x86-64 container. The gate counts in an environment of its own now (`7f98004`), and that commit's Linux job is
+         green on the records as they stand (run 52209651641); its macOS job got no runner from GitHub.
+       - **The tests' allocator fills a block at once** (`26fc4d4`): the native suite's running in debug is 36 s where
+         it was about 400, a byte at a time through `UnsafePtr` before.
+       - **A case that failed on a busy machine** (`0ee5588`): the two threads' case needs the program's side to read
+         twice while the device's thread renders, and that thread now waits halfway for the first.
+       - **Step 6d1 built, test-first: game parameters, and a bus's and a send's level by them** (SPEC.md § Game
+         parameters): `audio::sound::GameParameter`, `Bus.setGainCurve` and `Send.setLevelCurve`.
+         - *held by* twenty-one `game-params` cases, twenty red against a stub, each render within 3 parts in a million
+           of its curves worked apart in float64, forty scenes at random among them, and the `game-params` golden.
+         - *106 mutations, all caught* (SPEC.md § Proved by mutation): seventeen were missed at first. Thirteen have a
+           case, a count or a scene of their own now, and four showed code nothing needed, taken out.
+         - *a snapshot's change on a bus or a send made since the last update* is heard from its first frame now, where
+           it glided there: a parameter's needed the same.
+         - *its costs:* sfx's web code 2,369 B more on its page build and 2,353 isolated, the loop's none; sfx's mixer
+           216 B more natively and 136 on wasm32.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d, game
-            parameters, their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a velocity
-            asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters,
-            Built-in parameters and Meters rows built.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d2, a
+            sound's curves and an emitter's and a voice's own values, then 6d3 and 6d4; 6e, built-in parameters, how an
+            emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking,
+            Game parameters, Built-in parameters and Meters rows built.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -8608,6 +8632,39 @@ Those questions stay in kyoten's `audio.md`.
        - *open, asked 2026-12-27:* what joins two points, straight or bent by an amount a stretch (recommended),
          straight alone, or a fixed list of shapes. Straight stretches are built first, since each of the three has
          them.
+     - **What 6d2's layout settles** (2026-12-27), a sound's curves and the values an emitter and a voice hold:
+       - *a sound's curves are its state's,* so every copy shares them and every voice of it follows them, those playing
+         and those played later, as an FMOD event's automation does its instances;
+       - *an emitter's value* is `Emitter.setParameter(parameter:, value:)`, and *a voice's*
+         `Mixer.setParameter(voice:, parameter:, value:)`, as a voice's pause is the mixer's call; `clearParameter` of
+         either takes it out, and the voice reads the next one out, its emitter's, then the mixer's. So a pooled emitter
+         given to another enemy is cleared and set, and is there at once, with no second call that passes the speed;
+       - *an unplaced sound played at an emitter reads its values too:* it is heard at the listener, and it is still
+         that emitter's sound;
+       - *an own value keeps its line and its parameter's speeds, and holds no parameter,* so one dropped by the program
+         and by every curve is let go though an emitter once set it;
+       - *a voice's level and pitch glide 10 ms* on its voice node as they move, and are there from its first frame at
+         its start; one fading in, back from virtual, goes on to the new level over what is left of its fade. Its
+         loudness is weighed with its curves, and its clock, which says where a virtual one would be, moves at its
+         curves' pitch;
+       - *an update reads a voice's curves only when a parameter one of them reads moved,* its own, its emitter's or the
+         mixer's, inside the walk that weighs each voice.
+     - **What 6d3's layout settles** (2026-12-27), a curve on an effect's parameter:
+       - *the call is the mixer's,* `Mixer.setParamCurve(param:, parameter:, points:)`, for any `AudioParam` of its
+         context. A bus's effect is a lower-tier node the program makes (decision 129), which knows nothing of a game
+         parameter, and a source of the program's own beside the mixer's is driven the same way;
+       - *its curves come to the parameter's value itself,* in its own unit, a cutoff in Hz and a threshold in dB, in
+         place of what the program set, as FMOD's automation of an effect's property does. Several parameters' curves
+         on one add in that unit, as a level's do; two that move a filter have the second on its `detune`, in cents. A
+         bus's level is changed and not set because the program has a level of its own there;
+       - *the next update sets it there, and it glides after:* the first update after its first curve sets it as
+         `setValue` does, over the parameter's own smoothing time, 0 by default, so a filter made and driven in one
+         frame starts where that frame's values have it. Each move after glides over 10 ms, or over that smoothing time
+         where it is longer. A curve's sum past the parameter's range is the end it is past;
+       - *the mixer keeps no node:* a curve names its node's row by its id, whose generation tells a row taken again, so
+         an effect removed and dropped is let go and its curves with it, looked for when the context gives a row back;
+       - *no points give the parameter back to the program,* left where the curve had it; a parameter its node sets is
+         `InvalidState`, as every other set of one is, and one of another context `InvalidAccess`.
 
 ## Where the truth is
 

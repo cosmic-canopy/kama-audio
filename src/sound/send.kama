@@ -17,12 +17,13 @@
 //   through a send is weighed by it. A key adds nothing to that sum: its bus weighs at least what the key lowers, its
 //   level, and its bus's after the fader, up to 1, times its return's weight (as amended on 2026-12-27). A change of its
 //   level is a change of its mixer's mix, which each bus's weight is worked again after.
-// - **A snapshot changes its level without setting it** (decision 133), as it does a bus's: `level()` stays as the program
-//   set it, and a voice is weighed by both.
+// - **A snapshot changes its level without setting it** (decision 133), as it does a bus's, and so does a game
+//   parameter's curve, `setLevelCurve(parameter:, points:)`: `level()` stays as the program set it, and a voice is
+//   weighed by all of them.
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::mix::MixerKey, audio::mix::inRange,
-         audio::mix::MixerState, audio::mix::MixLevel, audio::graph::NodeHold,
-         Bus, std::memory::Shared, std::memory::replace };
+         audio::mix::MixerState, audio::mix::MixLevel, audio::mix::Curve, audio::graph::NodeHold,
+         Bus, GameParameter, CurvePoint, std::collections::ConstView, std::memory::Shared, std::memory::replace };
 
 export { Send, SendOptions };
 
@@ -58,10 +59,13 @@ type resource SendState {
     bool chained = false;      // fed by its bus's chain, a tap (decision 133), rather than by its bus's level
     float32 set = 1;
     float32 glide = 0;
-    Optional<Shared<MixLevel, AudioMemory>> reached;   // its level as snapshots reach it (decision 133), none until one names it
+    Optional<Shared<MixLevel, AudioMemory>> reached;   // its level as snapshots and curves reach it (decision 133), none
+                                                       // until one names it
+    int64 madeIn = 0;          // the mixer's update it was made before
     Optional<Send> next;
 
     public ctor make(Bus into, float32 level, float32 smoothingTime) {
+        this.madeIn = into.updateFor(key: MixerKey.mint());
         this.into = give into;
         this.node = Optional::None;
         this.reached = Optional::None;
@@ -145,12 +149,14 @@ type resource SendState {
         return r;
     }
 
-    // Its level as set, times its snapshots' change as the mixer's last update worked it (decision 133).
+    // Its level as set, times its snapshots' and its curves' change as the mixer's last update worked it (decision
+    // 133).
     const fn float32 levelNow() {
         return match (this.reached) { case Some(value: x): this.set * x.change(); case None: this.set; };
     }
 
-    // Its level as snapshots reach it, made at the first that names it: `OutOfMemory` with no room in its mixer's memory.
+    // Its level as snapshots and curves reach it, made at the first that names it: `OutOfMemory` with no room in its
+    // mixer's memory.
     public fn Result<Shared<MixLevel, AudioMemory>, AudioError> mixLevel() {
         match (this.reached) { case Some(value: x): { return Result::Ok(value: copy x); } case None: {} };
         Optional<GainNode> mine = this.nodeCopy();
@@ -158,7 +164,7 @@ type resource SendState {
         Result<NodeHold, AudioError> held = NodeHold.of(node: g);
         NodeHold h = match (give held) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
         AudioMemory from = this.into.memoryFor(key: MixerKey.mint());
-        Optional<Shared<MixLevel, AudioMemory>> boxed = try new(allocator: from) MixLevel.make(node: give h);
+        Optional<Shared<MixLevel, AudioMemory>> boxed = try new(allocator: from) MixLevel.make(node: give h, update: this.madeIn, memory: from);
         Shared<MixLevel, AudioMemory> made = match (give boxed) {
             case Some(value: x): give x;
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
@@ -166,6 +172,23 @@ type resource SendState {
         this.reached = Optional::Some(value: copy made);
         return Result::Ok(value: give made);
     }
+
+    // `curve` drives its level, as `BusState.drivenBy` has a bus's.
+    public unsafe fn Result<Unit, AudioError> drivenBy(Curve curve) {
+        if (curve.isEmpty() && this.reached.isNone()) { return Result::Ok(value: Unit::Unit); }
+        Result<Shared<MixLevel, AudioMemory>, AudioError> r = this.mixLevel();
+        Shared<MixLevel, AudioMemory> mine = match (give r) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return this.into.drivesFor(key: MixerKey.mint(), level: give mine, curve: give curve);
+    }
+
+    // Where its mixer's state is: its return's.
+    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.into.mixerFor(key: MixerKey.mint()); }
+
+    // What curves drove of it let go at the mixer's next update (decision 133).
+    ~SendState() { if (this.reached.isSome()) { this.into.stirFor(key: MixerKey.mint()); } }
 
     // Whether the mixer whose state is at `mixer` made it: its return's.
     public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.into.madeBy(key: MixerKey.mint(), mixer: mixer); }
@@ -270,6 +293,17 @@ type resource Send implements Copyable<This>(bare: give) {
     // own. The graph's `Range` for one below 0, not finite, or past what it counts in frames; and then nothing changes.
     public fn Result<Unit, AudioError> setSmoothingTime(float32 smoothingTime) {
         return this.state.setGlide(smoothingTime: smoothingTime);
+    }
+
+    // Has `parameter` change its level by a curve in dB through `points`, as `Bus.setGainCurve` does a bus's: a key's
+    // too, how hard it drives its compressor. `Bus.setGainCurve`'s refusals.
+    public unsafe fn Result<Unit, AudioError> setLevelCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
+        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points);
+        Curve curve = match (give made) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return this.state.drivenBy(curve: give curve);
     }
 
     // Its return, the bus it plays into; a key's, the bus whose compressor it keys.

@@ -526,6 +526,62 @@
             }
           },
           "why": "The times again at the quietest load yet on this Mac, about 1.6 (its floor at rest: its moving wallpaper's decoder and podman's idle machine), nothing else of the package's running, 5 runs a leg, where the last record (AUD-44, 2026-12-16) ran at 5.4 to 7.5 beside kama's own suite. The changes since: a node's parameters past two from the pool and its attributes among them (decisions 105 and 106), the order kept and a change paid where it lands (decision 117), the voice node, the work that follows what changed (decision 120), AUD-53, the held flush (decision 124), the stereo panner's and the filter's arms in the render's match, a node's state, and the makes' checks."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                0.066,
+                0.061,
+                0.065,
+                0.063,
+                0.063
+              ],
+              "decode": [
+                0.025,
+                0.024,
+                0.024,
+                0.025,
+                0.024
+              ]
+            },
+            "wasm": {
+              "render": [
+                0.15,
+                0.15,
+                0.151,
+                0.148,
+                0.15
+              ],
+              "decode": [
+                0.028,
+                0.028,
+                0.028,
+                0.028,
+                0.028
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                0.32,
+                0.321,
+                0.322,
+                0.32,
+                0.319
+              ],
+              "decode": [
+                0.032,
+                0.032,
+                0.032,
+                0.032,
+                0.032
+              ]
+            }
+          },
+          "why": "The times owed since AUD-55 (cc3aa2f), at a load of about 3.4, one compiler of kama's running beside them, 5 runs a leg. Natively 0.411 ms before and 0.063 now, on wasm 0.617 and 0.150, on wasm at -Oz 2.390 and 0.320: AUD-55's, a buffer's frames played in runs and the gain's and the panners' loops on plain pointers, which clang and binaryen vectorize, as the 87 % fewer instructions on CI's Linux job say too. Also since: a gain held at exactly 1 leaving its block as it is (90e9b1d), and what AUD-30's steps 5c to 6c added to a graph that uses none of them, 21,750 instructions a second at 6c."
         }
       ]
     }

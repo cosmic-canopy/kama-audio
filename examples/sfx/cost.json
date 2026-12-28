@@ -543,6 +543,62 @@
             }
           },
           "why": "The times again at the quietest load yet on this Mac, about 1.6 (its floor at rest: its moving wallpaper's decoder and podman's idle machine), nothing else of the package's running, 5 runs a leg, where the first (2026-12-19) ran at about 3. The changes since: the kept order, the voice node, the work that follows what changed (decision 120), the pool, AUD-53, the virtual voices, the bed, the cooldown, sfx's records, the stereo panner's and the filter's arms in the render's match, a node's state, and the makes' checks."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "legs": {
+            "native": {
+              "render": [
+                1.25,
+                1.253,
+                1.247,
+                1.246,
+                1.228
+              ],
+              "decode": [
+                0.002,
+                0.003,
+                0.003,
+                0.003,
+                0.003
+              ]
+            },
+            "wasm": {
+              "render": [
+                1.52,
+                1.52,
+                1.52,
+                1.515,
+                1.518
+              ],
+              "decode": [
+                0.012,
+                0.012,
+                0.012,
+                0.012,
+                0.012
+              ]
+            },
+            "wasm-oz": {
+              "render": [
+                3.673,
+                3.659,
+                3.676,
+                3.669,
+                3.694
+              ],
+              "decode": [
+                0.017,
+                0.017,
+                0.017,
+                0.016,
+                0.017
+              ]
+            }
+          },
+          "why": "The times owed since AUD-55 (cc3aa2f), at a load of about 3.4, one compiler of kama's running beside them, 5 runs a leg. Natively up from 1.027 ms to 1.247, traced by timing each commit's build in turn, 7 rounds, on the same afternoon: the last record's commit (ed039e9) reads 1.159 today, so 0.13 of the 0.22 is this Mac's own; an input every bus is made with, for its effects, brings it to 1.341 (step 5c), a compressor on the scene's master to 2.233 (3ce89eb, step 5d), the mix of a node's inputs on plain pointers back to 1.769 (af5daf2, step 6b), AUD-55's vectorized loops to 1.246 (cc3aa2f), and snapshots leave it there (1.248, 54b8359). On wasm 1.440 before and 1.520 now, and at -Oz 5.218 and 3.673, the same two, more work and quicker loops."
         }
       ]
     }

@@ -1651,7 +1651,13 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *its gate on this Mac,* in four parts at once, 40 min on a machine kama's own sessions kept loaded: 1,058
            cases natively and 1,037 on wasm, debug and release, every golden matched on every leg. Two of its debug
            Firefox runs reached their 300 s, which covers their build too; run again alone, both passed, 16 and 5 cases,
-           in 262 and 223 s. The times read over their records at a load of 11 to 29, so owed still.
+           in 262 and 223 s. The times read over their records at a load of 11 to 29, and were recorded that evening.
+       - **The times recorded,** at a load of about 3.4: the loop's render 0.063 ms of one core a second of audio
+         natively, 0.150 on wasm and 0.320 at `-Oz`, where 2026-12-24's record read 0.411, 0.617 and 2.390, AUD-55's.
+         sfx's 1.247, 1.520 and 3.673, where it read 1.027, 1.440 and 5.218. Its native raise was traced by building ten
+         commits and timing them in turn (`.scratch/times6c/`): 0.13 of it is this Mac's own that evening, and the rest
+         what is left of the effects' inputs and the master's compressor, 2.233 at `3ce89eb`, once the mix on plain
+         pointers (`af5daf2`) and AUD-55 took theirs off.
        - **CI:** `af5daf2` (run 52144415844) and `304aac1` (run 52150720835) green on Linux and Windows; the macOS job
          got no runner from GitHub either time, so this Mac's gates stand for that leg. `cc3aa2f` (run 52158917870)
          green on all three, and so is 6c's `54b8359` (run 52183364571), whose Linux counts are the records now:
@@ -1662,7 +1668,7 @@ natively. What it built is SPEC.md; how, session by session, follows.
          1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d, game
             parameters, their curves and kinds laid out first; 6e, built-in parameters, how an emitter gets a velocity
             asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters,
-            Built-in parameters and Meters rows built. The times are owed.
+            Built-in parameters and Meters rows built.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

@@ -3958,7 +3958,10 @@ From the pages § 24.10 read, `.scratch/aud30-mix/peers/` and, for Wwise's enume
     half a dB of it (worked here).
 - **Several curves on one property:** FMOD combines them, and does not say how; Unreal's Volume values add in dB.
 - **Kinds:** FMOD's are continuous, a float; discrete, a whole number; and labelled, a discrete one with a name for each
-  value, set by name or number (`setParameterByNameWithLabel`), its automation read at whole values alone. Wwise's game
+  value, set by name or number (`setParameterByNameWithLabel`), its automation read at whole values alone. A labelled
+  one's range "is automatically derived from its labels, and is always 0 to n"; a label looked up by a set is matched
+  with its case, and one not found is `FMOD_ERR_EVENT_NOTFOUND`. What a seek modulator does to a discrete one, no page
+  read here says. FMOD's user parameters may also have a velocity, units a second it moves at unasked. Wwise's game
   parameter is a float, and what goes by name is its switches, a game object's, and its states, global. Unreal's control
   bus is a float from 0 to 1.
 - **A value reached over time:** FMOD's seek modulator, a rate in parts of the parameter's range a second up to 25, or

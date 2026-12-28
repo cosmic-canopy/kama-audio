@@ -8687,6 +8687,32 @@ Those questions stay in kyoten's `audio.md`.
          an effect removed and dropped is let go and its curves with it, looked for when the context gives a row back;
        - *no points give the parameter back to the program,* left where the curve had it; a parameter its node sets is
          `InvalidState`, as every other set of one is, and one of another context `InvalidAccess`.
+     - **What 6d4's layout settles** (2026-12-27), whole numbers, labels and records:
+       - *`GameParameterOptions.discrete`, false by default, holds a parameter to whole numbers:* a value set is the
+         whole number nearest to it, a half the one above, then within its range, whose ends and `initial` must each be
+         whole, else `Range`. FMOD's discrete parameter "can be set to any integer value within that range";
+       - *one with a seek speed steps through them:* its way there is the same straight line, read at the nearest whole
+         number, so a fight's intensity of 3 falls a step at a time and each curve moves only at a step, as FMOD's
+         automation "change[s] at integer values". Refusing it a speed was turned down: it would take from a game what
+         one rounding gives;
+       - *labels are given in data alone,* `GameParameterRecord.labels`: a parameter made from a record with labels is
+         discrete, from 0 to its last label, FMOD's range, whatever range the record says. A program sets it by number,
+         as its own enum casts to one, and asks `GameParameter.valueNamed(label:)` for a label its own data names. No
+         label may be empty or stand twice, `NotSupported`, since neither could be named;
+       - *wherever a record holds a value of a parameter it may name a label in its place:* `initialLabel` beside
+         `initial`, and a point's `label` beside its `at`, so a label put in or moved by a later layer of data moves no
+         curve. A label its parameter has not is `NotFound`, FMOD's `FMOD_ERR_EVENT_NOTFOUND`, its case counted as
+         FMOD's lookup counts it. One field that is a number or a string was turned down: a binary backend addresses a
+         field by its one type;
+       - *`GameParameterRecord` holds `GameParameterOptions`' every field under its name and default,* and
+         `GameParameter.fromRecord(mixer:, record:)` makes it, as decision 127's record does a sound. Its name is the
+         program's to keep, as a buffer's and a bus's are;
+       - *`SoundRecord` gains `gainCurves` and `pitchCurves`,* after `variations` so no field's place on a binary wire
+         moves, each a list of `CurveRecord`s: its `parameter`, by name, and its `points`. `SoundAssets` gains
+         `parameterNamed(name:)`. `Sound.fromRecord` sets each once the sound is made, as `setGainCurve` and
+         `setPitchCurve` would in turn, and a refusal of one drops the sound, so it changes nothing;
+       - *what joins two points,* the question open above, is one more optional field of a point, so no record written
+         before its answer reads differently after.
 
 ## Where the truth is
 

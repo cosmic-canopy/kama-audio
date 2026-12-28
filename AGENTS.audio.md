@@ -1260,9 +1260,12 @@ natively. What it built is SPEC.md; how, session by session, follows.
          (decision 61), and its browser leg, which runs the web device's cases and its gesture's headless in the pinned
          Firefox and Chrome for Testing. A failed browser run keeps its evidence in `tests/out/evidence/`, and a Firefox
          run that lost its first stream is named so (RESEARCH.md § 18.3): run the gate again;
-       - read kama's log on origin's `dev` since `b57009a6` (read at the session of 2026-12-23, its second; the package's
-         pin is 0.9.1136, `856223c0`, since `549ba00`, and kyoten's 0.9.1232, `94f35abb`):
-         `git -C ../kama fetch origin dev`, then `git log b57009a6..origin/dev`. Never read `../kama`'s own `dev`, which
+       - **run each open entry's repro in KAMA_GAPS.md on kama's newest,** not only look for the id expected to fix it
+         (2026-12-28: KAUD-22 was fixed under KR-654 while this step watched KR-532, unseen for six days). kama's newest is
+         a clean clone of origin's `dev` built beside the pin; the runs take a minute (`.scratch/port/gaps.sh`);
+       - read kama's log on origin's `dev` since `b3631af1` (0.9.1377, 2026-12-28; the package's pin is 0.9.1232,
+         `94f35abb`, kyoten's, since that day): `git -C ../kama fetch origin dev`, then `git log b3631af1..origin/dev`.
+         Never read `../kama`'s own `dev`, which
          holds kama's Mac session's commits before it pushes them;
        - read this package's CI on `main`'s newest commit, and fix it first if red: GitHub's API is readable without
          signing in, and `gh` is not on the Mac (`curl -s https://api.github.com/repos/cosmic-canopy/kama-audio/actions/runs?per_page=3`,
@@ -1814,7 +1817,38 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **CI on `70fcf62`** (run 52351159052): Windows green; Linux red on sfx's instructions alone, 58,805,848 a
          second where 6e2 took 25,047,254, which 6f's two compressors mostly are, and the record now; macOS still
          running when the record was pushed, which ended it.
+       - **At the session of 2026-12-28, its second** (the owner: "lets start the next session. Also give me an update on
+         how many sessions until kyoten has audio and what is blocking our unpublished packages from being published on
+         our registry"; of what comes first, "Sound into kyoten (Recommended)", and of the compiler, "Work around it in
+         audio (Recommended)"): **the package builds on kyoten's kama again,** the move to 0.9.1232 that KAUD-22 had held
+         since 2026-12-14, and it opens KYR-15's kyoten half, claimed for this machine.
+         - *KAUD-22 passed with a type of the package's own around each entry,* `RowBuffer` (`src/graph/graph.kama`) and
+           `KeptVariation` (`src/sound/sound.kama`), a stopgap that goes once the pin is 0.9.1311 or later.
+         - *What else 0.9.1156 to 0.9.1377 asked of the source:* `Sound.make` takes a `View<Variation>` in place of a
+           `ConstView`, since a buffer that can write its samples is not copied out of a read-only view; the store's
+           `Slots` read through a named accessor, `read(at:)`, where the holder is `const`, 98 sites, since a read-only
+           `[]` beside the writable one is refused on 0.9.1232 and needed from 0.9.1283; and in the tests a node
+           connected to itself through a second handle, `toItself`, one name no longer lent twice in a call.
+         - *It builds on both,* 0.9.1232 and 0.9.1377: the native tests in debug on each, 1,157 cases, none failed, and
+           the 16 goldens unchanged.
+         - *KAUD-21 is fixed on the pin* (KR-528), so the examples' `FILES` groups and the gate's selects are gone, and
+           `packsNone` is held to crafted instances, seen red with its refusal taken out. KAUD-31 filed; KAUD-28 fixed
+           past the pin.
+         - *Its costs:* the web code 1,495 B more on the loop's page build, 185,209, 1,533 with no WAV, 183,580, and
+           1,060 isolated, 122,462; sfx's 2,499 more on its page build, 259,263, and 828 isolated, 197,558. Isolated, where
+           the two causes were told apart, the port is 132 B of the loop's and 224 of sfx's and the compiler the rest. The
+           memory is unmoved to the byte.
+         - *Its times:* the old tree on 0.9.1136 and this one on 0.9.1232 and 0.9.1377, run in turns so each saw the same
+           load, take the same: sfx's render 2.945, 2.950 and 2.958 ms of one core a second of audio natively, the medians
+           of 15, the loop's 0.064, 0.065 and 0.063, and sfx's on wasm 3.37 and 3.36 (not measured on 0.9.1377). So what
+           kama added past 0.9.1136 costs the render nothing, and the gate's two warnings on sfx's times were a load of 8:
+           the records stay as they were.
+         - *The whole gate on this Mac, on 0.9.1232,* in four parts, each in a copy of its own, none failed, and every step
+           `tools/test.sh` declares said in one log or another. 6 mutations of the port, all caught. `kama check` of the
+           four manifests on both compilers, none refused.
        - **Next:**
+         0. **KYR-15's kyoten half comes first** (the owner, 2026-12-28): kyoten's FIRST-SLICE.md § Where it stands says
+            where it is. Step 7 below waits for it.
          1. **AUD-30's second part, step 7, the rest of spatial sound** (ROADMAP_DETAIL.md § AUD-30): cones; air
             absorption, a lowpass by distance on step 5's biquad; Doppler, `playbackRate` and `detune` a-rate, reading
             the velocities 6e2 set; head-relative sounds; occlusion and transmission as filters the program sets; the
@@ -3915,7 +3949,7 @@ natively. What it built is SPEC.md; how, session by session, follows.
             context refused what it reported, where the open should fail with no output: find what the device reports
             on that runner, so the open says no output and the player prints no FAIL.
          5. When kama answers KAUD-21: the loop's WAV back at its root, its `FILES` group and the gate's two selects
-            gone; `packsNone` and the processor's guard stay.
+            gone; `packsNone` and the processor's guard stay. *Done on 2026-12-28.*
 
        **Readied at the owner's word at the end of the session of 2026-12-13** ("Are we ready for next session?"):
        - **CI:** the move, `0c2ac12`, is green on every runner. `00f7a90` is green on Linux and macOS and red on Windows
@@ -6940,7 +6974,8 @@ Those questions stay in kyoten's `audio.md`.
         file present and empty where it should be absent: a stopgap.
     - **The rule:**
       - KAUD-21 asks kama to leave every packed file out of a worklet build, or to let a target say its builds ship
-        none; kama chooses;
+        none; kama chooses. *It leaves them out since 0.9.1186 (KR-528), and with the pin at 0.9.1232 (2026-12-28) the
+        next point's groups are gone;*
       - until then `examples/loop` names its WAV in a `FILES` group (`LOOP_FILES`, the default, and `LOOP_NO_FILES`),
         none at its root, and the gate builds its instance as the player with none (`--select PART=LOOP_PLAYER --select
         FILES=LOOP_NO_FILES`); the tests already name theirs by target;

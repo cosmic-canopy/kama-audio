@@ -3829,7 +3829,7 @@ snapshots, Unity's mixer snapshots, Unreal's sound mixes and Wwise's states are 
 
 **A value the game sets, and curves that turn it into levels** (decision 133): an engine's speed, a player's health, how
 far a storm has come. FMOD Studio's parameters and automation, Wwise's RTPCs and Unreal's audio modulation are this
-(RESEARCH.md § 24.11). So far a bus's level and a send's follow one.
+(RESEARCH.md § 24.11). A bus's level and a send's follow one, and a sound's level and its pitch.
 - **`GameParameter.make(mixer:, options:)`** makes one and returns `Result<GameParameter, AudioError>`.
   `GameParameterOptions.make()`: its range, `minimum` to `maximum`, 0 to 1 by default; `initial`, its value from its
   make, 0; and its seek speeds, `riseSpeed` and `fallSpeed`, in units of it a second, 0 by default.
@@ -3841,6 +3841,17 @@ far a storm has come. FMOD Studio's parameters and automation, Wwise's RTPCs and
 - **`Bus.setGainCurve(parameter:, points:)` and `Send.setLevelCurve(parameter:, points:)`** have its level changed by a
   curve of it, in dB, in place of the curve by that parameter before, no points taking it out. A key's too, how hard it
   drives its compressor.
+- **`Sound.setGainCurve(parameter:, points:)` and `Sound.setPitchCurve(parameter:, points:)`** have it change the level
+  of every voice of the sound, in dB, and their pitch, in cents, added to a play's random pitch: those playing and those
+  played later, each from its first frame, as an FMOD event's automation does its instances. The sound's copies share
+  its curves, its `gain()` stays as made, and a voice is detuned at most 153,600 cents either way, Web Audio's range.
+- **An emitter and a voice may each hold a value of its own,** FMOD's local parameters, which the curves of a sound read
+  in place of the mixer's: a voice's own, else its emitter's, else the mixer's. A bus's and a send's read the mixer's
+  alone. `Emitter.setParameter(parameter:, value:)` sets an emitter's, for each voice playing at it, one of a sound that
+  is not placed too, and `Mixer.setParameter(voice:, parameter:, value:)` a voice's; `clearParameter` takes one out, so
+  the next one out is read from the next update on; and `parameterValue` answers it as set, or none. The first set of
+  one is there at once, there being nothing of its own to move from, and one set after moves there at the parameter's
+  speeds. So an emitter given to another enemy is cleared, then set.
 - **A curve goes through its points,** each `CurvePoint.of(at:, to:)`: with the parameter at `at` it comes to `to`.
   Between two it is a straight line, and past the first and the last it is what they come to. Of two at one value it is
   the first's below it and the second's from it on, a step.
@@ -3850,21 +3861,30 @@ far a storm has come. FMOD Studio's parameters and automation, Wwise's RTPCs and
 - **A change glides there over 10 ms,** the package's one declick length (decision 109), from where the level had
   reached, so one read each frame never steps; inside a snapshot's fade it glides to where the fade will have the level
   by then. A bus or a send made since the last update is heard changed from its first frame, by a curve and by a
-  snapshot already on. What the graph has no room for is sent at the next update that has, as a snapshot's is.
+  snapshot already on. What the graph has no room for is sent at the next update that has, as a snapshot's is. A
+  voice's level and its pitch glide so on its voice node, and one fading in, back from virtual (§ Virtual voices), goes
+  on to its new level over what is left of its fade.
 - **A voice is weighed by it** (§ Buses, § Virtual voices): the parameters move and the curves are read before an update
-  weighs its voices, so a level driven below −57 dB gives its voice nodes back in that update.
+  weighs its voices, so a level driven below −57 dB gives its voice nodes back in that update. A voice's loudness is
+  worked with its sound's curves, at its play and at every update, and virtual, its clock moves at the pitch they give
+  it, so it comes back where it would have been.
 - **An update visits a parameter while one is on its way or was set,** and reads the curves of those that moved alone;
-  with none, it visits none.
+  with none, it visits none. A voice's are read where the update weighs it, when one of its sound's was set or a value
+  one of them reads moved.
 - **A parameter is a counted resource** (decision 104): its copies share it, and a curve holds it, so one whose handle
   the program dropped goes on to the value last set and stays there. A curve is held by the bus or the send it drives
   and goes with it.
 - **Its memory is the mixer's** (decision 36): a block for its state and one for a curve's points; the bus's or the
   send's level's, a snapshot's own (§ Snapshots); its list of curves and the mixer's lists of the parameters and of the
-  levels they drive, each a block for four, then one of twice as many as it fills each. An update draws none. Of the
+  levels they drive, each a block for four, then one of twice as many as it fills each. A sound's curves of its level,
+  those of its pitch, and an emitter's own values are such lists too, each drawn at its first set. The voices' own are
+  one list of the mixer's, of those that hold any, so a voice that holds none costs the mixer its place in it alone, 4
+  bytes. An own value holds no parameter, so one the program and every curve let go goes. An update draws none. Of the
   graph it takes no row and no connection, and of the pool of events one for a level once it has been changed.
 - **Its refusals change nothing:** a range, a value or a speed not finite, a minimum above the maximum, an initial value
   outside them, a speed below 0, a point not finite or one whose `at` is below the one's before it, `Range`; a parameter
-  of another mixer, `InvalidAccess`; and no room in the mixer's memory, `OutOfMemory`.
+  of another mixer, `InvalidAccess`; a voice that is over, `VoiceGone`; and no room in the mixer's memory,
+  `OutOfMemory`.
 
 ### Emitters and the listener
 
@@ -4323,6 +4343,42 @@ Then each to what it says:
   parameter ends in a quantum;
 - and a scene of a car's speed over M and the master, a storm's distance over M and a snapshot is held to its lines and
   to the golden `game-params`.
+
+`tests/src/voice_params_tests.kama`, the `voice-params` cases, twenty-three of them and their golden, a sound's curves
+and the values an emitter and a voice hold. Twenty and their scene were red against a stub that took every curve and
+value and changed nothing, one on the package before this step, and all are proved by mutation (§ Proved by mutation). A
+voice by hand is a looping source into a gain in a context of its own, given at each update the level and the detune
+worked apart from the curves in float64, and glided there over 10 ms:
+- forty voices of a tone at random, their level by two parameters and their pitch by one, or one of the two alone, whose
+  values the mixer, the emitter and the voice are given, moved and cleared before 32 updates, a curve set again at the
+  twentieth: each to the bit the voice by hand;
+- of three voices of one sound, one at an emitter with a value and one with its own, each is at its own, and one played
+  later there from its first frame;
+- a level by two parameters follows each of them moved alone; and a voice's own value and its emitter's, nothing else
+  moving, are followed for the 1,200 frames they take, by a level alone and by a pitch alone;
+- of three voices with values of their own, one ended leaves the other two theirs, and a voice given its place none, and
+  one cleared leaves another its own; and the one ended is `VoiceGone`, though the voice in its place has a value;
+- a level past what a gain holds, and a pitch past 153,600 cents either way, virtual or real, are at those ends;
+- a value is answered as set, one past the range at its end, and none before the first set and once cleared;
+- a voice driven below −57 dB by whichever value it reads is virtual in that update, and real in the one that moves it
+  back; and a play and the voices it may steal are weighed by their curves;
+- a virtual voice an octave up, then an octave down, answers where it would be at each and comes back there, frame by
+  frame;
+- one coming back over a fade in of 960 frames, its level halved 256 in, reaches its half at the fade's end; and one
+  halved once it is in, in 480; a pitch an octave up inside such a fade is there in its own 480;
+- a voice stopped in a glide of its level and its pitch, and one that ends inside its fade in, leave the next on their
+  node at its own from its first frame, the second seen red on the package before this step; and one made virtual in a
+  glide of its level comes back on that node from silence, over its fade alone;
+- twenty sounds, emitters and voices with curves and values, dropped, leave no more drawn than the second of each did;
+  and an emitter and a sound outlive their mixer, their calls taken;
+- each refusal, nothing changed; and each call that draws memory `OutOfMemory` at every budget short of it, and taken
+  with it;
+- a level's change and a pitch's the backlog has no room for are each sent at the next update, the parameter at rest;
+- at rest an update draws no memory and no parameter ends in a quantum, and as a value moves, the two of each voice it
+  moves do;
+- and three cars' engines, two at emitters with speeds of their own and one at the mixer's, a crowd's noise taking all
+  three down, are held to three voices by hand within a part in a million of full scale and to the golden
+  `voice-params`.
 
 `tests/src/emitter_tests.kama`, the `emitters` cases, 12 of them, each placed voice held, every frame of both channels,
 to a source into a panner made by hand in a context of its own given the same calls at the same updates, the spatial
@@ -9138,3 +9194,39 @@ What they changed:
   sent with a snapshot alone, or not for what is owed.
 - **The program's calls** (14): each bound and finite check of a make, a value, a jump and a point; points at one value
   refused, or falling ones taken; another mixer's parameter taken; and a parameter its mixer never lists.
+
+### A sound's curves and a voice's own values (AUD-30's second part, step 6d2, decision 133, 2026-12-27)
+
+Twenty of the twenty-three `voice-params` cases (`tests/src/voice_params_tests.kama`) and their scene were red against a
+stub that took every curve and value and changed nothing, and another on the package before this step; the other two,
+a voice cut in a glide and the memory given back, by mutation alone.
+
+**94 mutations: 94 caught** (`.scratch/6d2/mutate.py`, as step 6c's). The first run missed fourteen. Thirteen have a
+case or a scene of their own now: no scene had a value of a voice's own alone move, by its level alone or its pitch
+alone, a stopped glide's end was where the next voice began, no case went past what a voice holds, heard a pitch inside
+a fade in or with no room, or used a handle whose place another voice had. The fourteenth was code nothing needed, taken
+out: a glide left on a node cut before a fade in, which the fade's own ramp replaces. The voices' own values were made a
+list of the mixer's after that run, and every mutation ran again on it, with twelve of the list: two of those were
+missed, a set and a clear of the first listed for every voice's, and have a step of a case each now.
+
+What they changed:
+- **A value of an emitter's or a voice's** (15): its range; a second set adding one, moving from its goal, at once, or
+  from where its last way began; its room not asked; its speeds crossed or either lost; its name lost; answered as first
+  set; a set or a clear not said, or a clear not made; and the first of the list always read.
+- **A sound's curves** (11): their room asked each time, one added beside its last, a set not said, the last's moves
+  alone; a voice's own not read, its emitter's not, or that before its own; read at its goal; never on its way; the last
+  curve alone summed; and a level given no points listed.
+- **The mixer's list of the voices' own** (12): one kept once its voice ends; the last not told where it was moved, the
+  first taken in its place, or the last let go; listed for another voice, or its voice not told; its room not asked, or
+  asked before its value has any; and the first read, set, cleared or answered for every voice.
+- **The program's calls** (15): each check of a value, of its mixer and of a voice that is over; an emitter's set as
+  from the context's start; a clear not made; and a sound's room not asked, asked of its other curves, its two crossed,
+  and the sets and moves of its levels or its pitches alone heard.
+- **A voice node's level and pitch** (18): a glide its last voice left not cut, its marks left set or not set, or never
+  read as ended; each end of what a level, a pitch and a clock's step hold; sent at every update, or again once sent;
+  one refused forgotten; and a pitch over what is left of the fade, or over 20 ms.
+- **A voice's own reading** (23): its curves not read while a value is on its way, or as its own, its emitter's or the
+  mixer's move, or as one is set; its emitter's out of its level or its pitch; its level's way alone or its pitch's; the
+  level or the pitch of the curves before; its clock not moved on, or not from there, or at the pitch before; its glide
+  over 10 ms or over the fade's rest alone, its fade in not told; its loudness of its own level alone; not read at an
+  update, not sent, or not read at its play; and an emitter's place taken by a sound not placed, or its values not.

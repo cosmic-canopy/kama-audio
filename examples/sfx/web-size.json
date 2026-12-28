@@ -531,6 +531,18 @@
           },
           "code": 233767,
           "why": "AUD-30's second part, step 6d1, game parameters (decision 133): a mixer's update moves its parameters and reads the curves of those that moved, and a level is changed by its curves and its snapshots together, linked whether or not the program makes a parameter, as a bus reaches them. sfx makes none until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 159621,
+            "sfx.js": 13915,
+            "sfx-worklet.js": 62196
+          },
+          "code": 235732,
+          "why": "AUD-30's second part, step 6d2, a sound's curves and an emitter's and a voice's own values (decision 133): each update reads the curves of a voice's level and pitch where one of their parameters moved and glides its node there, linked whether or not a sound has a curve, as a mixer weighs its voices by them. sfx gives none until step 6f."
         }
       ]
     },
@@ -1020,6 +1032,17 @@
           },
           "code": 172090,
           "why": "AUD-30's second part, step 6d1, game parameters (decision 133): a mixer's update moves its parameters and reads the curves of those that moved, and a level is changed by its curves and its snapshots together, linked whether or not the program makes a parameter, as a bus reaches them. sfx makes none until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 160637,
+            "sfx.js": 13743
+          },
+          "code": 174380,
+          "why": "AUD-30's second part, step 6d2, a sound's curves and an emitter's and a voice's own values (decision 133): each update reads the curves of a voice's level and pitch where one of their parameters moved and glides its node there, linked whether or not a sound has a curve, as a mixer weighs its voices by them. sfx gives none until step 6f."
         }
       ]
     }

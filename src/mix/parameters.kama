@@ -3,8 +3,10 @@
 //
 // - **`ParameterState`** is what every handle to a parameter shares, and each curve that reads it: its range, its value
 //   as last set, and where an update found it, on a straight line there at its seek speed.
+// - **`OwnValues`** is the values an emitter or a voice holds of its own, each in place of the mixer's for what plays
+//   there.
 // - **`Curve`** is a parameter and the points a curve goes through, each the parameter's value and what the curve comes
-//   to there, held by what it changes.
+//   to there, and **`Curves`** those of one thing they change, which holds them: a level, or a sound's level or pitch.
 // - **`Parameters`** is what a mixer keeps of both, in its shared state: each parameter and each level curves drive,
 //   weakly, so it keeps neither. `drive` moves the parameters and reads the curves of those that moved, before the
 //   voices are weighed; the snapshots then send each level whose curves moved its way (`Snapshots.turn`). With none set
@@ -13,7 +15,7 @@
 import { audio::AudioError, audio::AudioMemory, MixerState, MixLevel, roomForOne, std::memory::Shared, std::memory::Weak,
          std::collections::DynamicArray, std::collections::FixedArray };
 
-export { ParameterState, Curve, Parameters };
+export { ParameterState, Line, OwnValue, OwnValues, Curve, Curves, Sum, Parameters };
 
 // A value on its way from `from`, where it was at the frame `begun`, to `to`, on a straight line.
 type value Line {
@@ -79,6 +81,10 @@ type resource ParameterState {
 
     public const fn float32 maximum() { return this.most; }
 
+    public const fn float32 riseSpeed() { return this.rise; }
+
+    public const fn float32 fallSpeed() { return this.fall; }
+
     public const fn float32 value() { return this.asked; }
 
     public const fn float64 now() { return this.reached; }
@@ -86,7 +92,7 @@ type resource ParameterState {
     public const fn int64 moved() { return this.moves; }
 
     // `value` within its range.
-    const fn float32 within(float32 value) {
+    public const fn float32 within(float32 value) {
         return value < this.least ? this.least : (value > this.most ? this.most : value);
     }
 
@@ -112,6 +118,100 @@ type resource ParameterState {
     ~ParameterState() { this.mixer.parameters().stir(); }
 }
 
+// A parameter's value an emitter or a voice holds of its own (`OwnValues`): the parameter's name and its speeds, so it
+// keeps none, and its way there.
+type value OwnValue {
+    public int64 parameter = 0;
+    public float32 rise = 0;
+    public float32 fall = 0;
+    public float32 asked = 0;
+    public Line line;
+
+    public ctor of(int64 parameter, float32 rise, float32 fall, float32 value) {
+        this.parameter = parameter;
+        this.rise = rise;
+        this.fall = fall;
+        this.asked = value;
+        this.line = Line.still(value: value);
+    }
+
+    // It moved to `value` from where it had reached at `frame`.
+    public ctor moved(OwnValue from, float32 value, int64 frame, float64 rate) {
+        this.parameter = from.parameter;
+        this.rise = from.rise;
+        this.fall = from.fall;
+        this.asked = value;
+        this.line = Line.of(from: from.at(frame: frame, rate: rate), to: value, begun: frame);
+    }
+
+    public const fn float64 at(int64 frame, float64 rate) {
+        return this.line.at(frame: frame, rate: rate, rise: this.rise, fall: this.fall);
+    }
+}
+
+// The values an emitter or a voice holds of its own, one a parameter, read in place of the mixer's by the curves of
+// what plays there. The first set of one is there at once, there being nothing of its own to move from, and one set
+// after moves there at the parameter's speeds. Drawn from the mixer's memory at the first set.
+type resource OwnValues {
+    DynamicArray<OwnValue, AudioMemory> list;
+    int64 changes = 0;      // how often one was set or taken out
+
+    public ctor make(AudioMemory memory) { this.list = DynamicArray::<OwnValue, AudioMemory>.withAllocator(allocator: memory); }
+
+    const fn isize placeOf(int64 parameter) {
+        isize i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].parameter == parameter) { return i; }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    // `parameter`'s value here set to `value`, within its range, at `frame` of a clock of `rate` Hz: `OutOfMemory` with
+    // no room in `memory` for one more, changing nothing.
+    public unsafe fn Result<Unit, AudioError> set(const ref ParameterState parameter, float32 value, int64 frame, float64 rate,
+                                                  AudioMemory memory) {
+        float32 to = parameter.within(value: value);
+        isize i = this.placeOf(parameter: parameter.id());
+        if (i >= 0) {
+            OwnValue was = this.list[i];
+            this.list[i] = OwnValue.moved(from: was, value: to, frame: frame, rate: rate);
+        } else {
+            match (roomForOne(list: this.list, memory: memory)) {
+                case Ok(value: u): {}
+                case Err(error: e): { return Result::Err(error: e); }
+            };
+            this.list.add(item: OwnValue.of(parameter: parameter.id(), rise: parameter.riseSpeed(), fall: parameter.fallSpeed(), value: to));
+        }
+        this.changes = this.changes + 1;
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // `parameter`'s value here taken out, if it holds one.
+    public fn void clear(int64 parameter) {
+        isize i = this.placeOf(parameter: parameter);
+        if (i < 0) { return; }
+        OwnValue old = this.list.remove(index: i);
+        this.changes = this.changes + 1;
+    }
+
+    // `parameter`'s value here, and as last set, or none.
+    public const fn Optional<OwnValue> valueOf(int64 parameter) {
+        isize i = this.placeOf(parameter: parameter);
+        if (i < 0) { return Optional::None; }
+        return Optional::Some(value: this.list[i]);
+    }
+
+    public const fn Optional<float32> askedOf(int64 parameter) {
+        isize i = this.placeOf(parameter: parameter);
+        if (i < 0) { return Optional::None; }
+        return Optional::Some(value: this.list[i].asked);
+    }
+
+    // How often one was set or taken out, by which a voice knows to read its curves again.
+    public const fn int64 changed() { return this.changes; }
+}
+
 type resource Curve {
     Shared<ParameterState, AudioMemory> by;
     FixedArray<float32, AudioMemory> points;   // the parameter's value at each point, then what it comes to there
@@ -127,11 +227,16 @@ type resource Curve {
     // The parameter it is by.
     public const fn int64 parameter() { return this.by.id(); }
 
+    public const fn int64 moved() { return this.by.moved(); }
+
+    // Where its parameter is for the mixer.
+    public const fn float64 now() { return this.by.now(); }
+
     public const fn bool isEmpty() { return this.points.length() == 0; }
 
     // What it comes to with the parameter at `v`: a straight line between the two points it is between, and the first's
     // and the last's past them; of two at one value the later's from it on.
-    const fn float64 at(float64 v) {
+    public const fn float64 at(float64 v) {
         isize n = this.points.length();
         if (v < cast<float64>(this.points[0])) { return cast<float64>(this.points[1]); }
         isize i = n - 2;
@@ -151,6 +256,92 @@ type resource Curve {
     }
 
     public const fn float64 last() { return this.value; }
+}
+
+// The curves of one thing they change, one a parameter.
+type resource Curves {
+    DynamicArray<Curve, AudioMemory> list;
+    int64 changes = 0;      // how often one was set or taken out
+
+    // Drawn from `memory` at the first set.
+    public ctor make(AudioMemory memory) { this.list = DynamicArray::<Curve, AudioMemory>.withAllocator(allocator: memory); }
+
+    public const fn isize count() { return this.list.length(); }
+
+    public fn ref Curve at(isize index) { return this.list[index]; }
+
+    // Room for `parameter`'s curve, one it has or one more: `OutOfMemory` with none in `memory`, changing nothing.
+    public unsafe fn Result<Unit, AudioError> roomFor(int64 parameter, AudioMemory memory) {
+        isize i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].parameter() == parameter) { return Result::Ok(value: Unit::Unit); }
+            i = i + 1;
+        }
+        return roomForOne(list: this.list, memory: memory);
+    }
+
+    // `curve` in place of its parameter's one before, which has room, an empty one taking that out alone.
+    public fn void set(Curve curve) {
+        this.changes = this.changes + 1;
+        isize i = 0;
+        while (i < this.list.length()) {
+            if (this.list[i].parameter() == curve.parameter()) {
+                Curve old = this.list.remove(index: i);
+            } else {
+                i = i + 1;
+            }
+        }
+        if (curve.isEmpty()) {
+            Curve none = give curve;
+        } else {
+            this.list.add(item: give curve);
+        }
+    }
+
+    public const fn int64 changed() { return this.changes; }
+
+    // How often an update found a parameter of theirs moved, all told: with none set or taken out, it says whether any
+    // did.
+    public const fn int64 moved() {
+        int64 n = 0;
+        isize i = 0;
+        while (i < this.list.length()) {
+            n = n + this.list[i].moved();
+            i = i + 1;
+        }
+        return n;
+    }
+
+    // What they come to together for a voice at `frame` of a clock of `rate` Hz, each at the voice's own value of its
+    // parameter in `own`, else at its emitter's in `there`, else at the mixer's.
+    public const fn Sum sumFor(const ref OwnValues own, const ref OwnValues there, int64 frame, float64 rate) {
+        Sum all = Sum.make();
+        isize i = 0;
+        while (i < this.list.length()) {
+            int64 id = this.list[i].parameter();
+            Optional<OwnValue> found = own.valueOf(parameter: id);
+            if (found.isNone()) { found = there.valueOf(parameter: id); }
+            float64 v = this.list[i].now();
+            match (found) {
+                case Some(value: o): {
+                    v = o.at(frame: frame, rate: rate);
+                    if (v != o.line.to) { all.moves = true; }
+                }
+                case None: {}
+            };
+            all.value = all.value + this.list[i].at(v: v);
+            i = i + 1;
+        }
+        return all;
+    }
+}
+
+// What curves come to together, and whether a value of an emitter's or a voice's one of them reads is on its way still.
+type value Sum {
+    public float64 value = 0;
+    public bool moves = false;
+
+    public ctor make() {}
 }
 
 type resource Parameters {

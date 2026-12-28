@@ -11,12 +11,16 @@
 //   `update()` moves each of its voices there, gliding over its smoothing time (decision 110): 10 ms by default, as a
 //   bus's level does (decision 109), so an emitter moved each frame never steps its voices' pan or distance. A
 //   smoothing time of 0 steps, for a jump; one set applies from its next move.
+// - **It may hold a game parameter's value of its own** (decision 133, `audio::sound::GameParameter`), which the curves
+//   of every voice playing at it read in place of the mixer's: `setParameter(parameter:, value:)`, an enemy's own
+//   speed. The first set is there at once and one after it moves there at the parameter's speeds;
+//   `clearParameter(parameter:)` has its voices read the mixer's again.
 // - **A refusal changes nothing:** a position not finite, or a smoothing time below 0, not finite, or past what the
 //   graph counts in frames, `Range`; every emitter the mixer declared held, `TooManyEmitters`; and no room in the
 //   mixer's memory, `OutOfMemory`.
 
-import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
-         audio::mix::finite, audio::mix::countable, SoundMixer, std::memory::Shared };
+import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::ParameterState,
+         audio::mix::finite, audio::mix::countable, SoundMixer, GameParameter, std::memory::Shared };
 
 export { Emitter, EmitterOptions };
 
@@ -63,6 +67,19 @@ type resource EmitterState {
 
     public fn void smoothingSet(float32 smoothingTime) { this.place.smoothingSet(smoothingTime: smoothingTime); }
 
+    // `parameter`'s value here set to `value` from the frame its mixer is at (`OwnValues.set`).
+    public unsafe fn Result<Unit, AudioError> valueSet(Shared<ParameterState, AudioMemory> parameter, float32 value) {
+        return this.place.values().set(parameter: parameter, value: value, frame: this.mixer.frame(),
+                                       rate: cast<float64>(this.mixer.sampleRate()), memory: this.mixer.memory());
+    }
+
+    public fn void valueCleared(int64 parameter) { this.place.values().clear(parameter: parameter); }
+
+    public fn Optional<float32> valueOf(int64 parameter) { return this.place.values().askedOf(parameter: parameter); }
+
+    // Where its mixer's state is.
+    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+
     ~EmitterState() { this.mixer.giveEmitter(); }
 }
 
@@ -85,7 +102,7 @@ type resource Emitter implements Copyable<This>(bare: give) {
         AudioMemory memory = shared.memory();
         Optional<Shared<EmitterPlace, AudioMemory>> placed =
             try new(allocator: memory) EmitterPlace.make(x: options.positionX, y: options.positionY, z: options.positionZ,
-                                                         smoothingTime: options.smoothingTime);
+                                                         smoothingTime: options.smoothingTime, memory: memory);
         Shared<EmitterPlace, AudioMemory> place = match (give placed) {
             case Some(value: p): give p;
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
@@ -125,6 +142,39 @@ type resource Emitter implements Copyable<This>(bare: give) {
         if (!countable(seconds: smoothingTime, rate: this.state.sampleRate())) { return Result::Err(error: AudioError::Range); }
         this.state.smoothingSet(smoothingTime: smoothingTime);
         return Result::Ok(value: Unit::Unit);
+    }
+
+    // Sets its own value of `parameter` (decision 133), one past its range the end it is past, which the curves of
+    // every voice playing at it read in place of the mixer's from the next update on, but one that holds its own: there
+    // at once where it held none, and moving there at the parameter's speeds from the one it held. `Range` for one not
+    // finite, `InvalidAccess` for a parameter of another mixer, `OutOfMemory` with no room in the mixer's memory; and
+    // then nothing changes.
+    public unsafe fn Result<Unit, AudioError> setParameter(ref GameParameter parameter, float32 value) {
+        Result<Shared<ParameterState, AudioMemory>, AudioError> r =
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: value);
+        Shared<ParameterState, AudioMemory> read = match (give r) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return this.state.valueSet(parameter: give read, value: value);
+    }
+
+    // Takes its own value of `parameter` out, so its voices read the mixer's from the next update on. `InvalidAccess`
+    // for a parameter of another mixer, and nothing for one it holds no value of.
+    public unsafe fn Result<Unit, AudioError> clearParameter(ref GameParameter parameter) {
+        Result<Shared<ParameterState, AudioMemory>, AudioError> r =
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: 0);
+        return match (r) {
+            case Ok(value: x): { this.state.valueCleared(parameter: x.id()); return Result::Ok(value: Unit::Unit); }
+            case Err(error: e): Result::Err(error: e);
+        };
+    }
+
+    // Its own value of `parameter` as last set, or none.
+    public unsafe fn Optional<float32> parameterValue(ref GameParameter parameter) {
+        Result<Shared<ParameterState, AudioMemory>, AudioError> r =
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), value: 0);
+        return match (r) { case Ok(value: x): this.state.valueOf(parameter: x.id()); case Err(error: e): Optional::None; };
     }
 
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.

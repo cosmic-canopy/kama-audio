@@ -355,7 +355,9 @@ kyoten's fps example (KYR-65).
        - **6d2. a sound's level and pitch, and an emitter's and a voice's values:** `Sound.setGainCurve` and
          `setPitchCurve`, each voice read at its own value, else its emitter's, else the mixer's, from its first frame,
          and a virtual voice's clock at the pitch it would have; `Emitter.setParameter` and `Mixer.setParameter`, each
-         with a `clearParameter` (decision 133, *What 6d2's layout settles*).
+         with a `clearParameter` (decision 133, *What 6d2's layout settles*). *Built 2026-12-27 (SPEC.md § Game
+         parameters). With it a voice given the node of one that ended inside its fade in no longer goes on with that
+         fade, a defect since step 3.*
        - **6d3. an effect's parameter:** a curve on any `AudioParam` of the mixer's context, in the parameter's own
          unit.
        - **6d4. kinds and records:** whole numbers, labels, and a sound's curves and a parameter as data.

@@ -16,10 +16,10 @@
 //   program's frame does. What a level's curves come to (`Parameters`) is one more dB of its sum, the same at each of
 //   those frames: when it moves, the level's way is sent again, gliding there first.
 
-import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, Curve, std::memory::Shared, std::memory::Weak,
+import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, Curve, Curves, std::memory::Shared, std::memory::Weak,
          std::memory::AllocError, std::collections::DynamicArray, std::math::pow };
 
-export { MixLevel, SnapshotState, Snapshots, roomForOne };
+export { MixLevel, SnapshotState, Snapshots, roomForOne, gainIn };
 
 // A gain node's second parameter, its snapshots' and its curves' change.
 comptime int32 CHANGE = 1;
@@ -56,7 +56,7 @@ unsafe fn Result<Unit, AudioError> roomForOne<T>(ref DynamicArray<T, AudioMemory
 type resource MixLevel {
     NodeHold node;
     int64 madeIn = 0;         // the mixer's update its bus or its send was made before
-    DynamicArray<Curve, AudioMemory> curves;   // what drives it, one a parameter
+    Curves curves;            // what drives it
     bool listed = false;      // whether the mixer lists it among those curves drive
     bool pending = false;     // whether they moved it since it was sent
     int64 reads = 0;          // how many of them the last update that visited it read
@@ -78,7 +78,7 @@ type resource MixLevel {
     public ctor make(NodeHold node, int64 update, AudioMemory memory) {
         this.node = give node;
         this.madeIn = update;
-        this.curves = DynamicArray::<Curve, AudioMemory>.withAllocator(allocator: memory);
+        this.curves = Curves.make(memory: memory);
     }
 
     // What names it among a snapshot's changes: its node's id, no other level's.
@@ -91,31 +91,14 @@ type resource MixLevel {
 
     // Room for `parameter`'s curve, one it has or one more: `OutOfMemory` with none in `memory`, changing nothing.
     public unsafe fn Result<Unit, AudioError> roomForCurve(int64 parameter, AudioMemory memory) {
-        isize i = 0;
-        while (i < this.curves.length()) {
-            if (this.curves[i].parameter() == parameter) { return Result::Ok(value: Unit::Unit); }
-            i = i + 1;
-        }
-        return roomForOne(list: this.curves, memory: memory);
+        return this.curves.roomFor(parameter: parameter, memory: memory);
     }
 
     // `curve` in place of its parameter's one before, which has room, the mixer listing it from then on; an empty one
     // takes that out alone.
     public fn void setCurve(Curve curve) {
-        isize i = 0;
-        while (i < this.curves.length()) {
-            if (this.curves[i].parameter() == curve.parameter()) {
-                Curve old = this.curves.remove(index: i);
-            } else {
-                i = i + 1;
-            }
-        }
-        if (curve.isEmpty()) {
-            Curve none = give curve;
-        } else {
-            this.curves.add(item: give curve);
-            this.listed = true;
-        }
+        if (!curve.isEmpty()) { this.listed = true; }
+        this.curves.set(curve: give curve);
     }
 
     public const fn bool isDriven() { return this.listed; }
@@ -125,9 +108,9 @@ type resource MixLevel {
         this.reads = 0;
         float64 to = 0;
         isize i = 0;
-        while (i < this.curves.length()) {
-            if (this.curves[i].read()) { this.reads = this.reads + 1; }
-            to = to + this.curves[i].last();
+        while (i < this.curves.count()) {
+            if (this.curves.at(index: i).read()) { this.reads = this.reads + 1; }
+            to = to + this.curves.at(index: i).last();
             i = i + 1;
         }
         if (to == this.driven) { return false; }
@@ -142,7 +125,7 @@ type resource MixLevel {
 
     // Whether no curve drives it and its way back is sent, so the mixer need not list it: it does not from then on.
     public fn bool undriven() {
-        if (this.curves.length() > 0 || this.pending || this.owed) { return false; }
+        if (this.curves.count() > 0 || this.pending || this.owed) { return false; }
         this.listed = false;
         return true;
     }

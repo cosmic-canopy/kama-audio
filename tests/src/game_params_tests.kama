@@ -523,6 +523,11 @@ unsafe fn string setInPlaceOfItsLast() {
     Optional<GameParameter> rq = paramFrom(r: GameParameter.make(mixer: m, options: paramOf(lo: 0, hi: 1, at: 1, up: 0, down: 0)), why: why, what: "the second");
     GameParameter q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
     DynamicArray<CurvePoint> none = DynamicArray::<CurvePoint>.empty();
+    // One a snapshot names, given no points, is driven all the same once it has a curve.
+    Fades f = Fades.make(fadeIn: 0, fadeOut: 0, hold: 0);
+    Optional<Snapshot> rn = snapshotFrom(r: Snapshot.make(mixer: m, options: f.options()), why: why, what: "the snapshot");
+    Snapshot down = match (give rn) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: down.setBus(bus: music, decibels: -20), what: "the snapshot's change");
     curves(why: why, bus: music, by: p, points: none, what: "no curve");
     Optional<Sound> rs = musicOn(mixer: m, bus: music, why: why);
     Sound tune = match (give rs) { case Some(value: x): give x; case None: { return why; } };

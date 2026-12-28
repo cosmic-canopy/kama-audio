@@ -5,6 +5,21 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A sound's level and pitch by a game parameter, and a parameter's value of an emitter's or a voice's own (AUD-30's
+  second part, step 6d's second part, decision 133, 2026-12-27): `Sound.setGainCurve` and `Sound.setPitchCurve`;
+  `Emitter.setParameter`, `clearParameter` and `parameterValue`; and the same three of `Mixer`, for a voice, new.
+  - Every voice of a sound follows its curves from its first frame, its level in dB and its pitch in cents: an engine's
+    pitch by its speed. A voice reads its own value of the parameter, else its emitter's, else the mixer's, so each car
+    has its own speed.
+  - Its level and pitch glide over 10 ms, its loudness and a virtual voice's place are worked with them, and `gain()`
+    stays as made.
+  - Fixed: a voice given the node of one that ended inside its fade in, back from virtual, went on with that fade: it
+    began at the level the last had reached and rose to its own. It is at its own from its first frame.
+  - Held by twenty-three `voice-params` cases, forty voices at random to the bit as wired by hand among them, and the
+    golden `voice-params`.
+  - Its costs: about 41 bytes of the mixer's memory for each voice it may keep, 21,056 of sfx's at 512 and 21,440 on
+    wasm32; and 1,965 B of web code after brotli on sfx's page build and 2,290 isolated, the loop's none.
+
 - Game parameters, and a bus's and a send's level by one (AUD-30's second part, step 6d's first part, decision 133,
   2026-12-27): `GameParameter`, `GameParameterOptions`, `CurvePoint`, `Bus.setGainCurve` and `Send.setLevelCurve`, new.
   - A `GameParameter` is a value a game sets, an engine's speed or a player's health, within the range its options say.

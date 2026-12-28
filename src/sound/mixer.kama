@@ -89,11 +89,12 @@ import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::
          audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
          audio::MeterOptions,
          audio::AudioListener, audio::distanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
-         audio::mix::UNWIRED, audio::mix::GONE, audio::mix::SnapshotState, audio::mix::Snapshots,
+         audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::OwnValues,
+         audio::mix::Sum, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
          audio::mix::finite, audio::mix::countable, audio::mix::inRange, audio::rt::SlotTable, audio::rt::CapacityError,
          audio::rt::slotOf, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
-         Bus, BusOptions, Emitter,
-         std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::math::pow, std::math::log10,
+         Bus, BusOptions, Emitter, GameParameter,
+         std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::collections::DynamicArray, std::memory::replace, std::math::pow, std::math::log10,
          std::math::sqrt, std::math::floor, std::math::fmod, std::random::Rng };
 
 export { Mixer, MixerOptions, Refusal, Voice, gainOf, decibelsOf };
@@ -174,6 +175,11 @@ fn bool moved(AudioParam param, float32 to, float32 glide) {
     return match (r) { case Ok(value: u): true; case Err(error: e): false; };
 }
 
+// Sets `param` to `to` at once, cutting with `moves` what it was last set to do over a time.
+fn Result<Unit, AudioError> landed(AudioParam param, float32 to, bool moves) {
+    return moves ? param.linearRampToValue(value: to, duration: 0) : param.setValue(value: to);
+}
+
 // The error a call answered, or none.
 fn Optional<AudioError> failed(Result<Unit, AudioError> r) {
     return match (r) { case Ok(value: u): Optional::None; case Err(error: e): Optional::Some(value: e); };
@@ -201,6 +207,35 @@ comptime float32 REAL_MARGIN = 1.4125375;
 // The least a voice is weighed at to be real (decisions 116 and 126): -57 dB, 10^(-57/20). A real voice, weighed 3 dB
 // louder, so stays real down to -60 dB, 0.001, and a virtual one comes back only above -57 dB.
 comptime float32 REAL_FROM = 0.0014125375;
+
+// The seconds a voice's level and pitch glide over as its curves move them: the package's one declick length (decision
+// 109).
+comptime float64 GLIDE = 0.01;
+
+// The most cents a voice is detuned by once curves drive it, either way: Web Audio's own range, 128 octaves.
+comptime float64 MOST_CENTS = 153600;
+
+// A playhead's move a frame of a context of `contextRate`, in frames of a buffer of `rate`, detuned by `detune` cents,
+// as the engine's (its `stepOf`) at a playback rate of 1: 2 to the detune over 1,200, times the buffer's rate over the
+// context's, clamped to 1,024.
+fn float64 stepAt(float32 detune, float64 rate, float64 contextRate) {
+    float64 step = pow(x: 2, y: cast<float64>(detune) / 1200) * rate / contextRate;
+    return step > 1024 ? 1024 : step;
+}
+
+// A voice's own level `own` with its curves at `decibels`, a finite float32.
+fn float32 levelAt(float32 own, float64 decibels) {
+    if (decibels == 0) { return own; }
+    float64 to = cast<float64>(own) * cast<float64>(gainIn(decibels: decibels));
+    return to < cast<float64>(MOST_FLOAT) ? cast<float32>(to) : MOST_FLOAT;
+}
+
+// A play's own `drawn` cents with its curves at `cents`, within `MOST_CENTS` either way.
+fn float32 detuneAt(float32 drawn, float64 cents) {
+    if (cents == 0) { return drawn; }
+    float64 to = cast<float64>(drawn) + cents;
+    return cast<float32>(to > MOST_CENTS ? MOST_CENTS : (to < -MOST_CENTS ? -MOST_CENTS : to));
+}
 
 // A time in seconds as a position in frames at `rate`, as the engine reads a time (its `positionAt`): the frame a time
 // made from a frame names exactly, and otherwise the time times the rate.
@@ -244,6 +279,8 @@ type resource Seat {
     bool busy = false;             // started, and no update has read its end
     float32 level = 1;             // its gain as last set
     float32 detune = 0;            // its detune as last set
+    bool levelMoves = false;       // whether either was last set to be reached over a time, which its next voice cuts
+    bool detuneMoves = false;      // while it is on its way
     float32 blend = 0;             // its 2D-to-3D level as last set
     DistanceModelType model = DistanceModelType::Inverse;   // its distance settings as last set
     float64 refDistance = 1;
@@ -325,23 +362,32 @@ type resource Seat {
     // taken before it stays set, the node at rest.
     public fn Result<Unit, AudioError> prepare(ref AudioBuffer buffer, Setting ask, float64 fadeIn) {
         Optional<AudioError> why = failed(r: this.node.setBuffer(buffer: copy buffer));
+        this.settleGlides();
         if (why.isNone() && fadeIn > 0) {
             AudioParam p = this.node.gain();
             why = failed(r: p.setValue(value: 0));
             if (why.isNone()) {
                 this.level = 0;
+                this.levelMoves = false;
                 why = failed(r: p.linearRampToValue(value: ask.level, duration: fadeIn));
             }
-            if (why.isNone()) { this.level = ask.level; }
-        } else if (why.isNone() && ask.level != this.level) {
-            AudioParam p = this.node.gain();
-            why = failed(r: p.setValue(value: ask.level));
-            if (why.isNone()) { this.level = ask.level; }
+            if (why.isNone()) {
+                this.level = ask.level;
+                this.levelMoves = true;
+            }
+        } else if (why.isNone() && (ask.level != this.level || this.levelMoves)) {
+            why = failed(r: landed(param: this.node.gain(), to: ask.level, moves: this.levelMoves));
+            if (why.isNone()) {
+                this.level = ask.level;
+                this.levelMoves = false;
+            }
         }
-        if (why.isNone() && ask.detune != this.detune) {
-            AudioParam p = this.node.detune();
-            why = failed(r: p.setValue(value: ask.detune));
-            if (why.isNone()) { this.detune = ask.detune; }
+        if (why.isNone() && (ask.detune != this.detune || this.detuneMoves)) {
+            why = failed(r: landed(param: this.node.detune(), to: ask.detune, moves: this.detuneMoves));
+            if (why.isNone()) {
+                this.detune = ask.detune;
+                this.detuneMoves = false;
+            }
         }
         if (why.isNone() && ask.loopStart != this.node.loopStart()) { why = failed(r: this.node.setLoopStart(loopStart: ask.loopStart)); }
         if (why.isNone() && ask.loopEnd != this.node.loopEnd()) { why = failed(r: this.node.setLoopEnd(loopEnd: ask.loopEnd)); }
@@ -383,6 +429,38 @@ type resource Seat {
         }
         return answered(why: why);
     }
+
+    // Whether its level or its detune is on its way still, as the last update read it: one there is left as it was set.
+    fn void settleGlides() {
+        if (this.levelMoves) {
+            AudioParam p = this.node.gain();
+            this.levelMoves = p.value() != this.level;
+        }
+        if (this.detuneMoves) {
+            AudioParam p = this.node.detune();
+            this.detuneMoves = p.value() != this.detune;
+        }
+    }
+
+    // Its voice's curves moved it (decision 133): its level to `level` over `over` seconds and its detune to `detune`
+    // over `GLIDE`, each where it differs, straight from where it has reached. One the graph refuses is sent at the
+    // next update.
+    public fn void turnTo(float32 level, float32 detune, float64 over) {
+        if (level != this.level) {
+            AudioParam p = this.node.gain();
+            if (failed(r: p.linearRampToValue(value: level, duration: over)).isNone()) {
+                this.level = level;
+                this.levelMoves = true;
+            }
+        }
+        if (detune != this.detune) {
+            AudioParam p = this.node.detune();
+            if (failed(r: p.linearRampToValue(value: detune, duration: GLIDE)).isNone()) {
+                this.detune = detune;
+                this.detuneMoves = true;
+            }
+        }
+    }
 }
 
 // What the mixer holds of a voice: its sound and its bus, which a voice keeps while it plays, and its variation's
@@ -403,7 +481,13 @@ type resource VoiceRow {
     Bus out;
     int64 voice = 0;
     int64 order = 0;        // the mixer's count of plays at its play: a lower one is older
-    float32 heard = 0;      // its own level: its sound's gain at its drawn volume, which its buses' weigh (loudness)
+    float32 heard = 0;      // its own level: its sound's gain at its drawn volume, which its curves change (`drive`)
+    float32 drawn = 0;      // its own pitch, in cents, which they change too
+    int32 valuesAt = -1;    // where the mixer lists its own values of the game parameters (decision 133), -1 for none
+    int64 curvesAt = 0;     // how often its sound's curves were set, and what they read moved, when it last read them
+    int64 movesAt = -1;
+    int64 fadesTo = 0;      // the frame it is faded in at, come back from virtual
+    bool moving = false;    // whether a value of its own or its emitter's, as its curves last read it, was on its way still
     bool begun = false;     // whether a playback of it was ever started
     bool paused = false;    // whether a pause was the last of its pause and its resume taken (decision 113)
     float64 rate = 1;       // its buffer's rate, and its length in its frames
@@ -442,12 +526,9 @@ type resource VoiceRow {
         set.rolloffFactor = sound.rolloffFactor();
         set.bus = bus.serialFor(key: MixerKey.mint());
         this.ask = set;
-        // Its playhead's step a frame as the engine's (its `stepOf`), at a playback rate of 1: 2 to the detune over
-        // 1,200, times its buffer's rate over the context's, clamped to 1,024.
-        float64 r = cast<float64>(buffer.sampleRate());
-        float64 step = pow(x: 2, y: cast<float64>(detune) / 1200) * r / cast<float64>(contextRate);
-        this.step = step > 1024 ? 1024 : step;
-        this.rate = r;
+        this.rate = cast<float64>(buffer.sampleRate());
+        this.step = stepAt(detune: detune, rate: this.rate, contextRate: cast<float64>(contextRate));
+        this.drawn = detune;
         this.frames = cast<float64>(buffer.length());
         this.clockFrame = frame;
         this.buffer = give buffer;
@@ -486,8 +567,57 @@ type resource VoiceRow {
     // Whether it is real: on a voice node.
     public const fn bool real() { return this.node.isSome(); }
 
-    // It takes the voice node `node`, the mixer's `seat`th, set to `set`.
-    public fn void sit(isize seat, ref VoiceNode node, Setting set) {
+    // An update, or its play, at `frame` of a context of `rate` Hz reads its sound's curves (decision 133), where one
+    // was set or a value one of them reads moved, its own, its emitter's or the mixer's: the level and the pitch its
+    // node is set to are its own with what they come to, and its clock moves on from there at that pitch. `own` is its
+    // own values, or none.
+    public fn void drive(const ref OwnValues own, int64 frame, float64 rate) {
+        int64 sets = this.sound.curvesSet(key: MixerKey.mint());
+        if (sets == 0) { return; }
+        int64 moves = this.sound.curvesMoved(key: MixerKey.mint()) + own.changed()
+            + match (this.at) { case Some(value: p): p.values().changed(); case None: 0; };
+        if (sets == this.curvesAt && moves == this.movesAt && !this.moving) { return; }
+        this.curvesAt = sets;
+        this.movesAt = moves;
+        Sum level = match (this.at) {
+            case Some(value: p): this.sound.levelFor(key: MixerKey.mint(), own: own, there: p.values(), frame: frame, rate: rate);
+            case None: this.sound.levelFor(key: MixerKey.mint(), own: own, there: own, frame: frame, rate: rate);
+        };
+        Sum pitch = match (this.at) {
+            case Some(value: p): this.sound.pitchFor(key: MixerKey.mint(), own: own, there: p.values(), frame: frame, rate: rate);
+            case None: this.sound.pitchFor(key: MixerKey.mint(), own: own, there: own, frame: frame, rate: rate);
+        };
+        this.moving = level.moves || pitch.moves;
+        this.ask.level = levelAt(own: this.heard, decibels: level.value);
+        float32 cents = detuneAt(drawn: this.drawn, cents: pitch.value);
+        if (cents == this.ask.detune) { return; }
+        this.ask.detune = cents;
+        this.clockPos = this.clockAt(frame: frame);
+        this.clockFrame = frame;
+        this.step = stepAt(detune: cents, rate: this.rate, contextRate: rate);
+    }
+
+    // Whether a curve of its sound was ever set, so its node may be off what it is set to.
+    public const fn bool isDriven() { return this.sound.curvesSet(key: MixerKey.mint()) > 0; }
+
+    public const fn float32 level() { return this.ask.level; }
+
+    public const fn float32 detune() { return this.ask.detune; }
+
+    // The seconds its level glides over at `frame` of a context of `rate` Hz: what is left of its fade in, or `GLIDE`.
+    public const fn float64 glideAt(int64 frame, float64 rate) {
+        float64 left = cast<float64>(this.fadesTo - frame) / rate;
+        return left > GLIDE ? left : GLIDE;
+    }
+
+    // Where the mixer lists its own values of the game parameters, -1 for none.
+    public const fn isize valuesPlace() { return cast<isize>(this.valuesAt); }
+
+    public fn void valuesTo(isize place) { this.valuesAt = cast<int32>(place); }
+
+    // It takes the voice node `node`, the mixer's `seat`th, set to `set`, faded in at the frame `fadesTo`.
+    public fn void sit(isize seat, ref VoiceNode node, Setting set, int64 fadesTo) {
+        this.fadesTo = fadesTo;
         this.seat = seat;
         this.node = Optional::Some(value: copy node);
         this.atX = set.x;
@@ -740,13 +870,13 @@ type resource VoiceRow {
         };
     }
 
-    // How loud it is heard with the listener at `lx`, `ly`, `lz` (decision 103): its own level times its bus's weight,
+    // How loud it is heard with the listener at `lx`, `ly`, `lz` (decision 103): its level times its bus's weight,
     // the sum of every path from it to the destination, its parents' and its sends' (as amended on 2026-12-26), as last
     // set, and placed, times the gain its sound's distance settings give at its distance (decision 110), read at each
     // call so a change since its play counts; paused, 0 (decision 113).
     public fn float32 loudness(float32 lx, float32 ly, float32 lz) {
         if (this.paused) { return 0; }
-        float32 own = this.heard * this.out.heard(key: MixerKey.mint());
+        float32 own = this.ask.level * this.out.heard(key: MixerKey.mint());
         if (!this.ask.placed) { return own; }
         return heardAtDistance(sound: this.sound, heard: own, distance: this.distanceFrom(lx: lx, ly: ly, lz: lz));
     }
@@ -956,6 +1086,22 @@ type resource Listed {
     }
 }
 
+// The values of its mixer's game parameters one voice holds of its own (decision 133), in the mixer's list of those
+// that hold any: most hold none, and a virtual voice's row stays small.
+type resource VoiceValues {
+    isize slot = 0;
+    OwnValues held;
+
+    public ctor make(isize slot, AudioMemory memory) {
+        this.slot = slot;
+        this.held = OwnValues.make(memory: memory);
+    }
+
+    public const fn isize voiceSlot() { return this.slot; }
+
+    public fn ref OwnValues values() { return this.held; }
+}
+
 type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     friend audiotests::mixerWorkedIn[worked];
     friend audiotests::mixerListsBrokenIn[listsBroken];
@@ -975,6 +1121,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     isize waitCount = 0;                               // of those, the chosen on no voice node, at the front once ranked
     int64 plays = 0;                                   // the plays taken: each voice's order
     Rng picks;                                         // what every play's random picks draw from, in play order
+    DynamicArray<VoiceValues, AudioMemory> ownValues;  // the voices' own values of its game parameters, for those that hold
+                                                       // any (decision 133), and none, for the rest
+    OwnValues noValues;
     Snapshots snapshots;                               // its snapshots, each until dropped and faded out (decision 133)
     InlineArray<float32>#(9) heardFrom = [0; (9)];     // the listener as last set: position, forward and up (decision 110)
     InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
@@ -1096,6 +1245,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.busy = give busy;
         this.ranks = give ranks;
         this.picks = streamOf(seed: options.seed);
+        this.ownValues = DynamicArray::<VoiceValues, AudioMemory>.withAllocator(allocator: options.memory);
+        this.noValues = OwnValues.make(memory: options.memory);
         this.snapshots = Snapshots.make(memory: options.memory);
         // Its record of the listener starts where the context's is.
         isize i = 0;
@@ -1261,6 +1412,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         float32 lx = this.heardFrom[0];
         float32 ly = this.heardFrom[1];
         float32 lz = this.heardFrom[2];
+        float64 rate = cast<float64>(this.held.sampleRate());
         this.rankCount = 0;
         this.waitCount = 0;
         isize kept = 0;
@@ -1271,6 +1423,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             bool eligible = false;
             match (this.voices[slot]) {
                 case Some(value: v): {
+                    isize at = v.valuesPlace();
+                    if (at < 0) {
+                        v.drive(own: this.noValues, frame: now, rate: rate);
+                    } else {
+                        v.drive(own: this.ownValues[at].values(), frame: now, rate: rate);
+                    }
                     bool real = v.real();
                     float32 h = v.loudness(lx: lx, ly: ly, lz: lz);
                     float32 figure = real ? h * REAL_MARGIN : h;
@@ -1311,7 +1469,6 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             c = c + 1;
         }
         this.waitCount = w;
-        float32 rate = this.held.sampleRate();
         isize j = 0;
         while (j < this.live.count()) {
             this.workedCount = this.workedCount + 1;
@@ -1344,7 +1501,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             } else {
                 if (goes) {
                     int64 fade = match (this.voices[slot]) {
-                        case Some(value: v): match (frameAt(time: cast<float64>(v.fadeSeconds()), sampleRate: rate)) {
+                        case Some(value: v): match (frameAt(time: cast<float64>(v.fadeSeconds()), sampleRate: this.held.sampleRate())) {
                             case Some(value: f): f;
                             case None: 0;
                         };
@@ -1362,10 +1519,34 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                             case None: {}
                         };
                     }
+                } else {
+                    this.turnSeat(slot: slot, frame: now, rate: rate);
                 }
                 j = j + 1;
             }
         }
+    }
+
+    // The voice node of the voice in `slot`, one whose sound's curves were set, glided to the level and the pitch they
+    // have it at (decision 133), where it was last set to others.
+    private fn void turnSeat(isize slot, int64 frame, float64 rate) {
+        isize seat = -1;
+        float32 level = 0;
+        float32 detune = 0;
+        float64 over = 0;
+        match (this.voices[slot]) {
+            case Some(value: v): {
+                if (v.isDriven()) {
+                    seat = v.seatIndex();
+                    level = v.level();
+                    detune = v.detune();
+                    over = v.glideAt(frame: frame, rate: rate);
+                }
+            }
+            case None: {}
+        };
+        if (seat < 0) { return; }
+        match (this.seats[seat]) { case Some(value: s): s.turnTo(level: level, detune: detune, over: over); case None: {} };
     }
 
     // Whether the voice in `slot` was weighed less important than the one in `other` (decision 103): of a lower
@@ -1493,10 +1674,21 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         bool waits = match (kept) { case Some(value: f): f.waits(); case None: false; };
         this.freed[slot] = give kept;
         if (waits) { this.unread.join(item: slot); } else { this.unread.leave(item: slot); }
+        this.dropValues(slot: slot);
         Optional<VoiceRow> none = Optional::None;
         this.voices[slot] = give none;
         this.live.leave(item: slot);
         this.release(id: id);
+    }
+
+    // The own values of the voice in `slot` let go, the last listed taking their place.
+    private fn void dropValues(isize slot) {
+        isize at = match (this.voices[slot]) { case Some(value: v): v.valuesPlace(); case None: -1; };
+        if (at < 0) { return; }
+        VoiceValues last = this.ownValues.remove(index: this.ownValues.length() - 1);
+        if (at == this.ownValues.length()) { return; }
+        match (this.voices[last.voiceSlot()]) { case Some(value: v): v.valuesTo(place: at); case None: {} };
+        VoiceValues old = replace(place: this.ownValues[at], with: give last);
     }
 
     // The voice node a play into the bus of serial `bus` takes (decisions 119 and 121): of those free, the first wired
@@ -1532,6 +1724,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // connection, leaves the node at rest and free, for the caller to free the voice.
     private fn Result<bool, AudioError> seatVoice(isize slot, float64 fadeIn) {
         Setting ask = match (this.voices[slot]) { case Some(value: v): v.setting(); case None: Setting.make(); };
+        int64 fadesTo = this.frameNow() + match (frameAt(time: fadeIn, sampleRate: this.held.sampleRate())) { case Some(value: f): f; case None: 0; };
         isize index = this.freeSeat(bus: ask.bus);
         if (index < 0) { return Result::Ok(value: false); }
         int64 into = this.sounds.wiredTo(node: index);
@@ -1582,7 +1775,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         match (give node) {
             case Some(value: n): {
                 match (this.voices[slot]) {
-                    case Some(value: v): v.sit(seat: index, node: n, set: ask);
+                    case Some(value: v): v.sit(seat: index, node: n, set: ask, fadesTo: fadesTo);
                     case None: {}
                 };
             }
@@ -1819,15 +2012,12 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     public unsafe fn Result<Voice, AudioError> playAt(ref Sound sound, ref Emitter emitter) {
         if (!emitter.madeBy(key: MixerKey.mint(), mixer: this.sounds.where())) { return Result::Err(error: AudioError::InvalidAccess); }
         Spot spot = Spot.make();
-        Optional<Shared<EmitterPlace, AudioMemory>> at = Optional::None;
-        if (sound.placed()) {
-            Shared<EmitterPlace, AudioMemory> place = emitter.placeFor(key: MixerKey.mint());
-            spot.placed = true;
-            spot.x = place.x();
-            spot.y = place.y();
-            spot.z = place.z();
-            at = Optional::Some(value: give place);
-        }
+        Shared<EmitterPlace, AudioMemory> place = emitter.placeFor(key: MixerKey.mint());
+        spot.placed = sound.placed();
+        spot.x = place.x();
+        spot.y = place.y();
+        spot.z = place.z();
+        Optional<Shared<EmitterPlace, AudioMemory>> at = Optional::Some(value: give place);
         return this.playFrom(sound: sound, spot: spot, at: give at);
     }
 
@@ -1864,23 +2054,19 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         float64 cents = this.spread(by: sound.randomPitch());
         float64 db = this.spread(by: sound.randomVolume());
         float32 level = cast<float32>(cast<float64>(sound.gain()) * pow(x: 10.0, y: db / 20.0));
-        // Heard through its sound's bus and each parent's, and placed, at its distance from the listener, each as last
-        // set, as a voice playing is (`loudness`).
+        // Heard as its sound's curves have it (decision 133), through its sound's bus and each parent's, and placed, at
+        // its distance from the listener, each as last set, as a voice playing is.
         Bus bus = sound.busFor(key: MixerKey.mint());
-        float32 heardAt = level * bus.heard(key: MixerKey.mint());
-        float64 distance = 0;
-        if (spot.placed) {
-            distance = distanceOf(x: spot.x, y: spot.y, z: spot.z, lx: this.heardFrom[0], ly: this.heardFrom[1],
-                                  lz: this.heardFrom[2]);
-            heardAt = heardAtDistance(sound: sound, heard: heardAt, distance: distance);
-        }
         int64 order = this.plays + 1;
-        int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: heardAt, distance: distance,
-                                      order: order);
-        if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
         VoiceRow row = VoiceRow.make(bus: bus, sound: sound, buffer: give buffer, order: order, detune: cast<float32>(cents),
                                      level: level, spot: spot, at: give at, frame: now,
                                      contextRate: this.held.sampleRate());
+        row.drive(own: this.noValues, frame: now, rate: cast<float64>(this.held.sampleRate()));
+        float32 heardAt = row.loudness(lx: this.heardFrom[0], ly: this.heardFrom[1], lz: this.heardFrom[2]);
+        float64 distance = row.distanceFrom(lx: this.heardFrom[0], ly: this.heardFrom[1], lz: this.heardFrom[2]);
+        int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: heardAt, distance: distance,
+                                      order: order);
+        if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
         if (victim > 0) {
             Result<Unit, AudioError> ended = this.end(id: victim);
             match (ended) {
@@ -1931,6 +2117,61 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Some(value: v): v.hold(paused: paused, frame: this.frameNow());
             case None: Result::Err(error: AudioError::VoiceGone);
         };
+    }
+
+    // Sets `voice`'s own value of `parameter` (decision 133), one past its range the end it is past, which its sound's
+    // curves read in place of its emitter's and the mixer's from the next update on: there at once where it held none,
+    // from its first frame when it has not started, and moving there at the parameter's speeds from the one it held.
+    // `VoiceGone` as `pause` says, `Range` for a value not finite, `InvalidAccess` for a parameter of another mixer,
+    // `OutOfMemory` with no room in the mixer's memory; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> setParameter(Voice voice, ref GameParameter parameter, float32 value) {
+        if (!this.playing(voice: voice)) { return Result::Err(error: AudioError::VoiceGone); }
+        Result<Shared<ParameterState, AudioMemory>, AudioError> r =
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.sounds.where(), value: value);
+        Shared<ParameterState, AudioMemory> read = match (give r) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        int64 now = this.frameNow();
+        float64 rate = cast<float64>(this.held.sampleRate());
+        AudioMemory memory = this.sounds.memory();
+        isize slot = cast<isize>(slotOf(id: voice.id));
+        isize at = match (this.voices[slot]) { case Some(value: v): v.valuesPlace(); case None: -1; };
+        if (at >= 0) { return this.ownValues[at].values().set(parameter: read, value: value, frame: now, rate: rate, memory: memory); }
+        VoiceValues first = VoiceValues.make(slot: slot, memory: memory);
+        match (first.values().set(parameter: read, value: value, frame: now, rate: rate, memory: memory)) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        match (roomForOne(list: this.ownValues, memory: memory)) {
+            case Ok(value: u): {}
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        match (this.voices[slot]) { case Some(value: v): v.valuesTo(place: this.ownValues.length()); case None: {} };
+        this.ownValues.add(item: give first);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Takes `voice`'s own value of `parameter` out, so its curves read its emitter's or the mixer's from the next
+    // update on: nothing for one it holds no value of. `VoiceGone`, then `InvalidAccess`, as `setParameter` says.
+    public unsafe fn Result<Unit, AudioError> clearParameter(Voice voice, ref GameParameter parameter) {
+        if (!this.playing(voice: voice)) { return Result::Err(error: AudioError::VoiceGone); }
+        Result<Shared<ParameterState, AudioMemory>, AudioError> r =
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.sounds.where(), value: 0);
+        int64 id = match (r) { case Ok(value: x): x.id(); case Err(error: e): { return Result::Err(error: e); } };
+        isize at = match (this.voices[cast<isize>(slotOf(id: voice.id))]) { case Some(value: v): v.valuesPlace(); case None: -1; };
+        if (at >= 0) { this.ownValues[at].values().clear(parameter: id); }
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // `voice`'s own value of `parameter` as last set, or none.
+    public unsafe fn Optional<float32> parameterValue(Voice voice, ref GameParameter parameter) {
+        if (!this.playing(voice: voice)) { return Optional::None; }
+        Result<Shared<ParameterState, AudioMemory>, AudioError> r =
+            parameter.stateFor(key: MixerKey.mint(), mixer: this.sounds.where(), value: 0);
+        int64 id = match (r) { case Ok(value: x): x.id(); case Err(error: e): { return Optional::None; } };
+        isize at = match (this.voices[cast<isize>(slotOf(id: voice.id))]) { case Some(value: v): v.valuesPlace(); case None: -1; };
+        return at < 0 ? Optional::None : this.ownValues[at].values().askedOf(parameter: id);
     }
 
     // Whether `voice` plays: false once it was freed, its id naming nothing.

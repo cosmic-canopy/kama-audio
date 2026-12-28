@@ -21,7 +21,7 @@
 // - **`MixerKey`** is what `SoundMixer`'s members ask for. This module is internal, so a program can name neither the
 //   key nor the state, as `audio::graph`'s `ContextKey` keeps a context's.
 
-import { audio::AudioMemory, Parameters, std::collections::FixedArray };
+import { audio::AudioMemory, Parameters, OwnValues, std::collections::FixedArray };
 
 export { MixerState, MixerKey, EmitterPlace, inRange, finite, countable, MOST_FLOAT, UNWIRED, GONE };
 
@@ -170,8 +170,10 @@ type resource EmitterPlace {
     float32 py = 0;
     float32 pz = 0;
     float32 glide = 0;
+    OwnValues own;         // its own values of its mixer's game parameters (decision 133)
 
-    public ctor make(float32 x, float32 y, float32 z, float32 smoothingTime) {
+    public ctor make(float32 x, float32 y, float32 z, float32 smoothingTime, AudioMemory memory) {
+        this.own = OwnValues.make(memory: memory);
         this.px = x;
         this.py = y;
         this.pz = z;
@@ -185,6 +187,9 @@ type resource EmitterPlace {
     public const fn float32 z() { return this.pz; }
 
     public const fn float32 smoothingTime() { return this.glide; }
+
+    // Its own values of its mixer's game parameters, which what plays at it reads in place of the mixer's.
+    public fn ref OwnValues values() { return this.own; }
 
     // It was set to `x`, `y` and `z`.
     public fn void moveTo(float32 x, float32 y, float32 z) {

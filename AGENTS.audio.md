@@ -1677,7 +1677,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **The tests' allocator fills a block at once** (`26fc4d4`): the native suite's running in debug is 36 s where
          it was about 400, a byte at a time through `UnsafePtr` before.
        - **A case that failed on a busy machine** (`0ee5588`): the two threads' case needs the program's side to read
-         twice while the device's thread renders, and that thread now waits halfway for the first.
+         twice while the device's thread renders, and that thread now waits halfway for the first. Its Linux and
+         Windows jobs are green (run 52214903835); macOS got no runner.
        - **Step 6d1 built, test-first: game parameters, and a bus's and a send's level by them** (SPEC.md § Game
          parameters): `audio::sound::GameParameter`, `Bus.setGainCurve` and `Send.setLevelCurve`.
          - *held by* twenty-one `game-params` cases, twenty red against a stub, each render within 3 parts in a million
@@ -1688,9 +1689,21 @@ natively. What it built is SPEC.md; how, session by session, follows.
            it glided there: a parameter's needed the same.
          - *its costs:* sfx's web code 2,369 B more on its page build and 2,353 isolated, the loop's none; sfx's mixer
            216 B more natively and 136 on wasm32.
+       - **Step 6d2 built, test-first: a sound's level and pitch by a game parameter, and an emitter's and a voice's own
+         value of one** (SPEC.md § Game parameters): `Sound.setGainCurve` and `setPitchCurve`, and `setParameter`,
+         `clearParameter` and `parameterValue` of `Emitter` and of `Mixer`, for a voice.
+         - *held by* twenty-three `voice-params` cases, a scene and the `voice-params` golden, forty voices at random to
+           the bit as wired by hand among them. 94 mutations, all caught; sixteen were missed at first, and one of those
+           showed code nothing needed.
+         - *a defect of step 3's found by reading and fixed:* a voice given the node of one that ended inside its fade
+           in went on with that fade.
+         - *the voices' own values are one list of the mixer's:* in each voice's row they took 64 B of every voice kept,
+           with a value or without.
+         - *its costs:* about 41 B of the mixer's memory for each voice it may keep, sfx's mixer 21,056 B more natively
+           and 21,440 on wasm32; sfx's web code 1,965 B more on its page build and 2,290 isolated, the loop's none.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d2, a
-            sound's curves and an emitter's and a voice's own values, then 6d3 and 6d4; 6e, built-in parameters, how an
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d3, a
+            curve on an effect's parameter, then 6d4; 6e, built-in parameters, how an
             emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking,
             Game parameters, Built-in parameters and Meters rows built.
 

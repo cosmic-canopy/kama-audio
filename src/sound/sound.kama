@@ -18,6 +18,9 @@
 //   own; played with no place, and an unplaced sound wherever it is played, is heard unplaced, as a play of no place is.
 // - **Its plays go to its bus** (decision 104): the master until `setBus(bus:)` names another of its mixer's, which every
 //   copy shares and later plays take, the voices playing keeping theirs.
+// - **Its level and its pitch may follow game parameters** (decision 133, `audio::sound::GameParameter`):
+//   `setGainCurve(parameter:, points:)` in dB and `setPitchCurve(parameter:, points:)` in cents, which every copy
+//   shares and every voice of it follows, those playing too, at its own value of the parameter where it holds one.
 // - **A play's pick** (decision 103) draws from its mixer's stream only where its rule has a choice, then its pitch and
 //   its volume, each only where it spreads. Where the sound is in its picks, its last variation and a shuffle's round,
 //   is kept only at a play taken, and every copy shares it.
@@ -30,7 +33,8 @@
 
 import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::MeterNode, audio::MeterOptions,
          audio::DistanceModelType, audio::mix::MixerState, audio::mix::SnapshotState,
-         audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
+         audio::mix::Curve, audio::mix::Curves, audio::mix::OwnValues,
+         audio::mix::Sum, GameParameter, CurvePoint, audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
          std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
          std::math::pow, SoundRecord, SoundAssets };
 
@@ -134,10 +138,14 @@ type resource SoundState {
     isize last = -1;                        // the variation its last play taken played, -1 before the first
     bool took = false;                      // whether a play of it was taken: its cooldown runs from the first (decision 127)
     int64 tookAt = 0;                       // the frame its last play taken was stamped at, on its mixer's clock
+    Curves levels;                          // its curves of game parameters, its level's in dB and its pitch's in cents
+    Curves pitches;                         // (decision 133)
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, Bus bus, FixedArray<Optional<Variation>, AudioMemory> held,
                      FixedArray<bool, AudioMemory> spent, SoundOptions options) {
         mixer.takeSound();
+        this.levels = Curves.make(memory: mixer.memory());
+        this.pitches = Curves.make(memory: mixer.memory());
         this.mixer = give mixer;
         this.out = give bus;
         this.held = give held;
@@ -193,6 +201,33 @@ type resource SoundState {
 
     // Its plays go to `bus` from the next on.
     public fn void route(Bus bus) { this.out = give bus; }
+
+    // `curve` drives its level, or its pitch with `pitch`, in place of its parameter's one before, an empty one taking
+    // that out: `OutOfMemory` with no room in its mixer's memory, changing nothing.
+    public unsafe fn Result<Unit, AudioError> drivenBy(Curve curve, bool pitch) {
+        if (!curve.isEmpty()) {
+            AudioMemory memory = this.mixer.memory();
+            Result<Unit, AudioError> room = pitch ? this.pitches.roomFor(parameter: curve.parameter(), memory: memory)
+                                                  : this.levels.roomFor(parameter: curve.parameter(), memory: memory);
+            match (room) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        }
+        if (pitch) { this.pitches.set(curve: give curve); } else { this.levels.set(curve: give curve); }
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // How often one of its curves was set or taken out, and how often a parameter of theirs was found moved.
+    public const fn int64 curvesSet() { return this.levels.changed() + this.pitches.changed(); }
+
+    public const fn int64 curvesMoved() { return this.levels.moved() + this.pitches.moved(); }
+
+    // What its level's curves come to in dB, and its pitch's in cents, for a voice (`Curves.sumFor`).
+    public const fn Sum levelFor(const ref OwnValues own, const ref OwnValues there, int64 frame, float64 rate) {
+        return this.levels.sumFor(own: own, there: there, frame: frame, rate: rate);
+    }
+
+    public const fn Sum pitchFor(const ref OwnValues own, const ref OwnValues there, int64 frame, float64 rate) {
+        return this.pitches.sumFor(own: own, there: there, frame: frame, rate: rate);
+    }
 
     // The variation the next play takes by its rule (decision 103). Sequential takes the next weighted above 0 after the
     // last, wrapping. The random rules draw from `rng` only where more than one variation is open: one draw in [0, 1)
@@ -448,6 +483,41 @@ type resource Sound implements Copyable<This>(bare: give) {
         if (!bus.madeBy(key: MixerKey.mint(), mixer: this.state.mixerAt())) { return Result::Err(error: AudioError::InvalidAccess); }
         this.state.route(bus: copy bus);
         return Result::Ok(value: Unit::Unit);
+    }
+
+    // Has `parameter` change the level of every voice of it by a curve in dB through `points` (decision 133), those
+    // playing and those played later, in place of the curve by it before, no points taking that out: each voice reads
+    // its own value of the parameter, else its emitter's, else the mixer's, from its first frame on, and glides over 10
+    // ms as that moves. `gain()` stays as made. `Bus.setGainCurve`'s refusals, and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> setGainCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
+        return this.drivenBy(parameter: parameter, points: points, pitch: false);
+    }
+
+    // Has `parameter` change the pitch of every voice of it so, by a curve in cents, added to a play's random pitch.
+    public unsafe fn Result<Unit, AudioError> setPitchCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
+        return this.drivenBy(parameter: parameter, points: points, pitch: true);
+    }
+
+    private unsafe fn Result<Unit, AudioError> drivenBy(ref GameParameter parameter, ConstView<CurvePoint> points, bool pitch) {
+        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points);
+        Curve curve = match (give made) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return this.state.drivenBy(curve: give curve, pitch: pitch);
+    }
+
+    // What a voice of it reads of its curves, each reached with a key only the package mints (`SoundState`).
+    public const fn int64 curvesSet(MixerKey key) { return this.state.curvesSet(); }
+
+    public const fn int64 curvesMoved(MixerKey key) { return this.state.curvesMoved(); }
+
+    public const fn Sum levelFor(MixerKey key, const ref OwnValues own, const ref OwnValues there, int64 frame, float64 rate) {
+        return this.state.levelFor(own: own, there: there, frame: frame, rate: rate);
+    }
+
+    public const fn Sum pitchFor(MixerKey key, const ref OwnValues own, const ref OwnValues there, int64 frame, float64 rate) {
+        return this.state.pitchFor(own: own, there: there, frame: frame, rate: rate);
     }
 
     // Whether `other` is a copy of this sound, sharing its state, reached with a key only the package mints: what a

@@ -36,7 +36,7 @@ const EXAMPLES = {
             '(tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.',
         builds: {
             page: "the page route, `--target WEB_PAGE`, at --release with --select PART=LOOP_PLAYER: its wasm, its JS and " +
-                "its worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=LOOP_NO_FILES`, which the page " +
+                "its worklet's instance (`--target AUDIO_WORKLET_INSTANCE`, which the page " +
                 "build packs among its files). The loop's headline (decision 96).",
             'page-no-wav': "the page route's build as `page` with AUDIO_WAV off (`--undefine AUDIO_WAV`), its buffer made " +
                 "from the file's samples by the example: the page build less the WAV decoder, so the two say what it adds " +
@@ -51,7 +51,7 @@ const EXAMPLES = {
             'sounds (tools/web-size.mjs). Each entry is a size the build had on the emcc it names, and why.',
         builds: {
             page: "the page route, `--target WEB_PAGE`, at --release with --select PART=SFX_PLAYER: its wasm, its JS and " +
-                "its worklet's instance (`--target AUDIO_WORKLET_INSTANCE --select FILES=SFX_NO_FILES`, which the page " +
+                "its worklet's instance (`--target AUDIO_WORKLET_INSTANCE`, which the page " +
                 "build packs among its files). The headline of the sound tier's rows (FEATURES.md).",
             isolated: "the isolated route, `--target WASM`, at --release with --select PART=SFX_PLAYER: its wasm and its " +
                 "JS, what a threaded program ships instead.",

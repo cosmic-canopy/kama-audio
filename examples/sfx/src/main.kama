@@ -26,9 +26,8 @@
 //   its master at the volume over 100, 100 by default, as the loop's player is (decision 97). It says the master's gain,
 //   read back from it, and holds nothing else: what the scene sounds like is the harness's to hold (src/play.kama,
 //   src/webplay.kama).
-// - Its files are named by group, none at the root: `FILES`'s default ships assets/, and the page route's worklet
-//   instance is built with none (`--select FILES=SFX_NO_FILES`), and with the player's part, which carries no golden
-//   (`--select PART=SFX_PLAYER`): a worklet cannot fetch a file (decision 95, KAUD-21).
+// - Every build ships assets/ but the page route's worklet instance, the player's part, which cannot fetch a file and
+//   which kama packs none into (decision 95).
 //
 // The player's build, `--select PART=SFX_PLAYER`, leaves the harness and its golden out and ships the seven sounds
 // and their records alone (src/player.kama). Each run's first two lines name the build and whether the harness is in, which the gate

@@ -3,8 +3,8 @@
 // points. It carries none of the program's page code, since emscripten's HTML5 library, which std::app brings, names
 // `document` as it loads, and a worklet has none: src/weblive.kama and src/webplay.kama are left out, and these are
 // their twins, so `main.kama` imports the same names in every build. Its `main` is the stub in main.kama, never run, so
-// none of these is linked into it. The gate builds the instance with none of the example's files (`--select
-// PART=SFX_PLAYER --select FILES=SFX_NO_FILES`, decision 95), which a worklet cannot fetch, where src/player.kama gives
+// none of these is linked into it. The gate builds the instance as the player's (`--select PART=SFX_PLAYER`),
+// with none of the example's files, which a worklet cannot fetch and kama leaves out (decision 95), where src/player.kama gives
 // `live`; the harness's instance, which `kama check` analyzes too, takes this one's.
 
 file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE);

@@ -635,18 +635,33 @@ for (const e of WebAssembly.Module.exports(m)) if (/^kamaaudio_far_/.test(e.name
         echo "ok   ($mode) carries none of the far side's entry points"
     fi
 }
-# A worklet's instance packs none of the program's files (decision 95, KAUD-21): a worklet has no fetch, and an instance
+# A worklet's instance packs none of the program's files (decision 95), which kama leaves out of a worklet build since
+# 0.9.1186 (its KR-528, KAUD-21 here), and this holds it to that: a worklet has no fetch, and an instance
 # carrying emscripten's data loader waits for its file at its start, which in a release build never comes, so its far
 # side is never made, without a word. The loader's mark is its run dependency, `datafile_<name>.data`, a string Closure
 # keeps, and the file it would fetch, written beside the instance.
 packsNone() {   # <instance> <what>
     if grep -aq 'datafile_' "$1" || [ -e "${1%.js}.data" ]; then
-        echo "FAIL $2 packs files a worklet cannot fetch (emscripten's data loader, datafile_), so its release build never starts (decision 95, KAUD-21)"
+        echo "FAIL $2 packs files a worklet cannot fetch (emscripten's data loader, datafile_), so its release build never starts (decision 95)"
         failed=1
         return 1
     fi
     echo "ok   $2 packs none of the program's files"
 }
+# Held to two crafted instances that would wait, since kama builds none: one naming the loader's run dependency, and one
+# with its data file beside it.
+crafted="$OUT/packs-crafted"
+rm -rf "$crafted" && mkdir -p "$crafted"
+echo 'addRunDependency("datafile_goldens.data");' > "$crafted/names.js"
+echo '' > "$crafted/beside.js" && echo '' > "$crafted/beside.data"
+echo '' > "$crafted/none.js"
+if (packsNone "$crafted/names.js" "crafted") > /dev/null || (packsNone "$crafted/beside.js" "crafted") > /dev/null \
+        || ! (packsNone "$crafted/none.js" "crafted") > /dev/null; then
+    echo "FAIL the check that an instance packs no file: it passed a crafted one that carries a loader, or refused one that carries none"
+    failed=1
+else
+    echo "ok   the check that an instance packs no file refuses two crafted ones that would wait, and passes one that would not"
+fi
 
 for mode in debug release; do
     step "tests, wasm, $mode, under node"
@@ -2377,9 +2392,8 @@ for route in isolated page; do
         if [ "$route" = page ]; then
             instance="$OUT/loop-instance-$mode/loop-worklet.js"
             rm -f "$instance" examples/loop/instance/loop-worklet.js
-            # The instance is the player's, with none of the loop's files (FILES=LOOP_NO_FILES), which a worklet cannot
-            # fetch: kama packs a build's files into its worklet build too (KAUD-21), so the example names them by group.
-            if ! "$KAMA" build examples/loop/kama.json $flag --select PART=LOOP_PLAYER --select FILES=LOOP_NO_FILES \
+            # The instance is the player's, with none of the loop's files, which a worklet cannot fetch and kama leaves out.
+            if ! "$KAMA" build examples/loop/kama.json $flag --select PART=LOOP_PLAYER \
                     --target AUDIO_WORKLET_INSTANCE -o "$instance" > "$OUT/build-loop-instance-$mode.log" 2>&1; then
                 tail -n 20 "$OUT/build-loop-instance-$mode.log"
                 echo "FAIL examples/loop, the page route's worklet instance, $mode: it did not build"
@@ -2645,7 +2659,7 @@ for route in isolated page; do
         if [ "$route" = page ]; then
             instance="$OUT/sfx-instance-$mode/sfx-worklet.js"
             rm -f "$instance" examples/sfx/instance/sfx-worklet.js
-            if ! "$KAMA" build examples/sfx/kama.json $flag --select PART=SFX_PLAYER --select FILES=SFX_NO_FILES \
+            if ! "$KAMA" build examples/sfx/kama.json $flag --select PART=SFX_PLAYER \
                     --target AUDIO_WORKLET_INSTANCE -o "$instance" > "$OUT/build-sfx-instance-$mode.log" 2>&1; then
                 tail -n 20 "$OUT/build-sfx-instance-$mode.log"
                 echo "FAIL examples/sfx, the page route's worklet instance, $mode: it did not build"

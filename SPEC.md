@@ -5983,8 +5983,8 @@ route by message describes. `kama run` serves such a build unisolated, as a page
   that cannot come.
 - **An instance that waits at its start is lost at once** (decision 95): the processor hands the factory
   `monitorRunDependencies`, and an instance that adds a run dependency waits on what a worklet cannot give it, as one
-  packing the program's files does (KAUD-21). The processor says so in the console and posts the open lost as 6, and
-  makes no far side if the factory settles after.
+  carrying a data loader for files it cannot fetch does. The processor says so in the console and posts the open lost as
+  6, and makes no far side if the factory settles after.
 - **The seam's page route** (`kama_audio_web_start_page`, `_page_post`, `_page_receive`): the device's block is its
   head alone, the control block and its events' ring, and the start's events, on the page's thread, end the start, fail
   it, place the first frame, or report the far side lost. The first gesture's unlock and the `error` listener are the
@@ -6021,13 +6021,11 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
   the page finds it; kama writes a header and caches beside it.
 - **`ALLOW_MEMORY_GROWTH`** lets the instance land a buffer larger than its first memory; `MAXIMUM_MEMORY` bounds it, and
   a buffer past it is refused at its landing (decision 76).
-- **The instance carries none of the program's files** (decision 95): a worklet has no `fetch`, and kama packs a build's
-  files into its worklet build too (KAUD-21), with emscripten's data loader, which an instance waits on at its start,
-  in release forever. So, until kama leaves them out, a program names its files where its instance's build does not
-  choose them: by target, as the tests do (`HOST` and `WASM` ship the goldens, `WEB_PAGE` the instance), or by a group
-  the instance's build turns off, as `examples/loop` does. A dependency's `preloadFiles` cannot be kept out that way.
-  The gate fails each instance it builds that carries the loader (`packsNone`: its run dependency `datafile_`, or a
-  `.data` file beside it).
+- **The instance carries none of the program's files** (decision 95): a worklet has no `fetch`, and an instance that
+  carried emscripten's data loader would wait on it at its start, in release forever. kama leaves a build's files, and
+  every dependency's `preloadFiles`, out of a worklet build (its KR-528, from 0.9.1186), so a program names its files
+  as it likes. The gate fails each instance it builds that carries the loader (`packsNone`: its run dependency
+  `datafile_`, or a `.data` file beside it).
 
 ### Tested
 
@@ -6151,9 +6149,9 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
   - the isolated route is one build whose memory is shared: `WASM_WORKERS` and `AUDIO_WORKLET` in the example's own
     `emSettings`;
   - the page route is the `WEB_PAGE` build, without shared memory, its worklet's instance built first for the mode,
-    the player's with none of the loop's files (`--select PART=LOOP_PLAYER --select FILES=LOOP_NO_FILES`, decision
-    95), and packed from `examples/loop/instance/` (git-ignored); the page reads it from its files and opens the device
-    on a Blob URL of it (`js/loop.js`'s `loop_url`), as the tests do. Each run prints its route;
+    the player's (`--select PART=LOOP_PLAYER`), with none of the loop's files (decision 95), and packed from
+    `examples/loop/instance/` (git-ignored); the page reads it from its files and opens the device on a Blob URL of it
+    (`js/loop.js`'s `loop_url`), as the tests do. Each run prints its route;
   - a real-time context at 48 kHz plays the loop on the package's web device, on each browser's fake output
     (`tools/browsers.mjs fake`, the switch forced on), which renders on the browser's own timer and makes no sound;
   - its output is read through an `AnalyserNode` on the worklet's node (`js/loop.js`, the example's own page JS), its
@@ -6174,8 +6172,8 @@ gain, what cosmic-forge's page needs (its CF-24) without the page. It is a progr
     start is;
   - in the pinned Firefox and Chrome for Testing, debug and release, on each route, after the browser leg (`kama run
     --headless --target WASM -- live`, and `--target WEB_PAGE`), held as the native run is, and to its route.
-- **Its files are named by group,** none at its root (decision 95): `FILES`'s `LOOP_FILES`, the default, ships
-  `assets/`, and `LOOP_NO_FILES` ships none, for the worklet's instance; `PART`'s harness adds its golden.
+- **Every build ships `assets/`** but the worklet's instance, which carries no file (decision 95); `PART`'s harness adds
+  its golden.
 - **`loop play [--volume <0 to 100>]`,** every build's run, and the player's own (decisions 96 and 97):
   - the loop played on the platform's default output, natively miniaudio's, on the web the package's web device on
     either route, from the context's first frame until its clock passes the render's end, 2.5 s;
@@ -6464,8 +6462,8 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
     held. It says so in a line the gate holds.
 - **`sfx live`, on the web,** on both routes (decisions 89, 92, 111 and 124):
   - the isolated route is one build whose memory is shared; the page route is the `WEB_PAGE` build, its worklet's
-    instance built first for the mode from the player's part with none of the example's files (`--select PART=SFX_PLAYER
-    --select FILES=SFX_NO_FILES`, decision 95), packed from `examples/sfx/instance/` (git-ignored) and opened from a Blob
+    instance built first for the mode from the player's part (`--select PART=SFX_PLAYER`), with none of the example's
+    files (decision 95), packed from `examples/sfx/instance/` (git-ignored) and opened from a Blob
     URL (`js/sfx.js`'s `sfx_url`). Each run prints its route;
   - a real-time context at 48 kHz plays the scene on the package's web device, on each browser's fake output, its cues
     made as natively at each of the app's ticks, at most 100 a second, once its output is recorded; each play's start
@@ -6573,11 +6571,10 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - `tools/update-loop-cost.sh --example sfx <memory|times|instructions> "<why>"` writes the record. The tool's
     `--example` is held to 10 crafted cases, the gate's leg to 4 runs of a fake `valgrind` handed sfx, and `sfx count`
     to 6 cases natively; the player refuses `cost` and `count` by name.
-- **Its files are named by group,** as the loop's are: `FILES`'s `SFX_FILES`, the default, ships `assets/`, and
-  `SFX_NO_FILES` none; `PART`'s `SFX_HARNESS`, the default, adds its golden, and `SFX_PLAYER` carries no harness,
-  refusing `offline`, `live`, `cost` and `count` by name. Each run's first two lines name the build and whether the
-  harness is in. Its golden check, its recording device and its page JS are the loop's
-  (`src/golden.kama`, `src/recorder.kama`, `js/sfx.js`).
+- **Every build ships `assets/`** but the worklet's instance, as the loop's do; `PART`'s `SFX_HARNESS`, the default,
+  adds its golden, and `SFX_PLAYER` carries no harness, refusing `offline`, `live`, `cost` and `count` by name. Each
+  run's first two lines name the build and whether the harness is in. Its golden check, its recording device and its
+  page JS are the loop's (`src/golden.kama`, `src/recorder.kama`, `js/sfx.js`).
 - **Publishing:** the package carries the example without its golden, as it carries the loop. The WAVs ship, since the
   example cannot play without them.
 
@@ -7473,7 +7470,8 @@ on an instance packed with its files, which now fails in 6 s, its context closed
   the factory never handed `monitorRunDependencies`.
 - **The gate and the manifests, 5, each by `packsNone` on the gate's own build:** the check never failing, on an
   instance packing files; the loop's instance built without `FILES=LOOP_NO_FILES`, and without `PART=LOOP_PLAYER`; the
-  loop's WAV back at its manifest's root; the tests' goldens at theirs.
+  loop's WAV back at its manifest's root; the tests' goldens at theirs. Since kama packs no file into a worklet build,
+  the last four change nothing (2026-12-28), and `packsNone` is held to two crafted instances instead.
 - **Not held by a case:** the processor's console line, and its making no far side when the factory settles after a
   wait, which no instance that waits on a file reaches. The loop's failing at once when its context closes is its
   words, measured once: 6 s and "its device lost", against 20 s and "the context closed".

@@ -21,8 +21,8 @@
 //   to examples/loop/cost.json (src/cost.kama).
 // - `loop count <seconds>`, the harness's: the loop rendered offline once for that many seconds, nothing timed, which the
 //   gate counts the instructions of under Valgrind's cachegrind (AUD-45, src/cost.kama).
-// - Its files are named by group, none at the root: `FILES`'s default ships assets/, and the page route's worklet
-//   instance is built with none (`--select FILES=LOOP_NO_FILES`), which a worklet cannot fetch (decision 95, KAUD-21).
+// - Every build ships assets/ but the page route's worklet instance, which cannot fetch a file and which kama packs none
+//   into (decision 95).
 //
 // - `loop play [--volume <0 to 100>]`, every build's: the loop played on the platform's default output, natively
 //   miniaudio's and on the web the package's web device on either route, to the render's end, at its gain times the volume

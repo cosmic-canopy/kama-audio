@@ -98,7 +98,7 @@ runSfxLeg() {   # <native|wasm> <debug|release> <run> <log> [<argument>...]
 # An example's player as a player gets it (decisions 90 and 96), examples/loop's and examples/sfx's: built for the web at
 # --release with its harness left out (`--select PART=<EXAMPLE>_PLAYER`), on a route, into
 # $OUT/<example>-player-web-<route>/, as the player's web runs build it. The page route's worklet instance is built
-# first, with none of the example's files (`--select FILES=<EXAMPLE>_NO_FILES`, decision 95), and packed by the page's
+# first, with none of the example's files, which kama leaves out of a worklet build (decision 95), and packed by the page's
 # build from examples/<example>/instance/. The loop's `page-no-wav` is its page route's build with AUDIO_WAV off, its
 # instance too, its buffer made from the file's samples by the example, so the two page builds say what the WAV decoder
 # adds. Its parts are measured at brotli quality 11 and held to examples/<example>/web-size.json (tools/web-size.mjs),
@@ -113,7 +113,7 @@ buildPlayerWeb() {   # <example> <page|page-no-wav|isolated>
     if [ "$route" != isolated ]; then
         target=WEB_PAGE
         if ! "$KAMA" build "examples/$example/kama.json" --release --select "PART=${upper}_PLAYER" \
-                --select "FILES=${upper}_NO_FILES" ${wav[@]+"${wav[@]}"} --target AUDIO_WORKLET_INSTANCE \
+                ${wav[@]+"${wav[@]}"} --target AUDIO_WORKLET_INSTANCE \
                 -o "$to/instance/$example-worklet.js" > "$OUT/build-$example-player-web-$route-instance.log" 2>&1; then
             tail -n 20 "$OUT/build-$example-player-web-$route-instance.log"
             return 1

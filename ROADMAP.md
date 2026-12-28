@@ -14,7 +14,7 @@
 > **`AUD-<n>` is a permanent id, not a position.** It is assigned once, from the counter below, which the same edit
 > bumps. It is never reused or renumbered, and a shipped row's id retires with it.
 
-**Next id: AUD-56**
+**Next id: AUD-57**
 
 **The order is by example** (decision 28, 2026-11-15: "sounds good to me so far", so it may change). Each slice is what one of the library's examples needs, built depth-first on
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice

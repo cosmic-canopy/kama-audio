@@ -365,9 +365,12 @@ kyoten's fps example (KYR-65).
          *Built 2026-12-27 (SPEC.md §§ Game parameters, Sound records): `GameParameterOptions.discrete`,
          `GameParameterRecord` and its labels, `SoundRecord.gainCurves` and `pitchCurves`.*
      - **6e. built-in parameters:** distance, direction, elevation and speed, each a voice's, worked at each update by
-       FMOD's definitions in Web Audio's frame and read by a game parameter's curves; how an emitter and the listener
-       get a velocity asked first, FMOD's set by the game against Godot's, Unity's and Unreal's worked from their
-       moves. FEATURES: Built-in parameters.
+       FMOD's definitions in Web Audio's frame and read by a sound's curves. FEATURES: Built-in parameters. *Laid out
+       2026-12-27* (decision 133, *What 6e's layout settles*), in two parts, each test-first:
+       - **6e1. distance, direction and elevation:** `GameParameterOptions.type` and the record's, a voice's own worked
+         from where it and the listener were last set, and what refuses to set one.
+       - **6e2. speed:** how an emitter and the listener get a velocity asked first, FMOD's set by the game against
+         Godot's, Unity's and Unreal's worked from their moves.
      - **6f. sfx's uses, asked:** a send, the steps lowered by the shots through a key, a snapshot, a game parameter a
        bus's meter drives (decision 132) and a built-in one; its golden recorded again and its records raised, each
        with its reason. FEATURES: those four rows and Meters built, with sfx's budget.

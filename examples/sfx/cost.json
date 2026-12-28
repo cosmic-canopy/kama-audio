@@ -933,6 +933,20 @@
           24925217
         ],
         "why": "CI's Linux job on 54b8359 (run 52183364571). AUD-55 (cc3aa2f): a buffer's frames read in runs, and its, the gain's and the panners' loops over plain pointers, which clang vectorizes, 24,982,528 by that commit's own run. Then step 6c's snapshots (54b8359), 57,311 fewer: a gain at rest at 1 is left before its timeline is read, which saves more than each gain's second parameter asks. Counted by function in a container (aarch64), 60,000 fewer in the timeline's reads and 23,000 more in applyGain."
+      },
+      {
+        "date": "2026-12-27",
+        "kama": "0.9.1136+g856223c0",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          25025674,
+          25025674,
+          25025674
+        ],
+        "why": "CI's Linux job on 4fbbc6d (run 52226326204), AUD-30's steps 6d1 to 6d3 (4ee3580, 133e006 and 2610cee): 100,457 more, 0.40 %. The scene has no game parameter, and each of its 375 updates a second of audio asks the mixer once whether one moved, each voice whether its sound has a curve, and each voice node whether a glide is over: about 260 instructions an update. Counted by function in a container (aarch64), 97,609 more: 24,798 in the voices' own asking, 10,125 in the mixer's parameters and the rest in the update that calls them, kama's access checks among them; step 6d4 (53b80af) counts 5 fewer there."
       }
     ]
   }

@@ -1720,6 +1720,13 @@ natively. What it built is SPEC.md; how, session by session, follows.
            whole number by hand among them. 94 mutations, all caught at the first run.
          - *its costs:* sfx's web code 3,068 B more on its page build and 3,546 isolated, which reads its sounds from
            records, half of it std's reader and half the curves' making; the loop's none, and no memory unless used.
+       - **6d4's gate on this Mac** (`53b80af`), in four parts at once, 28 min: every step and every one of the 1,458
+         lines of step 5e's, 167 new; its one warning sfx's render time on the wasm leg, at a load of 11.
+       - **CI's Linux red on `4fbbc6d`** (run 52226326204), Windows green: sfx's render 100,457 instructions a second
+         over its record, 0.40 %, which 6d1 to 6d3 are. Counted by line in the container (`.scratch/aud30-6d-count/`),
+         each of its 375 updates asks the mixer whether a game parameter moved, each voice whether its sound has a curve
+         and each voice node whether a glide is over, about 260 instructions in all. Meant, so it is the record now, and
+         6d4 counts 5 fewer.
        - **Next:**
          1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6e,
             built-in parameters, how an emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES'
@@ -8722,6 +8729,34 @@ Those questions stay in kyoten's `audio.md`.
          `setPitchCurve` would in turn, and a refusal of one drops the sound, so it changes nothing;
        - *what joins two points,* the question open above, is one more optional field of a point, so no record written
          before its answer reads differently after.
+     - **What 6e's layout settles** (2026-12-27), the parameters the mixer works out itself, each FMOD's definition
+       (RESEARCH.md § 24.10) in Web Audio's frame; two parts, 6e1's three, which need no velocity, then 6e2's speed:
+       - *one is a game parameter of another type,* `GameParameterOptions.type`, FMOD's `FMOD_STUDIO_PARAMETER_TYPE`:
+         `GameControlled` by default, `Distance`, `Direction` or `Elevation`. A sound's curves read it as they read any
+         other, so nothing else is new to learn. A second way to make one was turned down: a record needs the field
+         either way;
+       - *it is each voice's alone,* FMOD's "always local in scope", worked from where the voice's place and the
+         listener were last set, at its play and at each update where either moved, so its first frame has it and a
+         voice is weighed by it. `Mixer.parameterValue(voice:, parameter:)` answers it;
+       - *distance* is in the program's own units; *direction* is −180° to 180° on the plane of the listener's forward
+         and right, 0 ahead and 90 on the right, which is the panner's own azimuth, so a sound's curve and its pan never
+         differ; *elevation* is −90° to 90° from that plane, 90 above. Each is 0 where it is undefined, as the azimuth
+         is: a voice at the listener, and one straight above or below for the direction;
+       - *a voice of a sound that is not placed reads it too,* from its emitter or the position it was played at, FMOD's
+         event with a built-in parameter and no spatializer: music that fades as the player walks away and is never
+         panned. One played nowhere is heard at the listener and reads 0;
+       - *it has no range to give,* no initial value, no speed and no whole numbers, each `NotSupported` where given. A
+         curve holds what its ends come to past them, so a range changes nothing it reads, and a distance left at the 0
+         to 1 every other one starts with would hold a curve drawn to 100 m at its first. FMOD's range for a distance
+         is its editor's dial, and its velocity is a user parameter's alone;
+       - *a program sets none:* `setValue`, `jumpTo` and an emitter's or a voice's `setParameter` are `InvalidState`,
+         FMOD's `FMOD_ERR_INVALID_PARAM` for "an automatic parameter" (`studio-api-eventinstance`,
+         `setParameterByID`); and so is a curve of one on a bus, a send or an effect's parameter, which no one voice
+         feeds. Its own `value()` and `reached()` are 0, as FMOD's `value` of one always is;
+       - *speed waits for its question,* where a velocity comes from, asked 2026-12-27: set by the program each frame,
+         as FMOD, miniaudio and OpenAL take it (recommended); worked from the moves, as Godot and Unity do; or set, and
+         worked until it is. FMOD's cone angle and its two orientations come with step 7's facing of an emitter, and its
+         normalized distance once a sound asks for one.
 
 ## Where the truth is
 

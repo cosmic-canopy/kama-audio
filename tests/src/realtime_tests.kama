@@ -1022,31 +1022,38 @@ unsafe fn string aRefusedResume() {
 comptime int64 QUANTA = 1000;   // the constant's offset is set at each of them, to its index
 
 // The device's thread: it renders the device, a count changing call to call, until the context has rendered QUANTA
-// quanta and a few more, or it is told to stop.
+// quanta and a few more, or it is told to stop. Halfway it waits for the program's side to have read once, so that side
+// reads again before the end however late a busy machine runs it.
 type resource Driver {
     ManualDevice device;
     Atomic<int32> stop;
     Atomic<int64> played;
+    Atomic<int32> wasRead;
     int64 call = 0;
 
     public ctor make(ManualDevice device) {
         this.device = give device;
         this.stop = Atomic.make(value: 0);
         this.played = Atomic.make(value: 0);
+        this.wasRead = Atomic.make(value: 0);
         this.call = 0;
     }
 
     @noheap public fn int32 step() {
         if (this.stop.loadExplicit(order: MemoryOrder::Acquire) != 0) { return 0; }
+        int64 before = this.played.loadExplicit(order: MemoryOrder::Relaxed);
+        if (before >= QUANTA * 64 && this.wasRead.loadExplicit(order: MemoryOrder::Acquire) == 0) { return 1; }
         int64 n = this.call % 4 == 0 ? 441 : (this.call % 4 == 1 ? 1 : (this.call % 4 == 2 ? 128 : 300));
         this.call = this.call + 1;
         if (!this.device.render(frames: n)) { return 0; }
-        int64 now = this.played.loadExplicit(order: MemoryOrder::Relaxed) + n;
+        int64 now = before + n;
         this.played.storeExplicit(value: now, order: MemoryOrder::Release);
         return now >= (QUANTA + 4) * 128 ? 0 : 1;
     }
 
     public fn int64 progress() { return this.played.loadExplicit(order: MemoryOrder::Acquire); }
+
+    public fn void read() { this.wasRead.storeExplicit(value: 1, order: MemoryOrder::Release); }
 
     public fn void halt() { this.stop.storeExplicit(value: 1, order: MemoryOrder::Release); }
 }
@@ -1115,6 +1122,7 @@ unsafe fn string whileAnotherThreadRenders() {
         }
         last = rendered;
         reads = reads + 1;
+        driver.read();
         if (finished) { done = true; }
         if (thr_now_ns() - start > 20000000000) { why = "the device's thread had not finished after 20 s"; }
     }

@@ -219,7 +219,7 @@ fn SoundOptions everyOption() {
 
 // A record naming every field, none its default, as `serializeJsonBuffer` writes it: each field in its order.
 fn string everyField() {
-    return "{\"gain\":0.5,\"priority\":7,\"fade\":0.25,\"voiceLimit\":3,\"steal\":\"Farthest\",\"pick\":\"Shuffle\",\"randomPitch\":50,\"randomVolume\":3,\"placed\":true,\"distanceModel\":\"Exponential\",\"refDistance\":2,\"maxDistance\":50,\"rolloffFactor\":0.5,\"loop\":true,\"loopStart\":0.125,\"loopEnd\":0.5,\"virtualReturn\":\"Resume\",\"cooldown\":0.0625,\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\",\"weight\":1},{\"name\":\"b\",\"weight\":2.5}],\"gainCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":2,\"label\":\"\",\"to\":-6,\"bend\":0}]}],\"pitchCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-50,\"bend\":0}]}]}";
+    return "{\"gain\":0.5,\"priority\":7,\"fade\":0.25,\"voiceLimit\":3,\"steal\":\"Farthest\",\"pick\":\"Shuffle\",\"randomPitch\":50,\"randomVolume\":3,\"placed\":true,\"distanceModel\":\"Exponential\",\"refDistance\":2,\"maxDistance\":50,\"rolloffFactor\":0.5,\"loop\":true,\"loopStart\":0.125,\"loopEnd\":0.5,\"virtualReturn\":\"Resume\",\"cooldown\":0.0625,\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\",\"weight\":1},{\"name\":\"b\",\"weight\":2.5}],\"gainCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":2,\"label\":\"\",\"to\":-6,\"bend\":0}]}],\"pitchCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-50,\"bend\":0.5}]}]}";
 }
 
 // "" when `record` names the bus `bus` and the variations `a` weighted 1 and `b` weighted 2.5, or why not.
@@ -301,6 +301,7 @@ fn string madeInCode() {
     r.addGainCurve(curve: give level);
     CurveRecord pitch = CurveRecord.of(parameter: "surface");
     pitch.addPointAt(label: "mud", to: -50);
+    pitch.bendAt(index: 0, bend: 0.5);
     r.addPitchCurve(curve: give pitch);
     string why = "";
     Optional<SoundOptions> o = optionsIn(record: r, why: why);

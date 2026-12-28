@@ -1754,10 +1754,17 @@ natively. What it built is SPEC.md; how, session by session, follows.
            forty voices at random to the bit as by hand among them. 36 mutations, all caught at the first run.
          - *its costs:* 4 B a point of a curve, no memory of sfx's or the loop's; sfx's web code 190 B more isolated and
            89 fewer on its page build, the loop's none.
+       - **Step 6e2 built, test-first: a voice's speed** (SPEC.md §§ Game parameters, Emitters and the listener):
+         `Emitter.setVelocity`, `Mixer.setListenerVelocity`, and `ParameterType`'s `Speed` and `SpeedAbsolute`.
+         - *held by* five `speed-params` cases, a scene and the `speed-params` golden, all red against a stub, forty
+           voices at random to the bit as by hand among them. 54 mutations, all caught, one missed at first.
+         - *its costs:* 12 B an emitter and 12 a mixer, 32 of sfx's in all; sfx's web code 198 B more on its page build
+           and 81 isolated, the loop's none; and 2,973 instructions a second of sfx's audio on aarch64, 0.01 %, where
+           6d5 added none.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6e2, a
-            voice's speed; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters,
-            Built-in parameters and Meters rows built.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6f, sfx's
+            uses, asked, which turn FEATURES' Sends and returns, Ducking, Game parameters, Built-in parameters and
+            Meters rows built.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

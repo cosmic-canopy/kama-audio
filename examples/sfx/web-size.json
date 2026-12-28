@@ -591,6 +591,18 @@
           },
           "code": 240566,
           "why": "AUD-30's second part, step 6d5, a curve's bent stretches (decision 133): a curve's reading works its stretch's bend, a sound's record reads one field more for each point, and the code that reads both is laid out again. sfx gives no curve until step 6f."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 164683,
+            "sfx.js": 13903,
+            "sfx-worklet.js": 62178
+          },
+          "code": 240764,
+          "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): the listener's velocity and an emitter's, 0 until a program sets them, are read with their places, and two kinds of parameter more are named. sfx sets neither until step 6f."
         }
       ]
     },
@@ -1135,6 +1147,17 @@
           },
           "code": 179322,
           "why": "AUD-30's second part, step 6d5, a curve's bent stretches (decision 133): a curve's reading works its stretch's bend, a sound's record reads one field more for each point, and the code that reads both is laid out again. sfx gives no curve until step 6f."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 165657,
+            "sfx.js": 13746
+          },
+          "code": 179403,
+          "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): the listener's velocity and an emitter's, 0 until a program sets them, are read with their places, and two kinds of parameter more are named. sfx sets neither until step 6f."
         }
       ]
     }

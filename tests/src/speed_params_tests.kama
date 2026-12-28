@@ -1,0 +1,405 @@
+// speed-params: a voice's speed as a game parameter, from the velocities a program sets (AUD-30's second part, step 6e2;
+// AGENTS.audio.md decision 133).
+// - `ParameterType::Speed` is the length of the voice's velocity less the listener's, and `SpeedAbsolute` that of the voice's own.
+// - A voice at an emitter goes at the emitter's velocity as last set, and keeps it once the emitter is dropped; one at a position
+//   stands still; and one played nowhere goes with the listener.
+// - A velocity is what the program sets, whatever its places do, and moves nothing.
+// - A sound's curves read it as they read a distance: from the voice's first frame and where one was set otherwise, to the bit as by
+//   hand; a voice is weighed by it.
+// - A velocity not finite is Range and changes nothing.
+
+import { Tally, named, noted, playedFrom, readyIn, countedIn, sceneMixer, drawnFrom, underWay, heldSound, sameBits, FRAMES, golden,
+         updated, mixerWorkedIn,
+         toneBuffer, loopedSound, paramIn, onLine, Hand, handOf, between2, levelBy, pitchBy, driven, emitterIn, steadyIn,
+         Axis, less, f32, put, anywhere, builtIn, valueIn, refusedWith, madeFrom,
+         audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::AudioMemory, audio::RenderRequest,
+         audio::sound::Mixer, audio::sound::Sound, audio::sound::Emitter, audio::sound::Voice, audio::sound::Bus,
+         audio::sound::GameParameter, audio::sound::GameParameterOptions, audio::sound::GameParameterRecord, audio::sound::ParameterType,
+         audio::sound::CurvePoint, std::collections::DynamicArray, std::memory::Owned, std::random::Rng,
+         std::serialization::text::json::serializeJsonBuffer };
+
+export { speedParamsTests };
+
+// ---- parts --------------------------------------------------------------------------------------------------------------------
+
+fn void goAt(ref Emitter emitter, Axis v, ref string why) {
+    noted(why: why, r: emitter.setVelocity(x: f32(v: v.x), y: f32(v: v.y), z: f32(v: v.z)), what: "an emitter's velocity");
+}
+
+fn void earGoes(ref Mixer<OfflineAudioContext> mixer, Axis v, ref string why) {
+    noted(why: why, r: mixer.setListenerVelocity(x: f32(v: v.x), y: f32(v: v.y), z: f32(v: v.z)), what: "the listener's velocity");
+}
+
+fn Axis still() { return Axis.of(x: 0, y: 0, z: 0); }
+
+// How fast one going at `v` passes one going at `ear`, and how fast it goes itself, each the most a float32 holds past it.
+fn float64 between(Axis v, Axis ear) { Axis d = less(a: v, b: ear, k: 1); return alone(v: d); }
+
+fn float64 alone(Axis v) {
+    float64 size = v.size();
+    return size > 3.4028234663852886e38 ? 3.4028234663852886e38 : size;
+}
+
+// "" when `voice`'s two speeds are `speed` and `own`, each within what a float32 holds of it.
+fn string speedsAre(ref Mixer<OfflineAudioContext> mixer, Voice voice, ref GameParameter by, ref GameParameter own, float64 speed, float64 itself,
+                    const ref string what) {
+    float32 a = valueIn(mixer: mixer, voice: voice, by: by);
+    float32 b = valueIn(mixer: mixer, voice: voice, by: own);
+    float64 offA = cast<float64>(a) - speed;
+    float64 offB = cast<float64>(b) - itself;
+    if (!(offA <= speed * 0.00000012 && offA >= -speed * 0.00000012)) { return "${what}: its speed was ${a}, where ${speed} was due"; }
+    if (!(offB <= itself * 0.00000012 && offB >= -itself * 0.00000012)) { return "${what}: its own speed was ${b}, where ${itself} was due"; }
+    return "";
+}
+
+// ---- what each voice's is ---------------------------------------------------------------------------------------------------------
+
+// A voice at an emitter, one at a position and one played nowhere: at rest; the emitter at 10 one way and the listener at 1 the other,
+// 11, FMOD's own example; both alike; the emitter moved a thousand units with its velocity as it was; at two hundred velocities at
+// random; each past what a float32 holds; and the emitter dropped, its voice going on as it was. Each as last set, with no
+// update between, and each velocity answered as set.
+unsafe fn string eachAsLastSet() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Speed, why: why);
+    GameParameter speed = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> ro = builtIn(mixer: m, type: ParameterType::SpeedAbsolute, why: why);
+    GameParameter own = match (give ro) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES, value: 0.5);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Voice a = Voice.none();
+    Voice b = playedFrom(r: m.playAtPosition(sound: tune, x: 5, y: 0, z: 0), why: why);
+    Voice c = playedFrom(r: m.play(sound: tune), why: why);
+    Axis last = still();
+    Axis ear = still();
+    match (give re) {
+        case Some(value: car): {
+            a = playedFrom(r: m.playAt(sound: tune, emitter: car), why: why);
+            if (why.isEmpty()) { why = speedsAre(mixer: m, voice: a, by: speed, own: own, speed: 0, itself: 0, what: "at rest"); }
+            Rng rng = Rng.fromSeed(seed: 61);
+            float64 most = 3.4028234663852886e38;
+            int32 k = 0;
+            while (why.isEmpty() && k < 206) {
+                if (k == 0) { last = Axis.of(x: 10, y: 0, z: 0); ear = Axis.of(x: -1, y: 0, z: 0); }
+                if (k == 1) { last = Axis.of(x: 3, y: -4, z: 12); ear = last; }
+                if (k == 2) { last = Axis.of(x: 3, y: -4, z: 12); ear = still(); }
+                if (k == 3) { put(emitter: car, at: Axis.of(x: 1000, y: 0, z: 0), why: why); }
+                if (k > 3 && k < 204) { last = anywhere(rng: rng); ear = anywhere(rng: rng); }
+                if (k == 204) { last = Axis.of(x: most, y: most, z: 0); ear = Axis.of(x: -most, y: 0, z: most); }
+                if (k == 205) { last = Axis.of(x: 0, y: 6, z: 8); ear = Axis.of(x: 0, y: 0, z: 8); }
+                if (k != 3) {
+                    goAt(emitter: car, v: last, why: why);
+                    earGoes(mixer: m, v: ear, why: why);
+                }
+                float64 passing = between(v: last, ear: ear);
+                float64 its = alone(v: last);
+                float64 ears = alone(v: ear);
+                if (why.isEmpty()) { why = speedsAre(mixer: m, voice: a, by: speed, own: own, speed: passing, itself: its, what: "velocity ${k}, at the emitter"); }
+                if (why.isEmpty()) { why = speedsAre(mixer: m, voice: b, by: speed, own: own, speed: ears, itself: 0, what: "velocity ${k}, at a position"); }
+                if (why.isEmpty()) { why = speedsAre(mixer: m, voice: c, by: speed, own: own, speed: 0, itself: ears, what: "velocity ${k}, played nowhere"); }
+                if (car.velocityX() != f32(v: last.x) || car.velocityY() != f32(v: last.y) || car.velocityZ() != f32(v: last.z)) { why = "the emitter answered another velocity"; }
+                if (m.listenerVelocityX() != f32(v: ear.x) || m.listenerVelocityY() != f32(v: ear.y) || m.listenerVelocityZ() != f32(v: ear.z)) { why = "the listener answered another velocity"; }
+                k = k + 1;
+            }
+        }
+        case None: { return why; }
+    };
+    if (why.isEmpty()) { why = speedsAre(mixer: m, voice: a, by: speed, own: own, speed: 6, itself: 10, what: "its emitter dropped"); }
+    if (speed.value() != 0 || speed.reached() != 0) { return "one the mixer works out had a value of its own"; }
+    return why;
+}
+
+// ---- the curves -----------------------------------------------------------------------------------------------------------------------
+
+// A looping voice at 0.8, its level by its speed, bent, and by its distance, and its pitch by its own speed: at an emitter on even
+// seeds, at a position on some odd ones and nowhere on the others, the emitter's and the listener's velocities and places set at random
+// before 32 updates: to the bit the voice by hand, given each change where it is due.
+unsafe fn string voiceAtRandom(uint64 seed) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 128, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<AudioBuffer> rb = toneBuffer();
+    AudioBuffer tone = match (give rb) { case Some(value: x): give x; case None: { return "the tone was refused"; } };
+    Optional<Sound> rs = loopedSound(mixer: m, buffer: tone, gain: 0.8);
+    Sound engine = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Speed, why: why);
+    GameParameter speed = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> ro = builtIn(mixer: m, type: ParameterType::SpeedAbsolute, why: why);
+    GameParameter own = match (give ro) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rd = builtIn(mixer: m, type: ParameterType::Distance, why: why);
+    GameParameter far = match (give rd) { case Some(value: x): give x; case None: { return why; } };
+    bool levelled = seed % 3 != 1;
+    bool pitched = seed % 3 != 2;
+    if (levelled) {
+        levelBy(why: why, sound: engine, by: speed, points: between2(at: 0, to: -20, at2: 90, to2: 0));
+        levelBy(why: why, sound: engine, by: far, points: between2(at: 0, to: 0, at2: 100, to2: -12));
+    }
+    if (pitched) { pitchBy(why: why, sound: engine, by: own, points: between2(at: 0, to: -900, at2: 80, to2: 900)); }
+    int32 how = seed % 2 == 0 ? 0 : (seed % 4 == 1 ? 1 : 2);
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Hand> rh = handOf(buffer: tone, why: why);
+    Hand hand = match (give rh) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Axis at = still();
+    Axis goes = anywhere(rng: rng);
+    Axis earAt = still();
+    Axis ear = anywhere(rng: rng);
+    goAt(emitter: car, v: goes, why: why);
+    earGoes(mixer: m, v: ear, why: why);
+    Axis fixedAt = Axis.of(x: 6, y: 0, z: -8);
+    Voice v = playedFrom(r: how == 0 ? m.playAt(sound: engine, emitter: car) : (how == 1 ? m.playAtPosition(sound: engine, x: 6, y: 0, z: -8) : m.play(sound: engine)), why: why);
+    float32 lastLevel = -1;
+    float32 lastDetune = 0;
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        if (rng.nextFloat() < 0.3) { goes = anywhere(rng: rng); goAt(emitter: car, v: goes, why: why); }
+        if (rng.nextFloat() < 0.3) { ear = anywhere(rng: rng); earGoes(mixer: m, v: ear, why: why); }
+        if (rng.nextFloat() < 0.2) { at = anywhere(rng: rng); put(emitter: car, at: at, why: why); }
+        if (rng.nextFloat() < 0.2) {
+            earAt = anywhere(rng: rng);
+            noted(why: why, r: m.setListenerPosition(x: f32(v: earAt.x), y: f32(v: earAt.y), z: f32(v: earAt.z)), what: "the listener's place");
+        }
+        Axis its = how == 0 ? goes : (how == 1 ? still() : ear);
+        Axis place = how == 0 ? at : (how == 1 ? fixedAt : earAt);
+        float64 decibels = levelled ? onLine(x0: 0, y0: -20, x1: 90, y1: 0, v: between(v: its, ear: ear)) + onLine(x0: 0, y0: 0, x1: 100, y1: -12, v: between(v: place, ear: earAt)) : 0;
+        float32 level = driven(own: 0.8, decibels: decibels);
+        float32 detune = pitched ? f32(v: onLine(x0: 0, y0: -900, x1: 80, y1: 900, v: its.size())) : 0;
+        if (u == 0) {
+            hand.start(level: level, detune: detune, why: why);
+        } else {
+            if (level != lastLevel) { hand.levelTo(level: level, over: 0.01, why: why); }
+            if (detune != lastDetune) { hand.detuneTo(detune: detune, why: why); }
+        }
+        lastLevel = level;
+        lastDetune = detune;
+        m.update();
+        hand.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<AudioBuffer> rw = hand.ready();
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "seed ${seed}");
+}
+
+unsafe fn string voicesAtRandom() {
+    uint64 seed = 1;
+    while (seed <= 40) {
+        string why = voiceAtRandom(seed: seed);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// ---- the work ----------------------------------------------------------------------------------------------------------------------------
+
+// An update reads a voice's curves once where its emitter's velocity or the listener's was set otherwise, by any of its three parts, once
+// where the place and the velocity both were, and not where it was set to what it was, nor for a sound with no such curve; and it draws
+// no memory.
+unsafe fn string readWhereItChanged() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: countedIn(cells: cp), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Speed, why: why);
+    GameParameter speed = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rq = paramIn(mixer: m, at: 0, up: 0, down: 0, why: why);
+    GameParameter q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES * 2, value: 0.5);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    Optional<Sound> rt = heldSound(mixer: m, frames: FRAMES * 2, value: 0.5);
+    Sound other = match (give rt) { case Some(value: x): give x; case None: { return "the other sound was refused"; } };
+    pitchBy(why: why, sound: tune, by: speed, points: between2(at: 0, to: 0, at2: 100, to2: 100));
+    levelBy(why: why, sound: other, by: q, points: between2(at: 0, to: 0, at2: 1, to2: -6));
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    Voice a = playedFrom(r: m.playAt(sound: tune, emitter: car), why: why);
+    Voice b = playedFrom(r: m.playAt(sound: other, emitter: car), why: why);
+    updated(mixer: m, n: 3);
+    if (!why.isEmpty()) { return why; }
+    int64 rest = mixerWorkedIn(mixer: m);
+    int64 drawn = cells[2];
+    InlineArray<float64>#(24) set = [1, 0, 0,   1, 2, 0,   1, 2, 3,   1, 2, 3,   4, 0, 0,   4, 5, 0,   4, 5, 6,   4, 5, 6];
+    isize u = 0;
+    while (u < 18) {
+        int64 due = 0;
+        if (u % 2 == 0 && u < 16) {
+            isize k = u / 2;
+            Axis v = Axis.of(x: set[k * 3], y: set[k * 3 + 1], z: set[k * 3 + 2]);
+            if (k < 4) { goAt(emitter: car, v: v, why: why); } else { earGoes(mixer: m, v: v, why: why); }
+            due = k == 3 || k == 7 ? 0 : 1;
+        }
+        if (u == 16) {
+            put(emitter: car, at: Axis.of(x: 9, y: 0, z: 0), why: why);
+            goAt(emitter: car, v: Axis.of(x: 9, y: 0, z: 0), why: why);
+            due = 1;
+        }
+        m.update();
+        int64 did = mixerWorkedIn(mixer: m) - rest;
+        if (did != due) { return "update ${u} did ${did} more than one at rest, where ${due} was due"; }
+        u = u + 1;
+    }
+    if (cells[2] != drawn) { return "the updates drew memory"; }
+    return why;
+}
+
+// A wind held at 0.5 whose level is -80 dB at rest and 0 dB from 10 units a second: played at rest it is virtual, silent, and heard once
+// the listener runs, whole from the next update's fade in on.
+unsafe fn string heardOnceItGoes() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> ro = builtIn(mixer: m, type: ParameterType::SpeedAbsolute, why: why);
+    GameParameter own = match (give ro) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES * 2, value: 0.5);
+    Sound wind = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    levelBy(why: why, sound: wind, by: own, points: between2(at: 0, to: -80, at2: 10, to2: 0));
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.play(sound: wind), why: why);
+    updated(mixer: m, n: 8);
+    if (why.isEmpty() && !m.isVirtual(voice: v)) { return "at rest it was real"; }
+    earGoes(mixer: m, v: Axis.of(x: 0, y: 0, z: -12), why: why);
+    m.update();
+    if (why.isEmpty() && m.isVirtual(voice: v)) { return "going, it was virtual still"; }
+    updated(mixer: m, n: cast<isize>(FRAMES / 128) - 9);
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = steadyIn(b: got, from: 0, to: 1024, want: 0, what: "at rest");
+    if (why.isEmpty()) { why = steadyIn(b: got, from: FRAMES - 512, to: FRAMES, want: 0.5, what: "going"); }
+    return why;
+}
+
+// ---- refusals and data ---------------------------------------------------------------------------------------------------------------------
+
+// A velocity with any part not finite is Range and leaves the last, an emitter's and the listener's; and each of the two has its range,
+// its type, no option more, and no set or level of a bus.
+unsafe fn string eachRefused() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    goAt(emitter: car, v: Axis.of(x: 1, y: 2, z: 3), why: why);
+    earGoes(mixer: m, v: Axis.of(x: 4, y: 5, z: 6), why: why);
+    float32 inf = 1.0 / 0.0;
+    InlineArray<float32>#(3) bad = [inf, -inf, inf - inf];
+    isize i = 0;
+    while (i < 9) {
+        float32 x = i % 3 == 0 ? bad[i / 3] : 7;
+        float32 y = i % 3 == 1 ? bad[i / 3] : 7;
+        float32 z = i % 3 == 2 ? bad[i / 3] : 7;
+        if (!refusedWith(r: car.setVelocity(x: x, y: y, z: z), want: "Range")) { return "an emitter's velocity ${i} was not Range"; }
+        if (!refusedWith(r: m.setListenerVelocity(x: x, y: y, z: z), want: "Range")) { return "the listener's velocity ${i} was not Range"; }
+        i = i + 1;
+    }
+    if (car.velocityX() != 1 || car.velocityY() != 2 || car.velocityZ() != 3) { return "a refusal changed the emitter's velocity"; }
+    if (m.listenerVelocityX() != 4 || m.listenerVelocityY() != 5 || m.listenerVelocityZ() != 6) { return "a refusal changed the listener's velocity"; }
+    Bus master = m.master();
+    DynamicArray<CurvePoint> down = between2(at: 0, to: -20, at2: 1, to2: -20);
+    i = 0;
+    while (i < 2) {
+        GameParameterOptions o = GameParameterOptions.make();
+        o.type = i == 0 ? ParameterType::Speed : ParameterType::SpeedAbsolute;
+        o.maximum = 60;
+        Result<GameParameter, AudioError> r = GameParameter.make(mixer: m, options: o);
+        string got = match (give r) { case Ok(value: p): "taken"; case Err(error: e): named(e: e); };
+        if (got != "NotSupported") { return "speed ${i} with a range was ${got}, where NotSupported was due"; }
+        Optional<GameParameter> rp = builtIn(mixer: m, type: i == 0 ? ParameterType::Speed : ParameterType::SpeedAbsolute, why: why);
+        GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        if (p.minimum() != 0 || p.maximum() != 3.4028234663852886e38) { return "speed ${i}'s range was another"; }
+        if (!refusedWith(r: p.setValue(value: 1), want: "InvalidState")) { return "speed ${i} was set"; }
+        if (!refusedWith(r: master.setGainCurve(parameter: p, points: down.view()), want: "InvalidState")) { return "speed ${i} drove a bus"; }
+        GameParameterRecord record = GameParameterRecord.of(options: o);
+        Result<string, Owned<Error>> written = serializeJsonBuffer(v: record);
+        string text = match (give written) { case Ok(value: x): give x; case Err(error: e): "refused"; };
+        if (!text.endsWith(suffix: i == 0 ? "\"type\":\"Speed\"}" : "\"type\":\"SpeedAbsolute\"}")) { return "speed ${i} was written as ${text}"; }
+        i = i + 1;
+    }
+    if (why.isEmpty()) { why = madeFrom(mixer: m, cells: cp, src: "{\"type\":\"Speed\"}", want: "speed"); }
+    if (why.isEmpty()) { why = madeFrom(mixer: m, cells: cp, src: "{\"type\":\"SpeedAbsolute\"}", want: "speed absolute"); }
+    return why;
+}
+
+// ---- its golden ----------------------------------------------------------------------------------------------------------------------------------
+
+// A car that speeds up and passes a listener who turns and runs with it, its level by how fast they pass one another and its pitch by its
+// own speed, held to the voice by hand and to its bits on every leg.
+unsafe fn void speedParamsGolden(ref Tally t) {
+    string name = "speed-params: a car passing a listener who runs after it is what its voice by hand is";
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 256, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { t.verdict(name: name, why: "the mixer was refused"); return; } };
+    Optional<AudioBuffer> rb = toneBuffer();
+    AudioBuffer tone = match (give rb) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the tone was refused"); return; } };
+    Optional<Sound> rs = loopedSound(mixer: m, buffer: tone, gain: 0.9);
+    Sound engine = match (give rs) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the sound was refused"); return; } };
+    Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Speed, why: why);
+    GameParameter speed = match (give rp) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Optional<GameParameter> ro = builtIn(mixer: m, type: ParameterType::SpeedAbsolute, why: why);
+    GameParameter own = match (give ro) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    levelBy(why: why, sound: engine, by: speed, points: between2(at: 0, to: -18, at2: 40, to2: 0));
+    pitchBy(why: why, sound: engine, by: own, points: between2(at: 0, to: -700, at2: 50, to2: 500));
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Optional<Hand> rh = handOf(buffer: tone, why: why);
+    Hand hand = match (give rh) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { t.verdict(name: name, why: why); return; } };
+    goAt(emitter: car, v: Axis.of(x: 8, y: 0, z: 0), why: why);
+    Voice v = playedFrom(r: m.playAt(sound: engine, emitter: car), why: why);
+    float32 lastLevel = -1;
+    float32 lastDetune = 0;
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        float64 k = cast<float64>(u);
+        Axis goes = Axis.of(x: 8.0 + 1.25 * k, y: 0.125 * k, z: 0);
+        Axis ear = u < 16 ? still() : Axis.of(x: 0.5 * (k - 16), y: 0, z: -0.25 * (k - 16));
+        goAt(emitter: car, v: goes, why: why);
+        earGoes(mixer: m, v: ear, why: why);
+        float32 level = driven(own: 0.9, decibels: onLine(x0: 0, y0: -18, x1: 40, y1: 0, v: between(v: goes, ear: ear)));
+        float32 detune = f32(v: onLine(x0: 0, y0: -700, x1: 50, y1: 500, v: goes.size()));
+        if (u == 0) {
+            hand.start(level: level, detune: detune, why: why);
+        } else {
+            if (level != lastLevel) { hand.levelTo(level: level, over: 0.01, why: why); }
+            if (detune != lastDetune) { hand.detuneTo(detune: detune, why: why); }
+        }
+        lastLevel = level;
+        lastDetune = detune;
+        m.update();
+        hand.update();
+        u = u + 1;
+    }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the render was not ready"); return; } };
+    Optional<AudioBuffer> rw = hand.ready();
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { t.verdict(name: name, why: "the render by hand was not ready"); return; } };
+    if (why.isEmpty()) { why = sameBits(want: want, got: got, channels: 1, what: "the pass"); }
+    t.verdict(name: name, why: why);
+    golden(t: t, test: "speed-params", buffer: got);
+}
+
+unsafe fn void speedParamsTests(ref Tally t) {
+    t.verdict(name: "speed-params: a voice's speed is its emitter's velocity less the listener's, still at a position and the listener's where it was played nowhere, as last set", why: eachAsLastSet());
+    t.verdict(name: "speed-params: forty voices at random, their velocities and places set at random, are to the bit as by hand", why: voicesAtRandom());
+    t.verdict(name: "speed-params: an update reads a voice's curves once where a velocity was set otherwise, and draws no memory", why: readWhereItChanged());
+    t.verdict(name: "speed-params: a sound silent at rest is virtual until the listener goes", why: heardOnceItGoes());
+    t.verdict(name: "speed-params: a velocity not finite is Range and changes nothing, and each speed is a built-in one, as data too", why: eachRefused());
+    speedParamsGolden(t: t);
+}

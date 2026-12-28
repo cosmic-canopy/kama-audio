@@ -603,12 +603,12 @@ type resource VoiceRow {
         return true;
     }
 
-    // Where it is from the listener of `ear`: its emitter's place as last set, else the one it was played at, else the
-    // listener's.
+    // Where it is from the listener of `ear`, and how fast it goes: its emitter's place and velocity as last set, else
+    // still at the position it was played at, else the listener's.
     public const fn Vantage from(const ref Vantage ear) {
         Vantage here = ear;
         match (this.at) {
-            case Some(value: p): here.place(x: p.x(), y: p.y(), z: p.z());
+            case Some(value: p): { here.place(x: p.x(), y: p.y(), z: p.z()); here.go(x: p.goesX(), y: p.goesY(), z: p.goesZ()); }
             case None: { if (this.somewhere) { here.place(x: this.ask.x, y: this.ask.y, z: this.ask.z); } }
         };
         return here;
@@ -1142,8 +1142,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                                                        // any (decision 133), and none, for the rest
     OwnValues noValues;
     Snapshots snapshots;                               // its snapshots, each until dropped and faded out (decision 133)
-    InlineArray<float32>#(9) heardFrom = [0; (9)];     // the listener as last set: position, forward and up (decision 110)
-    int64 heardMoves = 0;                              // how often it was set elsewhere, or turned another way
+    InlineArray<float32>#(12) heardFrom = [0; (12)];   // the listener as last set: position, forward and up (decision 110),
+                                                       // and its velocity, which moves nothing (decision 133)
+    int64 heardMoves = 0;                              // how often it was set elsewhere, turned or going another way
     InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
     float32 listenerGlide = 0.01;                      // the seconds a move of the listener glides over
     int64 workedCount = 0;                             // the voices, freed rows, voice nodes, game parameters, the levels they
@@ -2321,6 +2322,22 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.hear(first: 6, x: upX, y: upY, z: upZ);
         return Result::Ok(value: Unit::Unit);
     }
+
+    // Sets how fast the listener goes and which way, in the program's units a second (decision 133), 0 until set and
+    // held until set again, which a voice's `ParameterType::Speed` reads; it moves nothing, its place being what
+    // `setListenerPosition` says. `Range` for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setListenerVelocity(float32 x, float32 y, float32 z) {
+        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
+        this.hear(first: 9, x: x, y: y, z: z);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // The listener's velocity as last set.
+    public const fn float32 listenerVelocityX() { return this.heardFrom[9]; }
+
+    public const fn float32 listenerVelocityY() { return this.heardFrom[10]; }
+
+    public const fn float32 listenerVelocityZ() { return this.heardFrom[11]; }
 
     // The listener as last set, or as the context's was at the mixer's make.
     public const fn float32 listenerPositionX() { return this.heardFrom[0]; }

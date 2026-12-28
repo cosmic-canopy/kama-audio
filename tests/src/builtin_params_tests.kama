@@ -20,7 +20,7 @@ import { Tally, named, noted, playedFrom, readyIn, countedIn, sceneMixer, mixerF
          std::collections::DynamicArray, std::memory::Owned, std::random::Rng, std::math::sqrt, std::math::atan2, std::math::sin, std::math::cos,
          std::serialization::text::json::deserializeJsonBuffer, std::serialization::text::json::serializeJsonBuffer };
 
-export { builtinParamsTests };
+export { builtinParamsTests, Axis, less, f32, put, anywhere, builtIn, valueIn, refusedWith, madeFrom };
 
 // ---- where a voice is, worked here alone ------------------------------------------------------------------------------------
 
@@ -724,14 +724,21 @@ unsafe fn string hasItsOwnRange() {
         float32 lo = by[k].minimum();
         float32 hi = by[k].maximum();
         if (lo != least[k] || hi != most[k]) { return "type ${k}'s range was ${lo} to ${hi}"; }
-        int32 at = match (by[k].type()) { case GameControlled: -1; case Distance: 0; case Direction: 1; case Elevation: 2; };
+        int32 at = match (by[k].type()) { case GameControlled: -1; case Distance: 0; case Direction: 1; case Elevation: 2; case Speed: 3; case SpeedAbsolute: 4; };
         if (cast<isize>(at) != k) { return "type ${k} was answered as ${at}"; }
         if (by[k].discrete() || by[k].valueNamed(label: "near").isSome()) { return "type ${k} was discrete, or had a label"; }
         k = k + 1;
     }
     Optional<GameParameter> rp = paramIn(mixer: m, at: 0, up: 0, down: 0, why: why);
     GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
-    bool game = match (p.type()) { case GameControlled: true; case Distance: false; case Direction: false; case Elevation: false; };
+    bool game = match (p.type()) {
+        case GameControlled: true;
+        case Distance: false;
+        case Direction: false;
+        case Elevation: false;
+        case Speed: false;
+        case SpeedAbsolute: false;
+    };
     if (!game) { return "one the game sets was answered as another type"; }
     return why;
 }
@@ -814,7 +821,14 @@ unsafe fn string madeFrom(ref Mixer<OfflineAudioContext> mixer, UnsafePtr<int64>
     int64 before = cells[2];
     Result<GameParameter, AudioError> r = GameParameter.fromRecord(mixer: mixer, record: record);
     string got = match (give r) {
-        case Ok(value: p): match (p.type()) { case GameControlled: "game"; case Distance: "distance"; case Direction: "direction"; case Elevation: "elevation"; };
+        case Ok(value: p): match (p.type()) {
+            case GameControlled: "game";
+            case Distance: "distance";
+            case Direction: "direction";
+            case Elevation: "elevation";
+            case Speed: "speed";
+            case SpeedAbsolute: "speed absolute";
+        };
         case Err(error: e): named(e: e);
     };
     if (got != want) { return "${shown} was ${got}, where ${want} was due"; }
@@ -855,7 +869,14 @@ unsafe fn string crossesAsData() {
     if (!text.endsWith(suffix: "\"labels\":[],\"type\":\"Elevation\"}")) { return "a record of an elevation was written as ${text}"; }
     Result<GameParameterOptions, AudioError> ro = record.options();
     bool same = match (ro) {
-        case Ok(value: x): match (x.type) { case Elevation: true; case GameControlled: false; case Distance: false; case Direction: false; };
+        case Ok(value: x): match (x.type) {
+            case Elevation: true;
+            case GameControlled: false;
+            case Distance: false;
+            case Direction: false;
+            case Speed: false;
+            case SpeedAbsolute: false;
+        };
         case Err(error: e): false;
     };
     if (!same) { return "a record's options had not its type"; }

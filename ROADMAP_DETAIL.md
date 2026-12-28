@@ -375,6 +375,7 @@ kyoten's fps example (KYR-65).
          parameters).*
        - **6e2. speed:** `Emitter.setVelocity` and `Mixer.setListenerVelocity`, set by the program, the owner's answer
          of 2026-12-28, and `ParameterType`'s `Speed` and `SpeedAbsolute` (decision 133, *What 6e2's layout settles*).
+         *Built 2026-12-28 (SPEC.md §§ Game parameters, Emitters and the listener).*
      - **6f. sfx's uses, asked:** a send, the steps lowered by the shots through a key, a snapshot, a game parameter a
        bus's meter drives (decision 132) and a built-in one; its golden recorded again and its records raised, each
        with its reason. FEATURES: those four rows and Meters built, with sfx's budget.

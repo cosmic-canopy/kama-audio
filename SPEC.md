@@ -3896,9 +3896,9 @@ effect's.
   one out, so the next one out is read from the next update on; and `parameterValue` answers it as set, or none. The
   first set of one is there at once, there being nothing of its own to move from, and one set after moves there at the
   parameter's speeds. So an emitter given to another enemy is cleared, then set.
-- **The mixer works three out itself,** FMOD's automatic parameters, by `GameParameterOptions.type`, a `ParameterType`,
+- **The mixer works five out itself,** FMOD's automatic parameters, by `GameParameterOptions.type`, a `ParameterType`,
   `GameControlled` by default, the program's to set. A sound's curves read one as they read any other, and it is each
-  voice's own, from where the voice's place and the listener were last set:
+  voice's own, from where the voice's place and the listener were last set, and how fast each goes:
   - *`Distance`* is how far the voice is from the listener, in the program's own units, from 0. A curve by it is a
     sound's own falloff in place of a distance model's, or its engine deeper far away.
   - *`Direction`* is its angle around the listener, −180° to 180° on the plane of the listener's forward and its right,
@@ -3906,15 +3906,22 @@ effect's.
     sound's curve and its pan never differ. A curve by it comes to one value at both ends, or steps as a voice passes
     behind, over its 10 ms.
   - *`Elevation`* is its angle from that plane, −90° to 90°, 90 straight above.
+  - *`Speed`* is how fast the voice and the listener pass one another, the length of its velocity less the listener's,
+    from 0, in the program's units a second: a car alongside at the listener's own speed is at 0.
+  - *`SpeedAbsolute`* is how fast the voice itself goes, whatever the listener does: a car's engine or its tyres.
+  - The program gives both velocities (§ Emitters and the listener), as FMOD's does, and the mixer works none from the
+    moves, so a teleport is no burst of speed.
   - Each is 0 where it is undefined: at the listener, and a direction straight above or below it or with the
     listener's forward along its up. One past what a float32 holds is the most it does.
-  - A voice at an emitter follows it, and holds where it was last set once the emitter is dropped; one played at a
-    position stays there; and one played at neither is at the listener. A sound that is not placed reads its place all
-    the same, FMOD's event with such a parameter and no spatializer: music that fades as the player walks away and is
-    never panned.
+  - A voice at an emitter follows it, its velocity too, and holds both as last set once the emitter is dropped; one
+    played at a position stays there and stands still; and one played at neither is at the listener and goes with it, so
+    its `Speed` is 0 and its `SpeedAbsolute` the listener's, wind in the ears of whoever runs. A sound that is not
+    placed reads its place all the same, FMOD's event with such a parameter and no spatializer: music that fades as the
+    player walks away and is never panned.
   - A voice has it from its first frame and is weighed by it, at its play and at every update, and its curves are read
-    again only where it, by its emitter, or the listener moved or turned. `Mixer.parameterValue(voice:, parameter:)`
-    answers it, FMOD's `finalvalue`; the parameter's own `value()` and `reached()` stay 0.
+    again only where it, by its emitter, or the listener moved, turned or went at another velocity.
+    `Mixer.parameterValue(voice:, parameter:)` answers it, FMOD's `finalvalue`; the parameter's own `value()` and
+    `reached()` stay 0.
   - It has the range above and no other, starts nowhere and moves at once, so its options and its record say its type
     and nothing else: a range, an `initial`, a speed, whole numbers or labels are `NotSupported`. A curve holds what its
     ends come to past them, so no range is missed. A set of one, the mixer's, an emitter's or a voice's, is
@@ -3944,7 +3951,7 @@ effect's.
   it, so it comes back where it would have been.
 - **An update visits a parameter while one is on its way or was set,** and reads the curves of those that moved alone;
   with none, it visits none. A voice's are read where the update weighs it, when one of its sound's was set or a value
-  one of them reads moved, its distance and its angles where it or the listener did.
+  one of them reads moved, its distance, its angles and its speeds where it or the listener did.
 - **A parameter is a counted resource** (decision 104): its copies share it, and a curve holds it, so one whose handle
   the program dropped goes on to the value last set and stays there. A curve is held by the bus or the send it drives
   and goes with it.
@@ -3983,6 +3990,10 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
 - **`positionX()`, `positionY()` and `positionZ()`** read where it was last set, and `setPosition(x:, y:, z:)` sets it;
   `smoothingTime()` and `setSmoothingTime(smoothingTime:)` read and set its smoothing time, 0 a step, from its next move
   on, a glide under way keeping its own. Each is kept on the program's side and sends nothing.
+- **`setVelocity(x:, y:, z:)`** sets how fast the emitter goes and which way, in the program's units a second, 0 until
+  set and held until set again, so one that stops is set to 0; `velocityX()`, `velocityY()` and `velocityZ()` read it.
+  It moves nothing, its place being what `setPosition` says, and is read by a curve by its voices' speed (§ Game
+  parameters) alone. A program with physics sets both each frame.
 - **`playAt(sound:, emitter:)`** plays a placed sound where the emitter is: its voice node set there, with the
   sound's distance settings, by the update that starts it, where the emitter was last set then, and following the
   emitter as it moves. **`playAtPosition(sound:, x:, y:, z:)`** plays it at a fixed place, its voice node never moved.
@@ -4000,6 +4011,8 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   the listener's smoothing time, `listenerSmoothingTime()`, 0.01 by default, which `setListenerSmoothingTime(smoothingTime:)`
   sets from its next move on, 0 a step; one the graph refuses is tried again at the next update.
   `listenerPositionX()` to `listenerUpZ()` read them as set.
+  Its velocity is set and read so too, `setListenerVelocity(x:, y:, z:)` and `listenerVelocityX()` to
+  `listenerVelocityZ()`, 0 until set, and sends the context nothing.
 - **Its record of the listener starts where the context's is** at the mixer's make, each parameter's `value()`, and
   the mixer sends the listener nothing until one of its values is set apart from it, so what a program scheduled on the
   context's listener before plays on. The context's `AudioListener` stays the lower tier's, for a program's own panners:
@@ -4010,8 +4023,8 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   and the listener were last set, so a move counts from the call that sets it, before an update sends it, and a voice
   at an emitter dropped is weighed where the emitter was last set.
 - **Their refusals change nothing:**
-  - an emitter's position, at its make or a move, a play's, or the listener's position or orientation, infinite or
-    NaN, is `Range`;
+  - an emitter's position, at its make or a move, a play's, the listener's position or orientation, or a velocity of
+    either, infinite or NaN, is `Range`;
   - an emitter's or the listener's smoothing time below 0, infinite, NaN or of 2^51 frames or more at the context's
     rate, which the graph's `setSmoothingTime` refuses, is `Range`;
   - an emitter of another mixer at `playAt` is `InvalidAccess`;
@@ -4527,6 +4540,22 @@ the thirteenth, written for two mutations the others missed, is proved by them (
   whose curves name one to the bit the sound given them in code;
 - and a car's engine that passes a listener who turns after it, its level by its distance and its direction and its
   pitch by its elevation, held to the voice by hand and to the golden `builtin-params`.
+
+`tests/src/speed_params_tests.kama`, the `speed-params` cases, five of them, a scene and a golden: a voice's speeds,
+each red against a stub that took a velocity and its two types and kept and worked nothing out:
+- the two speeds of a voice at an emitter, one at a position and one played nowhere, each as last set with no update
+  between, at rest, passing, alongside, at two hundred velocities at random and past what a float32 holds; the same
+  after the emitter moved a thousand units with its velocity unset; and held once the emitter is dropped;
+- forty voices at random, at an emitter, at a position or nowhere, their level by their speed and their distance and
+  their pitch by their own speed, the velocities and the places set at random over 32 updates: to the bit a voice given
+  each change by hand;
+- an update reading a voice's curves once where any part of its emitter's velocity or the listener's was set otherwise,
+  once where the emitter moved too, not where either was set to what it was, nor for a sound with no such curve; and
+  drawing no memory;
+- a sound silent at rest virtual until the listener goes, then whole;
+- each velocity with a part infinite or NaN `Range` and the last kept; and each type's range, refusals and record;
+- and a car that speeds up past a listener who runs after it, its level by how fast they pass one another and its pitch
+  by its own speed, held to the voice by hand and to the golden `speed-params`.
 
 `tests/src/bent_curves_tests.kama`, the `bent-curves` cases, six of them, a scene and a golden: a curve's stretches bent
 by their points. Five and the two were red against a stub that kept no bend and refused none, and so was the
@@ -9506,3 +9535,24 @@ What they changed:
 - **A point and its record** (10): one made bent that is straight, or has no place or nothing it comes to; one made
   straight that bends; and the record's bend required, not 0 by default, not set, set or read at the first, or answered
   as what the point comes to.
+
+### A voice's speed (AUD-30's second part, step 6e2, decision 133, 2026-12-28)
+
+Each of the five `speed-params` cases (`tests/src/speed_params_tests.kama`), its scene and its golden were red against a
+stub that took a velocity and its two types and kept and worked nothing out.
+
+**54 mutations: 54 caught** (`.scratch/6e2/mutate.py`, as step 6c's). One was missed at first, the voice's own speed
+past what a float32 holds left as it was, which no case went to; one kama refused, a voice played nowhere still, was
+written another way.
+
+What they changed:
+- **What each reads** (9): the voice's velocity alone, the listener's alone or their places; its own less the
+  listener's, or the listener's; the two crossed; and either past what a float32 holds, or none of it kept.
+- **Whose velocity it is** (11): the listener's its forward, or a part of it another's or lost; a voice played nowhere
+  still, or one at a position going with the listener; and an emitter's lost, its parts crossed, or its place.
+- **An emitter's** (12): a set that moves it, sets nothing or crosses two parts; every set counted, none, or a change of
+  one part not; and it answered as another part or as its place.
+- **The listener's** (6): kept as its up or its place, two parts crossed, and answered as another part or its place.
+- **The parameter** (10): either type the other's, on the way in or out; either not one the mixer works out; and either
+  end of its range another.
+- **What is refused** (6): each part of either velocity not asked.

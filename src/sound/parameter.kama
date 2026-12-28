@@ -27,9 +27,11 @@ import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::m
 export { GameParameter, GameParameterOptions, ParameterType, CurvePoint };
 
 // What sets a game parameter (decision 133), FMOD's parameter types: the game, or the mixer, which works each voice's
-// own from where it and the listener are. A parameter's record carries it by its name.
+// own from where it and the listener are, `Distance`, `Direction` and `Elevation`, or from the velocities the program
+// gives them, `Speed` how fast they pass one another and `SpeedAbsolute` the voice's own. A parameter's record carries
+// it by its name.
 @generate(Serializable, Deserializable)
-type enum ParameterType { GameControlled, Distance, Direction, Elevation; }
+type enum ParameterType { GameControlled, Distance, Direction, Elevation, Speed, SpeedAbsolute; }
 
 // How a game parameter is made (decision 133).
 type value GameParameterOptions {
@@ -71,6 +73,8 @@ fn Sense senseOf(ParameterType type) {
         case Distance: Sense::Distance;
         case Direction: Sense::Direction;
         case Elevation: Sense::Elevation;
+        case Speed: Sense::Speed;
+        case SpeedAbsolute: Sense::SpeedAbsolute;
     };
 }
 
@@ -82,11 +86,25 @@ fn bool isPlain(GameParameterOptions options) {
 
 // The range of a parameter of `options`, its type's own for one the mixer works.
 fn float32 leastOf(GameParameterOptions options) {
-    return match (options.type) { case GameControlled: options.minimum; case Distance: 0; case Direction: -180; case Elevation: -90; };
+    return match (options.type) {
+        case GameControlled: options.minimum;
+        case Distance: 0;
+        case Direction: -180;
+        case Elevation: -90;
+        case Speed: 0;
+        case SpeedAbsolute: 0;
+    };
 }
 
 fn float32 mostOf(GameParameterOptions options) {
-    return match (options.type) { case GameControlled: options.maximum; case Distance: MOST_FLOAT; case Direction: 180; case Elevation: 90; };
+    return match (options.type) {
+        case GameControlled: options.maximum;
+        case Distance: MOST_FLOAT;
+        case Direction: 180;
+        case Elevation: 90;
+        case Speed: MOST_FLOAT;
+        case SpeedAbsolute: MOST_FLOAT;
+    };
 }
 
 // Whether `value`, a finite one, is a whole number.
@@ -189,6 +207,8 @@ type resource GameParameter implements Copyable<This>(bare: give) {
             case Distance: ParameterType::Distance;
             case Direction: ParameterType::Direction;
             case Elevation: ParameterType::Elevation;
+            case Speed: ParameterType::Speed;
+            case SpeedAbsolute: ParameterType::SpeedAbsolute;
         };
     }
 

@@ -5,6 +5,19 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- A voice's speed as a game parameter (AUD-30's second part, step 6e's second part, decision 133, 2026-12-28):
+  `Emitter.setVelocity(x:, y:, z:)`, `Mixer.setListenerVelocity(x:, y:, z:)`, what each was set to, and
+  `ParameterType`'s `Speed` and `SpeedAbsolute`, new.
+  - `Speed` is how fast a voice and the listener pass one another, and `SpeedAbsolute` how fast the voice goes itself,
+    worked out by the mixer for each voice and read by a sound's curves as its distance is.
+  - A velocity is what the program sets, 0 until set and held until set again; it moves nothing, and moving nothing else
+    sets it. A voice played at a position stands still, and one played nowhere goes with the listener.
+  - Changed: `ParameterType` has two cases more, so a `match` of a program's over it needs both.
+  - Held by five `speed-params` cases, forty voices at random to the bit as by hand among them, a scene and the golden
+    `speed-params`.
+  - Its costs: 12 B an emitter and 12 a mixer; after brotli 198 B of web code on sfx's page build and 81 isolated,
+    which uses none yet, and none of the loop's.
+
 - A curve's bent stretches (AUD-30's second part, step 6d's fifth part, decision 133, 2026-12-28): `CurvePoint.bend`,
   `CurvePoint.bent(at:, to:, bend:)`, `CurvePointRecord`'s `bend` and `CurveRecord.bendAt(index:, bend:)`, new.
   - The stretch of a curve after a point bends by its `bend`, from -1 to 1, 0 a straight line: halfway along it the

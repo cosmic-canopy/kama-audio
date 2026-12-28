@@ -11,13 +11,15 @@
 //   `update()` moves each of its voices there, gliding over its smoothing time (decision 110): 10 ms by default, as a
 //   bus's level does (decision 109), so an emitter moved each frame never steps its voices' pan or distance. A
 //   smoothing time of 0 steps, for a jump; one set applies from its next move.
+// - **It has a velocity, the program's to set** (decision 133), `setVelocity(x:, y:, z:)` in the program's units a
+//   second, 0 until set: what a curve by its voices' speed reads (`audio::sound::ParameterType`). It moves nothing.
 // - **It may hold a game parameter's value of its own** (decision 133, `audio::sound::GameParameter`), which the curves
 //   of every voice playing at it read in place of the mixer's: `setParameter(parameter:, value:)`, an enemy's own
 //   speed. The first set is there at once and one after it moves there at the parameter's speeds;
 //   `clearParameter(parameter:)` has its voices read the mixer's again.
-// - **A refusal changes nothing:** a position not finite, or a smoothing time below 0, not finite, or past what the
-//   graph counts in frames, `Range`; every emitter the mixer declared held, `TooManyEmitters`; and no room in the
-//   mixer's memory, `OutOfMemory`.
+// - **A refusal changes nothing:** a position or a velocity not finite, or a smoothing time below 0, not finite, or
+//   past what the graph counts in frames, `Range`; every emitter the mixer declared held, `TooManyEmitters`; and no
+//   room in the mixer's memory, `OutOfMemory`.
 
 import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::ParameterState,
          audio::mix::finite, audio::mix::countable, SoundMixer, GameParameter, std::memory::Shared };
@@ -55,6 +57,12 @@ type resource EmitterState {
 
     public const fn float32 z() { return this.place.z(); }
 
+    public const fn float32 goesX() { return this.place.goesX(); }
+
+    public const fn float32 goesY() { return this.place.goesY(); }
+
+    public const fn float32 goesZ() { return this.place.goesZ(); }
+
     public const fn float32 smoothingTime() { return this.place.smoothingTime(); }
 
     // The context's sample rate, by which its smoothing time is counted in frames.
@@ -64,6 +72,8 @@ type resource EmitterState {
     public fn Shared<EmitterPlace, AudioMemory> shared() { return copy this.place; }
 
     public fn void moveTo(float32 x, float32 y, float32 z) { this.place.moveTo(x: x, y: y, z: z); }
+
+    public fn void goAt(float32 x, float32 y, float32 z) { this.place.goAt(x: x, y: y, z: z); }
 
     public fn void smoothingSet(float32 smoothingTime) { this.place.smoothingSet(smoothingTime: smoothingTime); }
 
@@ -130,6 +140,22 @@ type resource Emitter implements Copyable<This>(bare: give) {
     public fn Result<Unit, AudioError> setPosition(float32 x, float32 y, float32 z) {
         if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
         this.state.moveTo(x: x, y: y, z: z);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Its velocity as last set, in the program's units a second.
+    public const fn float32 velocityX() { return this.state.goesX(); }
+
+    public const fn float32 velocityY() { return this.state.goesY(); }
+
+    public const fn float32 velocityZ() { return this.state.goesZ(); }
+
+    // Sets how fast it goes and which way, in the program's units a second (decision 133), 0 until set and held until
+    // set again, which its voices' `ParameterType::Speed` and `SpeedAbsolute` read; it moves nothing, its place being
+    // what `setPosition` says. `Range` for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setVelocity(float32 x, float32 y, float32 z) {
+        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
+        this.state.goAt(x: x, y: y, z: z);
         return Result::Ok(value: Unit::Unit);
     }
 

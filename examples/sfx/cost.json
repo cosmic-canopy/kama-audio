@@ -243,6 +243,14 @@
           "mixer": 409904,
           "buffers": 381560,
           "why": "AUD-30's second part, step 6e1 (decision 133): an emitter counts how often it moved, 8 B each of the scene's two, and a sound how many of its level's and its pitch's curves read a parameter the mixer works out itself, 16 B each of its three."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930124,
+          "mixer": 409936,
+          "buffers": 381560,
+          "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): a velocity of 12 B for each emitter, sfx's two, and for the listener, 32 B in all as their blocks are aligned."
         }
       ]
     },
@@ -488,6 +496,14 @@
           "mixer": 302784,
           "buffers": 381028,
           "why": "AUD-30's second part, step 6e1 (decision 133): an emitter counts how often it moved, 8 B each of the scene's two, and a sound how many of its level's and its pitch's curves read a parameter the mixer works out itself, 16 B each of its three."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859616,
+          "mixer": 302816,
+          "buffers": 381028,
+          "why": "AUD-30's second part, step 6e2, a voice's speed (decision 133): a velocity of 12 B for each emitter, sfx's two, and for the listener, 32 B in all as their blocks are aligned."
         }
       ]
     }

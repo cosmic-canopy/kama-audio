@@ -18,12 +18,12 @@ import { Tally, named, countedIn, roomFor, readyIn, constantOf,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::StealRule,
          audio::sound::PickRule, audio::sound::VirtualReturn, audio::sound::Bus, audio::sound::BusOptions,
-         audio::sound::SoundRecord, audio::sound::SoundAssets,
+         audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::GameParameter, audio::sound::CurveRecord,
          std::collections::DynamicArray, std::memory::Owned,
          std::serialization::text::json::deserializeJsonBuffer, std::serialization::text::json::serializeJsonBuffer,
          std::serialization::text::json::mergeJsonBuffer };
 
-export { soundDataTests };
+export { soundDataTests, Shelf };
 
 // What every case hands `fromRecord`: buffers and buses by name, each answered as a copy of what it holds.
 type resource Shelf implements SoundAssets {
@@ -31,12 +31,16 @@ type resource Shelf implements SoundAssets {
     DynamicArray<AudioBuffer> buffers;
     DynamicArray<string> busNames;
     DynamicArray<Bus> buses;
+    DynamicArray<string> parameterNames;
+    DynamicArray<GameParameter> parameters;
 
     public ctor make() {
         this.bufferNames = DynamicArray::<string>.empty();
         this.buffers = DynamicArray::<AudioBuffer>.empty();
         this.busNames = DynamicArray::<string>.empty();
         this.buses = DynamicArray::<Bus>.empty();
+        this.parameterNames = DynamicArray::<string>.empty();
+        this.parameters = DynamicArray::<GameParameter>.empty();
     }
 
     // It answers `buffer` for `name`.
@@ -64,6 +68,21 @@ type resource Shelf implements SoundAssets {
         isize i = 0;
         while (i < this.busNames.length()) {
             if (this.busNames[i] == name) { return Optional::Some(value: copy this.buses[i]); }
+            i = i + 1;
+        }
+        return Optional::None;
+    }
+
+    // It answers `parameter` for `name`.
+    public fn void putParameter(string name, GameParameter parameter) {
+        this.parameterNames.add(item: give name);
+        this.parameters.add(item: give parameter);
+    }
+
+    public fn Optional<GameParameter> parameterNamed(const ref string name) {
+        isize i = 0;
+        while (i < this.parameterNames.length()) {
+            if (this.parameterNames[i] == name) { return Optional::Some(value: copy this.parameters[i]); }
             i = i + 1;
         }
         return Optional::None;
@@ -200,7 +219,7 @@ fn SoundOptions everyOption() {
 
 // A record naming every field, none its default, as `serializeJsonBuffer` writes it: each field in its order.
 fn string everyField() {
-    return "{\"gain\":0.5,\"priority\":7,\"fade\":0.25,\"voiceLimit\":3,\"steal\":\"Farthest\",\"pick\":\"Shuffle\",\"randomPitch\":50,\"randomVolume\":3,\"placed\":true,\"distanceModel\":\"Exponential\",\"refDistance\":2,\"maxDistance\":50,\"rolloffFactor\":0.5,\"loop\":true,\"loopStart\":0.125,\"loopEnd\":0.5,\"virtualReturn\":\"Resume\",\"cooldown\":0.0625,\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\",\"weight\":1},{\"name\":\"b\",\"weight\":2.5}]}";
+    return "{\"gain\":0.5,\"priority\":7,\"fade\":0.25,\"voiceLimit\":3,\"steal\":\"Farthest\",\"pick\":\"Shuffle\",\"randomPitch\":50,\"randomVolume\":3,\"placed\":true,\"distanceModel\":\"Exponential\",\"refDistance\":2,\"maxDistance\":50,\"rolloffFactor\":0.5,\"loop\":true,\"loopStart\":0.125,\"loopEnd\":0.5,\"virtualReturn\":\"Resume\",\"cooldown\":0.0625,\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\",\"weight\":1},{\"name\":\"b\",\"weight\":2.5}],\"gainCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":2,\"label\":\"\",\"to\":-6}]}],\"pitchCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-50}]}]}";
 }
 
 // "" when `record` names the bus `bus` and the variations `a` weighted 1 and `b` weighted 2.5, or why not.
@@ -221,7 +240,7 @@ fn string namesAandB(const ref SoundRecord record, const ref string bus) {
 // A record read from nothing, "{}", and one made in code, `SoundRecord.make()`, each hold `SoundOptions`' defaults, the
 // master's bus and no variations, and write every field under its name.
 fn string readsDefaults() {
-    string want = "{\"gain\":1,\"priority\":128,\"fade\":0.01,\"voiceLimit\":0,\"steal\":\"Quietest\",\"pick\":\"RandomNoRepeat\",\"randomPitch\":0,\"randomVolume\":0,\"placed\":false,\"distanceModel\":\"Inverse\",\"refDistance\":1,\"maxDistance\":10000,\"rolloffFactor\":1,\"loop\":false,\"loopStart\":0,\"loopEnd\":0,\"virtualReturn\":\"Elapsed\",\"cooldown\":0,\"bus\":\"\",\"variations\":[]}";
+    string want = "{\"gain\":1,\"priority\":128,\"fade\":0.01,\"voiceLimit\":0,\"steal\":\"Quietest\",\"pick\":\"RandomNoRepeat\",\"randomPitch\":0,\"randomVolume\":0,\"placed\":false,\"distanceModel\":\"Inverse\",\"refDistance\":1,\"maxDistance\":10000,\"rolloffFactor\":1,\"loop\":false,\"loopStart\":0,\"loopEnd\":0,\"virtualReturn\":\"Elapsed\",\"cooldown\":0,\"bus\":\"\",\"variations\":[],\"gainCurves\":[],\"pitchCurves\":[]}";
     string why = "";
     Optional<SoundRecord> read = recordOf(src: "{}", why: why);
     SoundRecord r = match (give read) { case Some(value: x): give x; case None: { return "\"{}\": ${why}"; } };
@@ -277,6 +296,12 @@ fn string madeInCode() {
     SoundRecord r = SoundRecord.of(options: everyOption(), bus: "sfx");
     r.addVariation(name: "a", weight: 1);
     r.addVariation(name: "b", weight: 2.5);
+    CurveRecord level = CurveRecord.of(parameter: "speed");
+    level.addPoint(at: 2, to: -6);
+    r.addGainCurve(curve: give level);
+    CurveRecord pitch = CurveRecord.of(parameter: "surface");
+    pitch.addPointAt(label: "mud", to: -50);
+    r.addPitchCurve(curve: give pitch);
     string why = "";
     Optional<SoundOptions> o = optionsIn(record: r, why: why);
     SoundOptions got = match (o) { case Some(value: x): x; case None: { return "made in code: ${why}"; } };

@@ -14,15 +14,149 @@
 //   from it draws its own state from its mixer's memory, as `make` does.
 
 import { audio::AudioBuffer, audio::AudioError, audio::DistanceModelType, SoundOptions, StealRule, PickRule,
-         VirtualReturn, Bus, std::collections::DynamicArray };
+         VirtualReturn, Bus, GameParameter, GameParameterOptions, std::collections::DynamicArray };
 
-export { SoundRecord, VariationRecord, SoundAssets };
+export { SoundRecord, VariationRecord, GameParameterRecord, CurveRecord, CurvePointRecord, SoundAssets };
 
-// What a program hands `Sound.fromRecord` to resolve a record's names (decision 127): the buffer a variation names and
-// the bus a record names, each a copy sharing what the program holds, or none for a name it does not know.
+// What a program hands `Sound.fromRecord` to resolve a record's names (decisions 127 and 133): the buffer a variation
+// names, the bus a record names and the game parameter a curve names, each a copy sharing what the program holds, or
+// none for a name it does not know.
 type contract SoundAssets for resource {
     fn Optional<AudioBuffer> bufferNamed(const ref string name);
     fn Optional<Bus> busNamed(const ref string name);
+    fn Optional<GameParameter> parameterNamed(const ref string name);
+}
+
+// A game parameter's definition as data (decision 133): `GameParameterOptions`' every field under its name and default,
+// and its labels, its values' names from 0 on. With labels it is discrete, from 0 to its last label, whatever range it
+// says.
+@generate(Serializable, Deserializable)
+type resource GameParameterRecord {
+    @field(default) float32 minimum = 0;
+    @field(default) float32 maximum = 1;
+    @field(default) float32 initial = 0;
+    @field(default) string initialLabel = "";
+    @field(default) float32 riseSpeed = 0;
+    @field(default) float32 fallSpeed = 0;
+    @field(default) bool discrete = false;
+    @field(name: "labels", default) DynamicArray<string> listed = DynamicArray.withCapacity(capacity: 0);
+
+    // A record of `GameParameterOptions`' defaults, with no labels.
+    public ctor make() {}
+
+    // A record of `options`, with no labels.
+    public ctor of(GameParameterOptions options) {
+        this.minimum = options.minimum;
+        this.maximum = options.maximum;
+        this.initial = options.initial;
+        this.riseSpeed = options.riseSpeed;
+        this.fallSpeed = options.fallSpeed;
+        this.discrete = options.discrete;
+    }
+
+    // Its next value's name is `label`.
+    public fn void addLabel(string label) { this.listed.add(item: give label); }
+
+    // It starts at the value `label` names, "" for the one its options' `initial` says.
+    public fn void startAt(string label) { this.initialLabel = give label; }
+
+    // How many labels it lists.
+    public const fn isize labels() { return this.listed.length(); }
+
+    // The name of its value `index`.
+    public const fn const ref string labelAt(isize index) { return this.listed[index]; }
+
+    // Its options, a labelled one's range from 0 to its last label: `NotSupported` for a label empty or there twice,
+    // and `NotFound` for an initial label not among them.
+    public const fn Result<GameParameterOptions, AudioError> options() {
+        GameParameterOptions o = GameParameterOptions.make();
+        o.minimum = this.minimum;
+        o.maximum = this.maximum;
+        o.initial = this.initial;
+        o.riseSpeed = this.riseSpeed;
+        o.fallSpeed = this.fallSpeed;
+        o.discrete = this.discrete;
+        isize n = this.listed.length();
+        isize start = -1;
+        isize i = 0;
+        while (i < n) {
+            if (this.listed[i].isEmpty()) { return Result::Err(error: AudioError::NotSupported); }
+            isize j = 0;
+            while (j < i) {
+                if (this.listed[j] == this.listed[i]) { return Result::Err(error: AudioError::NotSupported); }
+                j = j + 1;
+            }
+            if (this.listed[i] == this.initialLabel) { start = i; }
+            i = i + 1;
+        }
+        if (n > 0) {
+            o.minimum = 0;
+            o.maximum = cast<float32>(n - 1);
+            o.discrete = true;
+        }
+        if (!this.initialLabel.isEmpty()) {
+            if (start < 0) { return Result::Err(error: AudioError::NotFound); }
+            o.initial = cast<float32>(start);
+        }
+        return Result::Ok(value: o);
+    }
+}
+
+// A point of a curve as data (decision 133): at its parameter's value `at`, or the one `label` names in its place, it
+// comes to `to`, which it must give.
+@generate(Serializable, Deserializable)
+type resource CurvePointRecord {
+    @field(default) float32 at = 0;
+    @field(default) string label = "";
+    @field float32 to = 0;
+
+    public ctor make() {}
+
+    public ctor of(float32 at, string label, float32 to) {
+        this.at = at;
+        this.label = give label;
+        this.to = to;
+    }
+
+    public const fn float32 value() { return this.at; }
+
+    public const fn const ref string name() { return this.label; }
+
+    public const fn float32 comesTo() { return this.to; }
+}
+
+// A curve by a game parameter as data (decision 133): the parameter's name, which a program's `SoundAssets` resolves,
+// and its points, each of which it must give.
+@generate(Serializable, Deserializable)
+type resource CurveRecord {
+    @field(name: "parameter") string by = "";
+    @field(name: "points") DynamicArray<CurvePointRecord> listed = DynamicArray.withCapacity(capacity: 0);
+
+    public ctor make() {}
+
+    // The curve by the parameter named `parameter`, with no points.
+    public ctor of(string parameter) { this.by = give parameter; }
+
+    // With its parameter at `at` it comes to `to`, after the rest.
+    public fn void addPoint(float32 at, float32 to) { this.listed.add(item: CurvePointRecord.of(at: at, label: "", to: to)); }
+
+    // With its parameter at the value `label` names it comes to `to`, after the rest.
+    public fn void addPointAt(string label, float32 to) {
+        this.listed.add(item: CurvePointRecord.of(at: 0, label: give label, to: to));
+    }
+
+    // Its parameter's name.
+    public const fn const ref string parameter() { return this.by; }
+
+    // How many points it lists.
+    public const fn isize points() { return this.listed.length(); }
+
+    // Its point at `index`: the value it is at, the label in its place or "", and what it comes to.
+    public const fn float32 pointAt(isize index) { return this.listed[index].value(); }
+
+    public const fn const ref string pointLabel(isize index) { return this.listed[index].name(); }
+
+    public const fn float32 pointTo(isize index) { return this.listed[index].comesTo(); }
 }
 
 // One of a record's variations: its buffer's name, which it must give, and its weight, 1 by default.
@@ -47,7 +181,8 @@ type resource VariationRecord {
 }
 
 // A sound's definition (decision 127): its options under `SoundOptions`' names and defaults, the name of the bus its
-// plays go to, "" for the master, and its variations.
+// plays go to, "" for the master, its variations, and the curves of its level, in dB, and of its pitch, in cents, by
+// game parameters (decision 133).
 @generate(Serializable, Deserializable)
 type resource SoundRecord {
     @field(default) float32 gain = 1;
@@ -70,6 +205,8 @@ type resource SoundRecord {
     @field(default) float64 cooldown = 0;
     @field(name: "bus", default) string busName = "";
     @field(name: "variations", default) DynamicArray<VariationRecord> listed = DynamicArray.withCapacity(capacity: 0);
+    @field(name: "gainCurves", default) DynamicArray<CurveRecord> levels = DynamicArray.withCapacity(capacity: 0);
+    @field(name: "pitchCurves", default) DynamicArray<CurveRecord> pitches = DynamicArray.withCapacity(capacity: 0);
 
     // A record of `SoundOptions`' defaults, playing on the master, with no variations.
     public ctor make() {}
@@ -101,6 +238,12 @@ type resource SoundRecord {
     public fn void addVariation(string name, float32 weight) {
         this.listed.add(item: VariationRecord.of(name: give name, weight: weight));
     }
+
+    // Its level's curves gain `curve`, in dB, after the rest.
+    public fn void addGainCurve(CurveRecord curve) { this.levels.add(item: give curve); }
+
+    // Its pitch's curves gain `curve`, in cents, after the rest.
+    public fn void addPitchCurve(CurveRecord curve) { this.pitches.add(item: give curve); }
 
     // Its options; `Range` for a voice limit `isize` cannot hold. Every other value is checked as `Sound.make` checks
     // it, where a sound is made from it.
@@ -142,4 +285,14 @@ type resource SoundRecord {
 
     // The weight of its variation at `index`.
     public const fn float32 variationWeight(isize index) { return this.listed[index].weight(); }
+
+    // How many curves of its level it lists, and the one at `index`.
+    public const fn isize gainCurves() { return this.levels.length(); }
+
+    public const fn const ref CurveRecord gainCurveAt(isize index) { return this.levels[index]; }
+
+    // How many curves of its pitch it lists, and the one at `index`.
+    public const fn isize pitchCurves() { return this.pitches.length(); }
+
+    public const fn const ref CurveRecord pitchCurveAt(isize index) { return this.pitches[index]; }
 }

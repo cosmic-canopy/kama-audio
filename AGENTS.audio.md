@@ -1710,11 +1710,20 @@ natively. What it built is SPEC.md; how, session by session, follows.
            scenes at random to the bit as sent by hand among them. 48 mutations, all caught, four missed at first.
          - *its costs:* 8 B of a context and 72 of a mixer, 40 on wasm32; sfx's web code 693 B more on its page build and
            542 isolated, the loop's 8 more isolated and 64 fewer on its page.
+       - **6d1 to 6d3's gate on this Mac** (`2610cee`), in four parts at once, 22 min: every step and every one of the
+         1,458 lines of step 5e's, 157 new, no debug Firefox run at its 300 s; the times over their records at a load of
+         7 to 10, the gate's own.
+       - **Step 6d4 built, test-first: whole numbers, labels and records** (SPEC.md §§ Game parameters, Sound records):
+         `GameParameterOptions.discrete`; `GameParameterRecord`, whose `labels` name a parameter's values; and
+         `SoundRecord.gainCurves` and `pitchCurves`, each by its parameter's name, its points at a number or a label.
+         - *held by* nine `param-data` cases, eight red against a stub, forty scenes at random to the bit as put at each
+           whole number by hand among them. 94 mutations, all caught at the first run.
+         - *its costs:* sfx's web code 3,068 B more on its page build and 3,546 isolated, which reads its sounds from
+           records, half of it std's reader and half the curves' making; the loop's none, and no memory unless used.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d4,
-            kinds and records; 6e, built-in parameters, how an
-            emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking,
-            Game parameters, Built-in parameters and Meters rows built.
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6e,
+            built-in parameters, how an emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES'
+            Sends and returns, Ducking, Game parameters, Built-in parameters and Meters rows built.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

@@ -42,7 +42,7 @@ import {
     audio::StereoPannerNode, audio::StereoPannerOptions, audio::DynamicsCompressorNode, audio::DynamicsCompressorOptions,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
     audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Bus, audio::sound::BusOptions,
-    audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::SoundMixer, std::memory::Owned,
+    audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::SoundMixer, audio::sound::GameParameter, std::memory::Owned,
     std::serialization::text::json::deserializeJsonBuffer,
 };
 
@@ -165,6 +165,8 @@ type resource SceneShelf implements SoundAssets {
         if (name == "shots") { return Optional::Some(value: copy this.shots); }
         return Optional::None;
     }
+
+    public fn Optional<GameParameter> parameterNamed(const ref string name) { return Optional::None; }
 }
 
 // Whether `e` is a cooldown's refusal (decision 127).

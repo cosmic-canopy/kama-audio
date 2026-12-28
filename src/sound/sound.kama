@@ -36,7 +36,7 @@ import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainN
          audio::mix::Curve, audio::mix::Curves, audio::mix::OwnValues,
          audio::mix::Sum, GameParameter, CurvePoint, audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
          std::collections::ConstView, std::collections::FixedArray, std::memory::AllocError, std::random::Rng,
-         std::math::pow, SoundRecord, SoundAssets };
+         std::math::pow, SoundRecord, CurveRecord, SoundAssets };
 
 export { Sound, SoundOptions, StealRule, PickRule, VirtualReturn, Variation, SoundMixer };
 
@@ -376,7 +376,9 @@ type resource Sound implements Copyable<This>(bare: give) {
     // this order, and then nothing changes: a voice limit `isize` cannot hold is `Range`; then `make`'s checks of the
     // weights and the options, and every sound held, `TooManySounds`; no room for its variations, `OutOfMemory`; a
     // variation's name `assets` does not resolve, then the bus's, `NotFound`; a bus of another mixer, `InvalidAccess`;
-    // and no room for the rest of its state, `OutOfMemory`.
+    // no room for the rest of its state, `OutOfMemory`; and then of each curve, its level's before its pitch's and each
+    // in its record's order, a parameter `assets` does not know or a label the parameter has not, `NotFound`, and what
+    // `setGainCurve` refuses (decision 133).
     public unsafe ctor Result<Sound, AudioError> fromRecord(SoundMixer mixer, const ref SoundRecord record, SoundAssets assets) {
         Result<SoundOptions, AudioError> read = record.options();
         SoundOptions options = match (read) {
@@ -426,7 +428,40 @@ type resource Sound implements Copyable<This>(bare: give) {
             if (!bus.madeBy(key: MixerKey.mint(), mixer: shared.where())) { return Result::Err(error: AudioError::InvalidAccess); }
             out = give bus;
         }
-        return Sound.assembled(shared: give shared, bus: give out, held: give held, options: options);
+        Result<Sound, AudioError> made = Sound.assembled(shared: give shared, bus: give out, held: give held, options: options);
+        Sound sound = match (give made) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        i = 0;
+        while (i < record.gainCurves() + record.pitchCurves()) {
+            bool pitch = i >= record.gainCurves();
+            Result<Unit, AudioError> r = pitch ? sound.follow(record: record.pitchCurveAt(index: i - record.gainCurves()), assets: assets, pitch: true)
+                                               : sound.follow(record: record.gainCurveAt(index: i), assets: assets, pitch: false);
+            match (r) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+            i = i + 1;
+        }
+        return Result::Ok(value: give sound);
+    }
+
+    // The curve `record` defines drives its level, or its pitch with `pitch`, by the parameter it names, resolved
+    // through `assets`: `NotFound` for one it does not know, or for a point's label the parameter has not; then the
+    // refusals of `setGainCurve`.
+    private unsafe fn Result<Unit, AudioError> follow(const ref CurveRecord record, SoundAssets assets, bool pitch) {
+        Optional<GameParameter> named = assets.parameterNamed(name: record.parameter());
+        GameParameter parameter = match (give named) {
+            case Some(value: p): give p;
+            case None: { return Result::Err(error: AudioError::NotFound); }
+        };
+        return this.driveBy(made: parameter.curveIn(key: MixerKey.mint(), mixer: this.state.mixerAt(), record: record), pitch: pitch);
+    }
+
+    private unsafe fn Result<Unit, AudioError> driveBy(Result<Curve, AudioError> made, bool pitch) {
+        Curve curve = match (give made) {
+            case Ok(value: x): give x;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
+        return this.state.drivenBy(curve: give curve, pitch: pitch);
     }
 
     // The sound of `held`, its variations in its mixer's memory, playing as `options` says on `bus`, once every check has
@@ -490,21 +525,12 @@ type resource Sound implements Copyable<This>(bare: give) {
     // its own value of the parameter, else its emitter's, else the mixer's, from its first frame on, and glides over 10
     // ms as that moves. `gain()` stays as made. `Bus.setGainCurve`'s refusals, and then nothing changes.
     public unsafe fn Result<Unit, AudioError> setGainCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
-        return this.drivenBy(parameter: parameter, points: points, pitch: false);
+        return this.driveBy(made: parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points), pitch: false);
     }
 
     // Has `parameter` change the pitch of every voice of it so, by a curve in cents, added to a play's random pitch.
     public unsafe fn Result<Unit, AudioError> setPitchCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
-        return this.drivenBy(parameter: parameter, points: points, pitch: true);
-    }
-
-    private unsafe fn Result<Unit, AudioError> drivenBy(ref GameParameter parameter, ConstView<CurvePoint> points, bool pitch) {
-        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points);
-        Curve curve = match (give made) {
-            case Ok(value: x): give x;
-            case Err(error: e): { return Result::Err(error: e); }
-        };
-        return this.state.drivenBy(curve: give curve, pitch: pitch);
+        return this.driveBy(made: parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points), pitch: true);
     }
 
     // What a voice of it reads of its curves, each reached with a key only the package mints (`SoundState`).

@@ -362,6 +362,8 @@ kyoten's fps example (KYR-65).
          unit.
          *Built 2026-12-27 (SPEC.md § Game parameters): `Mixer.setParamCurve`.*
        - **6d4. kinds and records:** whole numbers, labels, and a sound's curves and a parameter as data.
+         *Built 2026-12-27 (SPEC.md §§ Game parameters, Sound records): `GameParameterOptions.discrete`,
+         `GameParameterRecord` and its labels, `SoundRecord.gainCurves` and `pitchCurves`.*
      - **6e. built-in parameters:** distance, direction, elevation and speed, each a voice's, worked at each update by
        FMOD's definitions in Web Audio's frame and read by a game parameter's curves; how an emitter and the listener
        get a velocity asked first, FMOD's set by the game against Godot's, Unity's and Unreal's worked from their

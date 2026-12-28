@@ -555,6 +555,18 @@
           },
           "code": 236425,
           "why": "AUD-30's second part, step 6d3, an effect's parameter by curves (decision 133): each update reads the curves of the nodes' parameters whose game parameters moved and sends each to its node, linked whether or not a program has one, as a mixer's update visits its list of them. sfx has none until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 163378,
+            "sfx.js": 13919,
+            "sfx-worklet.js": 62196
+          },
+          "code": 239493,
+          "why": "AUD-30's second part, step 6d4, a sound's curves in its record (decision 133): sfx reads its three sounds from data, so std's JSON reader takes two record types more, a curve and a point, about 2.0 KB of the isolated build, and a sound read may be given curves, whose making sfx had never linked, about 2.2 KB. sfx's records name none until step 6f."
         }
       ]
     },
@@ -1066,6 +1078,17 @@
           },
           "code": 174922,
           "why": "AUD-30's second part, step 6d3, an effect's parameter by curves (decision 133): each update reads the curves of the nodes' parameters whose game parameters moved and sends each to its node, linked whether or not a program has one, as a mixer's update visits its list of them. sfx has none until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 164725,
+            "sfx.js": 13743
+          },
+          "code": 178468,
+          "why": "AUD-30's second part, step 6d4, a sound's curves in its record (decision 133): sfx reads its three sounds from data, so std's JSON reader takes two record types more, a curve and a point, about 2.0 KB of the isolated build, and a sound read may be given curves, whose making sfx had never linked, about 2.2 KB. sfx's records name none until step 6f."
         }
       ]
     }

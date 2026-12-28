@@ -5,6 +5,21 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- Game parameters of whole numbers, their labels, and a parameter and a sound's curves as data (AUD-30's second part,
+  step 6d's last part, decision 133, 2026-12-27): `GameParameterOptions.discrete`, `GameParameterRecord`, `CurveRecord`,
+  `CurvePointRecord`, `GameParameter.fromRecord`, `GameParameter.valueNamed` and `GameParameter.discrete`, new.
+  - A discrete parameter is the whole number nearest to what it is set to, and steps through them at its seek speed.
+  - `GameParameterRecord` is a parameter as data, any std backend's. With `labels` it is discrete, from 0 to the last of
+    them, and a sound's record names a surface `mud` rather than 1; `valueNamed(label:)` answers a label's number.
+  - `SoundRecord` holds a sound's curves, `gainCurves` and `pitchCurves`, each by its parameter's name, its points at a
+    number or at a label. `Sound.fromRecord` sets them.
+  - Changed: `SoundAssets`, which a program implements for `Sound.fromRecord`, asks for one more function,
+    `parameterNamed(name:)`; one with no parameters answers `Optional::None`. A `SoundRecord` writes the two lists of
+    curves last, after `variations`.
+  - Held by nine `param-data` cases, forty scenes at random to the bit as put at each whole number by hand among them.
+  - Its costs: no memory unless used; and after brotli 3,068 B of web code on sfx's page build and 3,546 isolated, which
+    reads its sounds from records, the loop's none.
+
 - An effect's parameter by a game parameter (AUD-30's second part, step 6d's third part, decision 133, 2026-12-27):
   `Mixer.setParamCurve(param:, parameter:, points:)`, new.
   - It sets any `AudioParam` of the mixer's context, a filter's cutoff or a compressor's threshold, in its own unit: a

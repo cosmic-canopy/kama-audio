@@ -21,8 +21,8 @@ Decision 31 sets the first cut:
 | Module | What it holds |
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `StereoPannerNode`, `StereoPannerOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Send`, `SendOptions`, `Snapshot`, `SnapshotOptions`, `GameParameter`, `GameParameterOptions`, `CurvePoint`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
-| `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); its game parameters, `ParameterState` and `Parameters`, the `Curve`s that read them, and `DrivenParam`, a node's parameter they set (§ Game parameters); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Send`, `SendOptions`, `Snapshot`, `SnapshotOptions`, `GameParameter`, `GameParameterOptions`, `CurvePoint`, `GameParameterRecord`, `CurveRecord`, `CurvePointRecord`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
+| `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); its game parameters, `ParameterState` and `Parameters`, a labelled one's `Labels`, the `Curve`s that read them, and `DrivenParam`, a node's parameter they set (§ Game parameters); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -3286,26 +3286,34 @@ public API alone (decision 2), so a program could build it itself.
   KBIN or a program's own, through `@generate(Serializable, Deserializable)`. The package names no format and reads no
   file, so the program chooses both, and a sound an editor or a game's content defines needs no mapping of its own.
 - **It holds `SoundOptions`' every field under its name and default** (§ `audio::sound::Sound`), each optional on the
-  wire, so a record names only what differs; `bus`, the name of the bus its plays go to, "" for the master; and
+  wire, so a record names only what differs; `bus`, the name of the bus its plays go to, "" for the master;
   `variations`, a list of `VariationRecord`s, each a buffer's `name`, which it must give, and its `weight`, 1 by
-  default. The enums cross by their names: `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's
+  default; and `gainCurves` and `pitchCurves`, its curves by game parameters (§ Game parameters), a level's in dB and a
+  pitch's in cents, each a list of `CurveRecord`s: a `parameter`, by name, and its `points`, both of which it must give.
+  A point is at `at`, 0 by default, or at the value `label` names in its place, and says what it comes to, `to`, which
+  it must give. The enums cross by their names: `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's
   `DistanceModelType`. `voiceLimit` crosses as an `int64`, as kama gives an `isize` no wire form.
 - **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
   `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`, `loop`,
-  `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus` and `variations`, each variation its `name` then its
-  `weight`. A record read from `{}` holds the defaults and writes them all.
+  `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
+  `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label` and `to`. A
+  record read from `{}` holds the defaults and writes them all.
 - **A layer of data merges into a record** through std's `merge…` reads (`mergeJsonBuffer(src:, into:, strict:)`),
   replacing only what it names, a list of variations whole, and a layer wrong anywhere leaves the record as it was.
 - **It is made in code too:** `SoundRecord.make()`, the defaults, and `SoundRecord.of(options:, bus:)`, with
-  `addVariation(name:, weight:)` adding one after the rest. Its readers: `options()`, a `Result<SoundOptions,
-  AudioError>`, `Range` for a voice limit `isize` cannot hold, as on wasm32 one past 2^31 − 1; `bus()`; `variations()`,
-  how many it lists; and `variationName(index:)` and `variationWeight(index:)`. A `VariationRecord` is made by
+  `addVariation(name:, weight:)` adding one after the rest, and `addGainCurve(curve:)` and `addPitchCurve(curve:)` a
+  `CurveRecord.of(parameter:)` given its points by `addPoint(at:, to:)` and `addPointAt(label:, to:)`. Its readers:
+  `options()`, a `Result<SoundOptions, AudioError>`, `Range` for a voice limit `isize` cannot hold, as on wasm32 one
+  past 2^31 − 1; `bus()`; `variations()`, how many it lists; `variationName(index:)` and `variationWeight(index:)`; and
+  `gainCurves()`, `gainCurveAt(index:)`, `pitchCurves()` and `pitchCurveAt(index:)`, a curve's own being `parameter()`,
+  `points()`, `pointAt(index:)`, `pointLabel(index:)` and `pointTo(index:)`. A `VariationRecord` is made by
   `VariationRecord.make()` or `VariationRecord.of(name:, weight:)` and answers `name()` and `weight()`.
 - **`Sound.fromRecord(mixer:, record:, assets:)` makes the sound a record defines,** as `Sound.make` makes one of the
-  same options and buffers, set to the same bus: the two render alike, sample for sample. Each name is resolved
-  through `assets`, a `SoundAssets` the program implements: `bufferNamed(name:)`, an `Optional<AudioBuffer>`, a copy
-  sharing what the program holds, and `busNamed(name:)`, an `Optional<Bus>`, asked only for a record naming a bus. It
-  is `unsafe`, as `setBus` is.
+  same options and buffers, set to the same bus and given the same curves in turn: the two render alike, sample for
+  sample. Each name is resolved through `assets`, a `SoundAssets` the program implements: `bufferNamed(name:)`, an
+  `Optional<AudioBuffer>`, a copy sharing what the program holds; `busNamed(name:)`, an `Optional<Bus>`, asked only for
+  a record naming a bus; and `parameterNamed(name:)`, an `Optional<GameParameter>`, asked for each curve. It is
+  `unsafe`, as `setBus` is.
 - **A record is the program's data, not the sound's state:** what std draws for it is the program's, and `fromRecord`
   draws the sound's state from the mixer's memory as `make` draws it, the same blocks.
 - **Its refusals change nothing,** checked in this order:
@@ -3316,7 +3324,10 @@ public API alone (decision 2), so a program could build it itself.
   - a variation's name `assets` does not resolve, then the bus's, is `AudioError::NotFound`, Web Audio 1.1's
     `NotFoundError`;
   - a bus of another mixer is `InvalidAccess`;
-  - no room for the rest of its state is `OutOfMemory`, the mixer's place given back as its state drops.
+  - no room for the rest of its state is `OutOfMemory`, the mixer's place given back as its state drops;
+  - then each curve's, its level's before its pitch's, in the record's order: a parameter's name `assets` does not
+    resolve, or a point's label its parameter has not, is `NotFound`, and the rest are `setGainCurve`'s (§ Game
+    parameters). The sound made is dropped with it, so nothing is left drawn.
 
 ### Voices
 
@@ -3839,6 +3850,21 @@ effect's.
   the audio side's clock from where it had reached, so it is the same however often the updates fall. `reached()` is
   where the last update found it. **`jumpTo(value:)`** passes the speed, FMOD's `ignoreseekspeed`, for a scene that
   starts over; a value set after it in the same frame is moved to from there.
+- **A discrete one holds whole numbers alone,** `GameParameterOptions.discrete`, false by default, FMOD's discrete
+  parameter: a fight's intensity of 0 to 3. A value set is the whole number nearest to it, a half the one above, then
+  within its range, whose ends and `initial` must be whole. With a seek speed it steps through them, read at the whole
+  number nearest to where it is on its way, so its curves move at a step alone; and an emitter's and a voice's own value
+  of it does the same.
+- **Its labels name its values, in data:** `GameParameter.fromRecord(mixer:, record:)` makes one as a
+  `GameParameterRecord` defines it, `GameParameterOptions`' every field under its name and default and `labels`, a list
+  of names. With labels it is discrete, from 0 to its last label, FMOD's labelled parameter, whatever range the record
+  says, and starts at the one `initialLabel` names, else at `initial`. A program sets it by number, as its own enum
+  casts to one, and `valueNamed(label:)` answers the number of a label its data names, its case counted, or none. So a
+  surface is `asphalt`, `mud` or `snow` in a sound's record, wherever each stands among them (§ Sound records).
+  - The record crosses by any std backend, every field optional, and is made in code by `make()` or `of(options:)`,
+    `addLabel(label:)` and `startAt(label:)`; `options()` answers its options, and `labels()` and `labelAt(index:)` its
+    labels. It writes `minimum`, `maximum`, `initial`, `initialLabel`, `riseSpeed`, `fallSpeed`, `discrete` and
+    `labels`, in that order. Its name is the program's to keep, as a buffer's is.
 - **`Bus.setGainCurve(parameter:, points:)` and `Send.setLevelCurve(parameter:, points:)`** have its level changed by a
   curve of it, in dB, in place of the curve by that parameter before, no points taking it out. A key's too, how hard it
   drives its compressor.
@@ -3885,7 +3911,8 @@ effect's.
 - **A parameter is a counted resource** (decision 104): its copies share it, and a curve holds it, so one whose handle
   the program dropped goes on to the value last set and stays there. A curve is held by the bus or the send it drives
   and goes with it.
-- **Its memory is the mixer's** (decision 36): a block for its state and one for a curve's points; the bus's or the
+- **Its memory is the mixer's** (decision 36): a block for its state, one for its labels where it has any, each its text
+  and 4 bytes, and one for a curve's points; the bus's or the
   send's level's, a snapshot's own (§ Snapshots); its list of curves and the mixer's lists of the parameters and of the
   levels they drive, each a block for four, then one of twice as many as it fills each. A sound's curves of its level,
   those of its pitch, and an emitter's own values are such lists too, each drawn at its first set. The voices' own are
@@ -3894,9 +3921,11 @@ effect's.
   are one list of the mixer's, with a list of its curves each. An update draws none. Of the
   graph it takes no row and no connection, and of the pool of events one for a level once it has been changed.
 - **Its refusals change nothing:** a range, a value or a speed not finite, a minimum above the maximum, an initial value
-  outside them, a speed below 0, a point not finite or one whose `at` is below the one's before it, `Range`; a parameter
-  of another mixer and an `AudioParam` of another context, `InvalidAccess`; one its node sets, a compressor's automatic
-  `makeupGain`, `InvalidState`; a voice that is over, `VoiceGone`; and no room in the mixer's memory, `OutOfMemory`.
+  outside them, one of the three not whole of a discrete one, a speed below 0, a point not finite or one whose `at` is
+  below the one's before it, `Range`; a label empty or there twice, `NotSupported`, and an `initialLabel` not among
+  them, `NotFound`, each before the rest; a parameter of another mixer and an `AudioParam` of another context,
+  `InvalidAccess`; one its node sets, a compressor's automatic `makeupGain`, `InvalidState`; a voice that is over,
+  `VoiceGone`; and no room in the mixer's memory, `OutOfMemory`.
 
 ### Emitters and the listener
 
@@ -4416,6 +4445,23 @@ to, worked apart in float64:
   row back, and none at rest;
 - and a storm's distance over the lowpass's frequency and the compressor's threshold is held to the scene by hand and to
   the golden `param-curves`.
+
+`tests/src/parameter_data_tests.kama`, the `param-data` cases, nine of them, whole numbers, labels and records. Eight
+were red against a stub that took no record and rounded nothing, the ninth, the curves' own data, proved by mutation
+alone (§ Proved by mutation):
+- twelve values set, by `setValue` and by `jumpTo`, each the whole number due, as set and as reached, and a continuous
+  parameter keeping its fractions; and a range's end or an initial value not whole refused with nothing drawn;
+- forty scenes at random of three voices, one at an emitter, one holding a value of its own and one neither, on a bus,
+  the bus's level, the voices' and their pitch by one discrete parameter moving at random speeds: held to the bit to a
+  second mixer whose continuous one is put before each update at the whole number nearest to a line worked apart in
+  float64;
+- a parameter's record read from nothing, from every field and made in code, written back through JSON and KBIN, and a
+  layer merged; its labels each answering their number, one the start of another, one differing by its case alone and
+  one of 300 letters among them; and each refusal, and each budget short of what it draws, leaving nothing drawn;
+- a sound's curves crossing by both, and its render to the bit its twin's given them in code by number, with two labels
+  and again with another put before them;
+- and a curve of an unknown parameter or label, of points out of order by number or by label, of another mixer's
+  parameter and with no room at any budget short of what it draws each refusing the sound, with nothing left drawn.
 
 `tests/src/emitter_tests.kama`, the `emitters` cases, 12 of them, each placed voice held, every frame of both channels,
 to a source into a panner made by hand in a context of its own given the same calls at the same updates, the spatial
@@ -9292,3 +9338,32 @@ What they changed:
 - **The program's call and the graph's way to a node** (7): another context's parameter or one its node sets taken; the
   range or the parameter's place lost; the listener counted as a node is, or a node's handle not counted; the rows given
   back uncounted.
+
+### Whole numbers, labels and records (AUD-30's second part, step 6d4, decision 133, 2026-12-27)
+
+Eight of the nine `param-data` cases (`tests/src/parameter_data_tests.kama`) were red against a stub that rounded
+nothing and refused every record; the ninth, a sound's curves crossing as data, by mutation alone.
+
+**94 mutations: 94 caught** (`.scratch/6d4/mutate.py`, as step 6c's), none missed at the first run.
+
+What they changed:
+- **A whole number** (15): the one below, a half the one below, or a half away from 0; a set or an update rounding
+  always, or never; whether it is discrete lost at a parameter's make, at an own value's first set or at one after; an
+  own value read as it is, or a continuous one's rounded; and a way begun from the step it stood at, not from where it
+  had reached between two.
+- **The labels** (11): each a byte short or long; a length of one byte, written or read; its length, its text or all but
+  its first byte not compared; every label the first's number; the last not read; each a run of its first letter; and
+  none kept.
+- **A parameter's make** (12): each of the three values that must be whole not asked, or asked of a continuous one; made
+  continuous, or discrete, whatever it says; room for its first label times over, or that label alone; and its record's
+  labels, `discrete()` or `valueNamed` answering another.
+- **A curve's points** (15): a number not finite or an order not asked, asked strictly or of the first; the
+  last one's not kept; a label or a number not read; each at 0 or coming to 0; a label not there `Range`; another
+  mixer's taken; and room for half of them, or for one more value.
+- **A parameter's record** (23): an empty label or one there twice taken, or twice side by side alone refused; a start
+  at the first label, not asked for or not read; the record's own range kept, one too long, or continuous; and each
+  option lost on its way in or out, and a maximum of 0 by default.
+- **A curve's record** (13): what it must give optional; each of a point's values lost; the first point's, or the first
+  curve's, read for every one's; and a level's curves its pitch's.
+- **A sound from its record** (5): its pitch's curves not set, set as its level's, or its level's as its pitch's; and a
+  refusal or an unknown parameter passed over.

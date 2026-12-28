@@ -1,0 +1,776 @@
+// param-data: a game parameter of whole numbers, its labels, and it and a sound's curves as data (AUD-30's second part,
+// step 6d4; AGENTS.audio.md decision 133).
+// - A discrete parameter is the whole number nearest to what is set, and nearest to where it has reached on its way, for the
+//   mixer, an emitter and a voice, to the bit as a continuous one put at each by hand.
+// - `GameParameterRecord` holds `GameParameterOptions`' every field under its name and default, and labels, with which the
+//   parameter is discrete from 0 to the last, `valueNamed(label:)` answering each one's number.
+// - A `SoundRecord`'s curves name their parameters, resolved through `SoundAssets`, and a point may name a label in place of
+//   a number: the sound renders to the bit as one made in code and given the same curves.
+// - A refusal changes nothing, and no block is left drawn.
+
+import { Tally, named, noted, playedFrom, readyIn, countedIn, sceneMixer, drawnFrom, underWay, sameBits, FRAMES, toneBuffer,
+         loopedSound, Held, busFrom, atLevel, Shelf,
+         audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::AudioMemory, audio::RenderRequest,
+         audio::sound::Mixer, audio::sound::Sound, audio::sound::Bus, audio::sound::Emitter, audio::sound::EmitterOptions,
+         audio::sound::Voice, audio::sound::GameParameter, audio::sound::GameParameterOptions, audio::sound::CurvePoint,
+         audio::sound::GameParameterRecord, audio::sound::CurveRecord, audio::sound::SoundRecord,
+         std::collections::DynamicArray, std::memory::Owned, std::random::Rng, std::math::floor,
+         std::serialization::text::json::deserializeJsonBuffer, std::serialization::text::json::serializeJsonBuffer,
+         std::serialization::text::json::mergeJsonBuffer,
+         std::serialization::binary::kbin::serializeKbinNumberedBuffer, std::serialization::binary::kbin::deserializeKbinNumberedBuffer };
+
+export { parameterDataTests };
+
+// ---- parts ----------------------------------------------------------------------------------------------------------------
+
+fn Optional<GameParameter> given(Result<GameParameter, AudioError> r, ref string why, const ref string what) {
+    return match (give r) {
+        case Ok(value: p): Optional::Some(value: give p);
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "${what} was ${n}"; } return Optional::None; }
+    };
+}
+
+fn GameParameterOptions wholes(float32 minimum, float32 maximum, float32 initial, float32 up, float32 down) {
+    GameParameterOptions o = GameParameterOptions.make();
+    o.minimum = minimum;
+    o.maximum = maximum;
+    o.initial = initial;
+    o.riseSpeed = up;
+    o.fallSpeed = down;
+    o.discrete = true;
+    return o;
+}
+
+// The whole number nearest to `v`, a half the one above, within -8 to 8, worked here.
+fn float32 nearest(float64 v) {
+    float64 w = floor(x: v);
+    if (v - w >= 0.5) { w = w + 1; }
+    return cast<float32>(w > 8 ? 8 : (w < -8 ? -8 : w));
+}
+
+fn DynamicArray<CurvePoint> twoPoints(float32 at, float32 to, float32 at2, float32 to2) {
+    DynamicArray<CurvePoint> list = DynamicArray::<CurvePoint>.empty();
+    list.add(item: CurvePoint.of(at: at, to: to));
+    list.add(item: CurvePoint.of(at: at2, to: to2));
+    return list;
+}
+
+// The record `src` defines, read strictly; or none, `why` saying why.
+fn Optional<GameParameterRecord> paramRecord(string src, ref string why) {
+    Result<GameParameterRecord, Owned<Error>> r = deserializeJsonBuffer::<GameParameterRecord>(src: give src, strict: true);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string m = e.message(); why = "the read was refused: ${m}"; return Optional::None; }
+    };
+}
+
+fn Optional<SoundRecord> soundRecord(string src, ref string why) {
+    Result<SoundRecord, Owned<Error>> r = deserializeJsonBuffer::<SoundRecord>(src: give src, strict: true);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string m = e.message(); why = "the read was refused: ${m}"; return Optional::None; }
+    };
+}
+
+fn string paramJson(const ref GameParameterRecord record) {
+    Result<string, Owned<Error>> r = serializeJsonBuffer(v: record);
+    return match (give r) { case Ok(value: t): give t; case Err(error: e): "refused"; };
+}
+
+fn string soundJson(const ref SoundRecord record) {
+    Result<string, Owned<Error>> r = serializeJsonBuffer(v: record);
+    return match (give r) { case Ok(value: t): give t; case Err(error: e): "refused"; };
+}
+
+// ---- whole numbers ----------------------------------------------------------------------------------------------------------
+
+// A discrete parameter from -8 to 8 takes each value as the whole number nearest, a half the one above, by `setValue` and by
+// `jumpTo`, past its range its end; and one that is not discrete keeps its fractions.
+unsafe fn string takesTheNearest() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 32, voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GameParameter> rp = given(r: GameParameter.make(mixer: m, options: wholes(minimum: -8, maximum: 8, initial: 3, up: 0, down: 0)), why: why, what: "a discrete one");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    GameParameterOptions between = wholes(minimum: -0.5, maximum: 8.25, initial: 0.5, up: 0, down: 0);
+    between.discrete = false;
+    Optional<GameParameter> rq = given(r: GameParameter.make(mixer: m, options: between), why: why, what: "a continuous one");
+    GameParameter q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    if (!p.discrete() || q.discrete()) { return "discrete() was not as each was made"; }
+    if (p.value() != 3) { float32 v = p.value(); return "from its make it was ${v}, where 3 was due"; }
+    InlineArray<float32>#(12) set = [2.4, 2.5, 2.6, -0.2, -0.5, -0.75, -1.5, -1.51, 7.6, 40, -8.4, 5];
+    InlineArray<float32>#(12) due = [2, 3, 3, 0, 0, -1, -1, -2, 8, 8, -8, 5];
+    isize i = 0;
+    while (i < 12) {
+        float32 s = set[i];
+        float32 d = due[i];
+        noted(why: why, r: i % 2 == 0 ? p.setValue(value: s) : p.jumpTo(value: s), what: "${s}");
+        noted(why: why, r: q.setValue(value: s), what: "${s}, to the continuous one");
+        m.update();
+        float32 v = p.value();
+        float32 at = p.reached();
+        if (why.isEmpty() && (v != d || at != d)) { return "set to ${s} it was ${v} and reached ${at}, where ${d} was due"; }
+        float32 end = s > 8.25 ? 8.25 : (s < -0.5 ? -0.5 : s);
+        float32 c = q.value();
+        if (why.isEmpty() && c != end) { return "a continuous one set to ${s} was ${c}, where ${end} was due"; }
+        i = i + 1;
+    }
+    return why;
+}
+
+// Each end of a discrete one's range and its initial value must be whole, else Range, with nothing drawn; and one of one
+// value alone, and one far past a float32's fractions, are taken.
+unsafe fn string wholeFromItsMake() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    int64 made = cells[2];
+    InlineArray<float32>#(12) ends = [0.5, 4, 1,   0, 4.25, 1,   0, 4, 1.5,   0, 4, 5];   // least, most, initial
+    isize i = 0;
+    while (i < 4) {
+        float32 lo = ends[i * 3];
+        float32 hi = ends[i * 3 + 1];
+        float32 from = ends[i * 3 + 2];
+        string what = "${lo} to ${hi} from ${from}";
+        Result<GameParameter, AudioError> r = GameParameter.make(mixer: m, options: wholes(minimum: lo, maximum: hi, initial: from, up: 0, down: 0));
+        string got = match (give r) { case Ok(value: p): "taken"; case Err(error: e): named(e: e); };
+        if (got != "Range") { return "${what} was ${got}, where Range was due"; }
+        i = i + 1;
+    }
+    if (cells[2] != made) { return "the refusals drew ${cells[2]} blocks in all, where the ${made} before them were due"; }
+    Optional<GameParameter> one = given(r: GameParameter.make(mixer: m, options: wholes(minimum: 2, maximum: 2, initial: 2, up: 0, down: 0)), why: why, what: "one of one value");
+    Optional<GameParameter> far = given(r: GameParameter.make(mixer: m, options: wholes(minimum: -1.0e30, maximum: 1.0e30, initial: 16777216, up: 0, down: 0)), why: why, what: "one of a far range");
+    GameParameter f = match (give far) { case Some(value: x): give x; case None: { return why; } };
+    noted(why: why, r: f.setValue(value: 1.0e29), what: "1e29");
+    float32 v = f.value();
+    if (why.isEmpty() && v != 1.0e29) { return "a far value was ${v}"; }
+    return why;
+}
+
+// What a scene's voices are driven by: the mixer's value of a parameter, an emitter's and a voice's own.
+type resource Driven {
+    Mixer<OfflineAudioContext> mixer;
+    Bus bus;
+    Sound tone;
+    Emitter place;
+    GameParameter by;
+
+    public ctor of(Mixer<OfflineAudioContext> mixer, Bus bus, Sound tone, Emitter place, GameParameter by) {
+        this.mixer = give mixer;
+        this.bus = give bus;
+        this.tone = give tone;
+        this.place = give place;
+        this.by = give by;
+    }
+
+    public fn ref Mixer<OfflineAudioContext> on() { return this.mixer; }
+
+    public fn Voice begin(bool atPlace, ref string why) {
+        return playedFrom(r: atPlace ? this.mixer.playAt(sound: this.tone, emitter: this.place) : this.mixer.play(sound: this.tone), why: why);
+    }
+
+    // The value `layer` holds set to `value`: 0 the mixer's, 1 the emitter's and 2 `voice`'s; the mixer's by a jump with
+    // `jumps`.
+    public unsafe fn void set(int32 layer, Voice voice, float32 value, bool jumps, ref string why) {
+        if (layer == 0) { noted(why: why, r: jumps ? this.by.jumpTo(value: value) : this.by.setValue(value: value), what: "a mixer's value"); }
+        if (layer == 1) { noted(why: why, r: this.place.setParameter(parameter: this.by, value: value), what: "an emitter's value"); }
+        if (layer == 2) { noted(why: why, r: this.mixer.setParameter(voice: voice, parameter: this.by, value: value), what: "a voice's value"); }
+    }
+
+    public const fn float32 reached() { return this.by.reached(); }
+
+    // What `layer` answers as set.
+    public unsafe fn float32 asked(int32 layer, Voice voice) {
+        Optional<float32> own = layer == 1 ? this.place.parameterValue(parameter: this.by) : this.mixer.parameterValue(voice: voice, parameter: this.by);
+        return layer == 0 ? this.by.value() : match (own) { case Some(value: v): v; case None: 99; };
+    }
+}
+
+// A looping tone on a bus, the bus's level, the tone's and its pitch each by the parameter `options` makes.
+unsafe fn Optional<Driven> drivenBy(GameParameterOptions options, ref string why) {
+    why = "a scene was refused";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 128, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return Optional::None; } };
+    string first = "";
+    Bus master = m.master();
+    Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: first, what: "a bus");
+    Bus b = match (give rb) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<AudioBuffer> rt = toneBuffer();
+    AudioBuffer tone = match (give rt) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<Sound> rs = loopedSound(mixer: m, buffer: tone, gain: 0.5);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    noted(why: first, r: s.setBus(bus: b), what: "its bus");
+    Result<Emitter, AudioError> re = Emitter.make(mixer: m, options: EmitterOptions.make());
+    Emitter e = match (give re) { case Ok(value: x): give x; case Err(error: x): { return Optional::None; } };
+    Optional<GameParameter> rp = given(r: GameParameter.make(mixer: m, options: options), why: first, what: "a parameter");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { why = give first; return Optional::None; } };
+    DynamicArray<CurvePoint> bed = twoPoints(at: -8, to: -9, at2: 7.5, to2: 2);
+    DynamicArray<CurvePoint> level = twoPoints(at: -6.25, to: 3, at2: 8, to2: -15);
+    DynamicArray<CurvePoint> pitch = twoPoints(at: -8, to: -1200, at2: 8, to2: 700);
+    noted(why: first, r: b.setGainCurve(parameter: p, points: bed.view()), what: "the bus's");
+    noted(why: first, r: s.setGainCurve(parameter: p, points: level.view()), what: "the tone's level's");
+    noted(why: first, r: s.setPitchCurve(parameter: p, points: pitch.view()), what: "the tone's pitch's");
+    if (!first.isEmpty()) { why = give first; return Optional::None; }
+    why = "";
+    return Optional::Some(value: Driven.of(mixer: give m, bus: give b, tone: give s, place: give e, by: give p));
+}
+
+// Two scenes alike, three voices each, one at an emitter, one holding a value of its own and one neither: the first's
+// parameter discrete, moving at random speeds to values set at random on the mixer, the emitter and the voice; the second's
+// continuous and at once, put before each update at the whole number nearest to where the first's is on a line worked apart.
+// To the bit alike, and what each answers as set, and as reached, the whole number due.
+unsafe fn string stepsAtRandom(uint64 seed) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    float32 rise = rng.nextFloat() < 0.3 ? 0 : cast<float32>(cast<int32>(rng.nextFloat() * 300) + 20);
+    float32 fall = rng.nextFloat() < 0.3 ? 0 : cast<float32>(cast<int32>(rng.nextFloat() * 300) + 20);
+    Optional<Driven> ra = drivenBy(options: wholes(minimum: -8, maximum: 8, initial: 1, up: rise, down: fall), why: why);
+    Driven a = match (give ra) { case Some(value: x): give x; case None: { return why; } };
+    GameParameterOptions plain = wholes(minimum: -8, maximum: 8, initial: 1, up: 0, down: 0);
+    plain.discrete = false;
+    Optional<Driven> rb = drivenBy(options: plain, why: why);
+    Driven b = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+    float64 up = cast<float64>(rise);
+    float64 down = cast<float64>(fall);
+    DynamicArray<Held> held = DynamicArray::<Held>.empty();
+    held.add(item: Held.at(value: 1));
+    held.add(item: Held.none());
+    held.add(item: Held.none());
+    Optional<RenderRequest> rr = underWay(mixer: a.on(), why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rh = underWay(mixer: b.on(), why: why);
+    RenderRequest h = match (give rh) { case Some(value: x): give x; case None: { return why; } };
+    Voice placedA = a.begin(atPlace: true, why: why);
+    Voice ownA = a.begin(atPlace: false, why: why);
+    Voice plainA = a.begin(atPlace: false, why: why);
+    Voice placedB = b.begin(atPlace: true, why: why);
+    Voice ownB = b.begin(atPlace: false, why: why);
+    Voice plainB = b.begin(atPlace: false, why: why);
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        int64 f = u * 128;
+        int32 layer = 0;
+        while (layer < 3) {
+            float64 roll = rng.nextFloat();
+            float32 next = cast<float32>(cast<int32>(rng.nextFloat() * 81) - 40) * 0.25;   // past the range at times
+            if (roll < 0.15) {
+                a.set(layer: layer, voice: ownA, value: next, jumps: false, why: why);
+                Held was = held[layer];
+                was.set(value: cast<float64>(nearest(v: cast<float64>(next))), frame: f, up: up, down: down);
+                held[layer] = was;
+                float32 asked = a.asked(layer: layer, voice: ownA);
+                float32 due = nearest(v: cast<float64>(next));
+                if (why.isEmpty() && asked != due) { return "seed ${seed}: set to ${next}, layer ${layer} answered ${asked}, where ${due} was due"; }
+            }
+            if (held[layer].there) {
+                b.set(layer: layer, voice: ownB, value: nearest(v: held[layer].now(frame: f, up: up, down: down)), jumps: true, why: why);
+            }
+            layer = layer + 1;
+        }
+        a.on().update();
+        b.on().update();
+        float32 at = a.reached();
+        float32 want = nearest(v: held[0].now(frame: f, up: up, down: down));
+        if (why.isEmpty() && at != want) { return "seed ${seed}: at update ${u} it had reached ${at}, where ${want} was due"; }
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: k): give k; case None: { return "the render was not ready"; } };
+    Optional<AudioBuffer> rw = readyIn(r: h);
+    AudioBuffer due = match (give rw) { case Some(value: k): give k; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: due, got: got, channels: 1, what: "seed ${seed}");
+}
+
+unsafe fn string manySteps() {
+    uint64 seed = 1;
+    while (seed <= 40) {
+        string why = stepsAtRandom(seed: seed);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// ---- a parameter's record ---------------------------------------------------------------------------------------------------
+
+fn string everyParamField() {
+    return "{\"minimum\":-2,\"maximum\":6,\"initial\":4,\"initialLabel\":\"\",\"riseSpeed\":0.5,\"fallSpeed\":2,\"discrete\":true,\"labels\":[]}";
+}
+
+fn string labelledFields() {
+    return "{\"minimum\":0,\"maximum\":1,\"initial\":0,\"initialLabel\":\"mud\",\"riseSpeed\":0,\"fallSpeed\":3,\"discrete\":false,\"labels\":[\"asphalt\",\"mud\",\"snow\"]}";
+}
+
+// "" when `record`'s options are `minimum`, `maximum`, `initial`, `up`, `down` and `discrete`.
+fn string readsAs(const ref GameParameterRecord record, float32 minimum, float32 maximum, float32 initial, float32 up, float32 down, bool discrete, const ref string what) {
+    Result<GameParameterOptions, AudioError> r = record.options();
+    GameParameterOptions o = match (r) { case Ok(value: x): x; case Err(error: e): { string n = named(e: e); return "${what}: its options were ${n}"; } };
+    if (o.minimum != minimum || o.maximum != maximum || o.initial != initial || o.riseSpeed != up || o.fallSpeed != down || o.discrete != discrete) {
+        return "${what}: ${o.minimum} to ${o.maximum} from ${o.initial}, up ${o.riseSpeed} and down ${o.fallSpeed}, discrete ${o.discrete}";
+    }
+    return "";
+}
+
+// A record of nothing and one made in code hold the options' defaults; one naming every field reads each and writes it back,
+// through JSON and through a binary backend; one made in code writes the same; an unknown field is refused; and a layer
+// merged replaces what it names alone.
+fn string paramRecords() {
+    string why = "";
+    Optional<GameParameterRecord> r0 = paramRecord(src: "{}", why: why);
+    GameParameterRecord none = match (give r0) { case Some(value: x): give x; case None: { return "{}: ${why}"; } };
+    string defaults = "{\"minimum\":0,\"maximum\":1,\"initial\":0,\"initialLabel\":\"\",\"riseSpeed\":0,\"fallSpeed\":0,\"discrete\":false,\"labels\":[]}";
+    string wrote = paramJson(record: none);
+    if (wrote != defaults) { return "{} wrote ${wrote}"; }
+    wrote = paramJson(record: GameParameterRecord.make());
+    if (wrote != defaults) { return "make() wrote ${wrote}"; }
+    why = readsAs(record: none, minimum: 0, maximum: 1, initial: 0, up: 0, down: 0, discrete: false, what: "{}");
+    if (!why.isEmpty()) { return why; }
+    Optional<GameParameterRecord> r1 = paramRecord(src: everyParamField(), why: why);
+    GameParameterRecord every = match (give r1) { case Some(value: x): give x; case None: { return "every field: ${why}"; } };
+    why = readsAs(record: every, minimum: -2, maximum: 6, initial: 4, up: 0.5, down: 2, discrete: true, what: "every field");
+    if (!why.isEmpty()) { return why; }
+    string want = everyParamField();
+    wrote = paramJson(record: every);
+    if (wrote != want) { return "every field wrote back ${wrote}"; }
+    GameParameterRecord made = GameParameterRecord.of(options: wholes(minimum: -2, maximum: 6, initial: 4, up: 0.5, down: 2));
+    wrote = paramJson(record: made);
+    if (wrote != want) { return "made in code, it wrote ${wrote}"; }
+    want = labelledFields();
+    Optional<GameParameterRecord> r2 = paramRecord(src: copy want, why: why);
+    GameParameterRecord surface = match (give r2) { case Some(value: x): give x; case None: { return "labels: ${why}"; } };
+    why = readsAs(record: surface, minimum: 0, maximum: 2, initial: 1, up: 0, down: 3, discrete: true, what: "labels");
+    if (!why.isEmpty()) { return why; }
+    GameParameterOptions falls = GameParameterOptions.make();
+    falls.fallSpeed = 3;
+    GameParameterRecord coded = GameParameterRecord.of(options: falls);
+    coded.addLabel(label: "asphalt");
+    coded.addLabel(label: "mud");
+    coded.addLabel(label: "snow");
+    coded.startAt(label: "mud");
+    wrote = paramJson(record: coded);
+    if (wrote != want) { return "labels made in code wrote ${wrote}"; }
+    Result<DynamicArray<uint8>, Owned<Error>> rk = serializeKbinNumberedBuffer(v: surface);
+    DynamicArray<uint8> bytes = match (give rk) { case Ok(value: x): give x; case Err(error: e): { string s = e.message(); return "KBIN: ${s}"; } };
+    Result<GameParameterRecord, Owned<Error>> back = deserializeKbinNumberedBuffer::<GameParameterRecord>(src: give bytes, strict: true);
+    GameParameterRecord again = match (give back) { case Ok(value: x): give x; case Err(error: e): { string s = e.message(); return "KBIN back: ${s}"; } };
+    wrote = paramJson(record: again);
+    if (wrote != want) { return "through KBIN it wrote ${wrote}"; }
+    Optional<GameParameterRecord> bad = paramRecord(src: "{\"max\":3}", why: why);
+    if (bad.isSome()) { return "an unknown field was read"; }
+    Result<Unit, Owned<Error>> layer = mergeJsonBuffer(src: "{\"fallSpeed\":1,\"labels\":[\"ice\",\"mud\"]}", into: surface, strict: true);
+    bool merged = match (give layer) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!merged) { return "the layer was refused"; }
+    return readsAs(record: surface, minimum: 0, maximum: 1, initial: 1, up: 0, down: 1, discrete: true, what: "merged");
+}
+
+// "" when `p` answers `want` for `label`, -1 for none.
+fn string namesAt(const ref GameParameter p, const ref string label, float32 want) {
+    Optional<float32> v = p.valueNamed(label: label);
+    float32 got = match (v) { case Some(value: x): x; case None: -1; };
+    return got == want ? "" : "\"${label}\" was ${got}, where ${want} was due";
+}
+
+// A labelled parameter is discrete from 0 to its last label, whatever range its record says, from its first label or the one
+// its record starts at or its record's number; each label answers its number, its case, its length and each byte counted;
+// and an unlabelled one answers none.
+unsafe fn string labelled() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 32, voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    GameParameterRecord record = GameParameterRecord.of(options: wholes(minimum: 4, maximum: 9.5, initial: 0, up: 0, down: 0));
+    record.addLabel(label: "mud");
+    record.addLabel(label: "muddy");
+    record.addLabel(label: "Mud");
+    string wide = "";
+    int32 i = 0;
+    while (i < 300) { string next = i % 7 == 0 ? "é" : "a"; wide = "${wide}${next}"; i = i + 1; }
+    record.addLabel(label: copy wide);
+    record.addLabel(label: "m");
+    Optional<GameParameter> rp = given(r: GameParameter.fromRecord(mixer: m, record: record), why: why, what: "a labelled one");
+    GameParameter p = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    if (!p.discrete() || p.minimum() != 0 || p.maximum() != 4 || p.value() != 0) {
+        float32 lo = p.minimum();
+        float32 hi = p.maximum();
+        float32 v = p.value();
+        return "it ran from ${lo} to ${hi}, at ${v}";
+    }
+    why = namesAt(p: p, label: "mud", want: 0);
+    if (why.isEmpty()) { why = namesAt(p: p, label: "muddy", want: 1); }
+    if (why.isEmpty()) { why = namesAt(p: p, label: "Mud", want: 2); }
+    if (why.isEmpty()) { why = namesAt(p: p, label: wide, want: 3); }
+    if (why.isEmpty()) { why = namesAt(p: p, label: "m", want: 4); }
+    if (why.isEmpty()) { why = namesAt(p: p, label: "mu", want: -1); }
+    if (why.isEmpty()) { why = namesAt(p: p, label: "MUD", want: -1); }
+    if (why.isEmpty()) { why = namesAt(p: p, label: "", want: -1); }
+    if (!why.isEmpty()) { return why; }
+    record.startAt(label: "Mud");
+    Optional<GameParameter> rq = given(r: GameParameter.fromRecord(mixer: m, record: record), why: why, what: "one from a label");
+    GameParameter q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    float32 from = q.value();
+    if (from != 2) { return "from \"Mud\" it was ${from}, where 2 was due"; }
+    Optional<GameParameterRecord> rn = paramRecord(src: "{\"initial\":1,\"labels\":[\"a\",\"b\"]}", why: why);
+    GameParameterRecord byNumber = match (give rn) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rs = given(r: GameParameter.fromRecord(mixer: m, record: byNumber), why: why, what: "one from a number");
+    GameParameter s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    from = s.value();
+    if (from != 1) { return "from its number it was ${from}, where 1 was due"; }
+    Optional<GameParameter> rt = given(r: GameParameter.fromRecord(mixer: m, record: GameParameterRecord.of(options: wholes(minimum: -3, maximum: 5, initial: -1, up: 0, down: 0))), why: why, what: "one with no labels");
+    GameParameter t = match (give rt) { case Some(value: x): give x; case None: { return why; } };
+    if (!t.discrete() || t.minimum() != -3 || t.maximum() != 5 || t.value() != -1) { return "one with no labels was not as its options say"; }
+    return namesAt(p: t, label: "mud", want: -1);
+}
+
+// "" when the parameter `src` defines is refused with `want`, drawing nothing.
+unsafe fn string paramRefused(ref Mixer<OfflineAudioContext> mixer, UnsafePtr<int64> cells, string src, const ref string want) {
+    int64 made = cells[2];
+    string why = "";
+    Optional<GameParameterRecord> rr = paramRecord(src: copy src, why: why);
+    GameParameterRecord record = match (give rr) { case Some(value: x): give x; case None: { return "${src}: ${why}"; } };
+    Result<GameParameter, AudioError> r = GameParameter.fromRecord(mixer: mixer, record: record);
+    string got = match (give r) { case Ok(value: p): "taken"; case Err(error: e): named(e: e); };
+    if (got != want) { return "${src} was ${got}, where ${want} was due"; }
+    if (cells[2] != made) { return "${src} refused made ${cells[2]} allocations in all, where ${made} were due"; }
+    return "";
+}
+
+// A label empty or there twice is NotSupported, a start at one not there NotFound, and a value out of its range or not whole
+// Range, each drawing nothing. A labelled parameter draws one block more than one with none, and at every budget short of
+// its two is OutOfMemory with nothing left drawn; dropped, it gives both back.
+unsafe fn string paramRefusals() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    InlineArray<string>#(10) refused = ["{\"labels\":[\"a\",\"\"]}", "NotSupported", "{\"labels\":[\"a\",\"b\",\"a\"]}", "NotSupported",
+                                        "{\"labels\":[\"a\",\"b\"],\"initialLabel\":\"A\"}", "NotFound", "{\"initialLabel\":\"a\"}", "NotFound",
+                                        "{\"labels\":[\"a\",\"b\"],\"initial\":2}", "Range"];
+    isize i = 0;
+    while (why.isEmpty() && i < 5) {
+        why = paramRefused(mixer: m, cells: cp, src: copy refused[i * 2], want: refused[i * 2 + 1]);
+        i = i + 1;
+    }
+    if (why.isEmpty()) { why = paramRefused(mixer: m, cells: cp, src: "{\"labels\":[\"a\",\"b\"],\"initial\":0.5}", want: "Range"); }
+    if (why.isEmpty()) { why = paramRefused(mixer: m, cells: cp, src: "{\"discrete\":true,\"maximum\":1.5}", want: "Range"); }
+    if (why.isEmpty()) { why = paramRefused(mixer: m, cells: cp, src: "{\"labels\":[\"a\"],\"fallSpeed\":-1}", want: "Range"); }
+    if (!why.isEmpty()) { return why; }
+    int64 took = 0;
+    int64 plainBytes = 0;
+    // The mixer's list of parameters has room for four once it holds one.
+    Optional<GameParameter> warm = given(r: GameParameter.make(mixer: m, options: GameParameterOptions.make()), why: why, what: "a first one");
+    isize k = 0;
+    while (k < 2) {
+        GameParameterRecord record = GameParameterRecord.make();
+        if (k == 1) { record.addLabel(label: "asphalt"); record.addLabel(label: "mud"); }
+        string what = k == 0 ? "one with no labels" : "one of two labels";
+        int64 held = cells[1];
+        int64 blocks = cells[0];
+        int64 budget = held;
+        bool taken = false;
+        while (!taken && budget < held + 4096) {
+            int64 made = cells[2];
+            cells[3] = budget;
+            Result<GameParameter, AudioError> r = GameParameter.fromRecord(mixer: m, record: record);
+            cells[3] = -1;
+            string got = "";
+            match (give r) {
+                case Ok(value: p): {
+                    if (cells[0] != blocks + cast<int64>(k) + 1) { return "${what} drew ${cells[0]} blocks from ${blocks}"; }
+                    took = cells[1] - held;
+                }
+                case Err(error: e): { got = named(e: e); }
+            };
+            taken = got.isEmpty();
+            if (!taken && got != "OutOfMemory") { return "with ${budget} bytes ${what} was ${got}, where OutOfMemory was due"; }
+            if (taken) { m.update(); }   // which lets go of one dropped
+            if (cells[1] != held || cells[0] != blocks) { return "with ${budget} bytes, once gone, ${cells[1]} bytes were drawn of ${held}"; }
+            budget = budget + 1;
+        }
+        if (!taken) { return "${what} was not taken with 4,096 bytes"; }
+        int64 room = budget - 1;
+        if (room != held + took) { return "${what} was taken with ${room} bytes, where its ${took} past ${held} were due"; }
+        if (k == 0) { plainBytes = took; }
+        k = k + 1;
+    }
+    int64 more = took - plainBytes;
+    if (more != 18) { return "two labels of seven and three bytes took ${more} more, where 18 were due"; }
+    return why;
+}
+
+// ---- a sound's curves in its record -------------------------------------------------------------------------------------------
+
+// A looping tone whose level follows "surface" by its labels, a number among them, and "speed", and whose pitch follows
+// "speed".
+fn string engine() {
+    return "{\"gain\":0.5,\"loop\":true,\"bus\":\"cars\",\"variations\":[{\"name\":\"tone\"}],\"gainCurves\":[{\"parameter\":\"surface\",\"points\":[{\"label\":\"asphalt\",\"to\":0},{\"label\":\"mud\",\"to\":-9},{\"at\":7,\"to\":-3}]},{\"parameter\":\"speed\",\"points\":[{\"at\":-8,\"to\":-6},{\"at\":8,\"to\":2}]}],\"pitchCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":-8,\"to\":-1200},{\"at\":0,\"to\":0},{\"at\":8,\"to\":700}]}]}";
+}
+
+// `src`'s sound rendered for 4,096 frames as "speed" moves and "surface" changes by its labels, from data; or, for "", the
+// same made in code, "surface" a parameter of `labels.length()` whole numbers. The surface's labels are `labels`.
+unsafe fn Optional<AudioBuffer> engineRender(string src, const ref DynamicArray<string> labels, float32 asphalt, float32 mud, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 128, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Shelf shelf = Shelf.make();
+    Optional<AudioBuffer> rt = toneBuffer();
+    AudioBuffer tone = match (give rt) { case Some(value: x): give x; case None: { why = "the tone was refused"; return Optional::None; } };
+    shelf.putBuffer(name: "tone", buffer: copy tone);
+    Bus master = m.master();
+    Optional<Bus> rb = busFrom(r: Bus.make(mixer: m, parent: master, options: atLevel(gain: 0.8)), why: why, what: "a bus");
+    Bus cars = match (give rb) { case Some(value: x): give x; case None: { return Optional::None; } };
+    shelf.putBus(name: "cars", bus: copy cars);
+    GameParameterRecord record = GameParameterRecord.make();
+    isize i = 0;
+    while (i < labels.length()) { record.addLabel(label: copy labels[i]); i = i + 1; }
+    bool inCode = src.isEmpty();
+    Optional<GameParameter> rs = given(r: inCode ? GameParameter.make(mixer: m, options: wholes(minimum: 0, maximum: cast<float32>(labels.length() - 1), initial: 0, up: 0, down: 0))
+                                                 : GameParameter.fromRecord(mixer: m, record: record), why: why, what: "the surface");
+    GameParameter surface = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    GameParameterOptions fast = GameParameterOptions.make();
+    fast.minimum = -8;
+    fast.maximum = 8;
+    fast.riseSpeed = 200;
+    fast.fallSpeed = 90;
+    Optional<GameParameter> rq = given(r: GameParameter.make(mixer: m, options: fast), why: why, what: "the speed");
+    GameParameter speed = match (give rq) { case Some(value: x): give x; case None: { return Optional::None; } };
+    shelf.putParameter(name: "surface", parameter: copy surface);
+    shelf.putParameter(name: "speed", parameter: copy speed);
+    Optional<Sound> held = Optional::None;
+    if (inCode) {
+        held = loopedSound(mixer: m, buffer: tone, gain: 0.5);
+    } else {
+        Optional<SoundRecord> rd = soundRecord(src: copy src, why: why);
+        SoundRecord defined = match (give rd) { case Some(value: x): give x; case None: { return Optional::None; } };
+        Result<Sound, AudioError> made = Sound.fromRecord(mixer: m, record: defined, assets: shelf);
+        held = match (give made) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): { string n = named(e: e); why = "the sound was ${n}"; return Optional::None; } };
+    }
+    Sound s = match (give held) { case Some(value: x): give x; case None: { why = "the sound was refused"; return Optional::None; } };
+    if (inCode) {
+        noted(why: why, r: s.setBus(bus: cars), what: "its bus");
+        DynamicArray<CurvePoint> under = twoPoints(at: asphalt, to: 0, at2: mud, to2: -9);
+        under.add(item: CurvePoint.of(at: 7, to: -3));
+        DynamicArray<CurvePoint> loud = twoPoints(at: -8, to: -6, at2: 8, to2: 2);
+        DynamicArray<CurvePoint> turn = twoPoints(at: -8, to: -1200, at2: 0, to2: 0);
+        turn.add(item: CurvePoint.of(at: 8, to: 700));
+        noted(why: why, r: s.setGainCurve(parameter: surface, points: under.view()), what: "the surface's");
+        noted(why: why, r: s.setGainCurve(parameter: speed, points: loud.view()), what: "the speed's");
+        noted(why: why, r: s.setPitchCurve(parameter: speed, points: turn.view()), what: "the pitch's");
+    }
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Voice v = playedFrom(r: m.play(sound: s), why: why);
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        if (u == 3) { noted(why: why, r: speed.setValue(value: 7), what: "7"); }
+        if (u == 8 || u == 22) { noted(why: why, r: surface.setValue(value: u == 8 ? mud : asphalt), what: "a surface"); }
+        if (u == 18) { noted(why: why, r: speed.setValue(value: -5), what: "-5"); }
+        m.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return Optional::None; }
+    return readyIn(r: r);
+}
+
+fn DynamicArray<string> labelsOf(bool snow) {
+    DynamicArray<string> list = DynamicArray::<string>.empty();
+    if (snow) { list.add(item: "snow"); }
+    list.add(item: "asphalt");
+    list.add(item: "mud");
+    return list;
+}
+
+// A sound's record gives it its curves, each by its parameter's name, a point by a label or by a number: to the bit as made
+// in code and given them by number, a later layer of data having put another label before the two among them.
+unsafe fn string engineAsItsTwin() {
+    int32 k = 0;
+    while (k < 2) {
+        DynamicArray<string> labels = labelsOf(snow: k == 1);
+        float32 first = cast<float32>(k);
+        string why = "";
+        Optional<AudioBuffer> rd = engineRender(src: engine(), labels: labels, asphalt: first, mud: first + 1, why: why);
+        AudioBuffer got = match (give rd) { case Some(value: x): give x; case None: { return "from data: ${why}"; } };
+        Optional<AudioBuffer> rc = engineRender(src: "", labels: labels, asphalt: first, mud: first + 1, why: why);
+        AudioBuffer want = match (give rc) { case Some(value: x): give x; case None: { return "in code: ${why}"; } };
+        why = sameBits(want: want, got: got, channels: 1, what: k == 0 ? "two labels" : "three labels");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// "" when a strict read refuses `src`.
+fn string curveUnread(string src) {
+    string why = "";
+    Optional<SoundRecord> r = soundRecord(src: copy src, why: why);
+    return r.isNone() ? "" : "${src} was read";
+}
+
+// A sound's curves cross by JSON and by a binary backend as written; one made in code writes the same; a curve with no
+// parameter or no points, a point with nothing it comes to and an unknown field are refused; and a layer merged replaces a
+// list of curves whole and leaves the other.
+fn string curveRecords() {
+    string why = "";
+    string want = "\"gainCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-9},{\"at\":7,\"label\":\"\",\"to\":-3}]}],\"pitchCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":0.5,\"label\":\"\",\"to\":1200}]}]}";
+    SoundRecord made = SoundRecord.make();
+    CurveRecord level = CurveRecord.of(parameter: "surface");
+    level.addPointAt(label: "mud", to: -9);
+    level.addPoint(at: 7, to: -3);
+    CurveRecord pitch = CurveRecord.of(parameter: "speed");
+    pitch.addPoint(at: 0.5, to: 1200);
+    made.addGainCurve(curve: give level);
+    made.addPitchCurve(curve: give pitch);
+    string wrote = soundJson(record: made);
+    if (!wrote.endsWith(suffix: want)) { return "made in code it wrote ${wrote}"; }
+    Optional<SoundRecord> rb = soundRecord(src: copy wrote, why: why);
+    SoundRecord back = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+    string again = soundJson(record: back);
+    if (again != wrote) { return "read back it wrote ${again}"; }
+    if (back.gainCurves() != 1 || back.pitchCurves() != 1) { return "read back it listed other counts of curves"; }
+    Result<DynamicArray<uint8>, Owned<Error>> rk = serializeKbinNumberedBuffer(v: made);
+    DynamicArray<uint8> bytes = match (give rk) { case Ok(value: x): give x; case Err(error: e): { string s = e.message(); return "KBIN: ${s}"; } };
+    Result<SoundRecord, Owned<Error>> rf = deserializeKbinNumberedBuffer::<SoundRecord>(src: give bytes, strict: true);
+    SoundRecord binary = match (give rf) { case Ok(value: x): give x; case Err(error: e): { string s = e.message(); return "KBIN back: ${s}"; } };
+    again = soundJson(record: binary);
+    if (again != wrote) { return "through KBIN it wrote ${again}"; }
+    InlineArray<string>#(5) unread = ["{\"gainCurves\":[{\"points\":[]}]}", "{\"gainCurves\":[{\"parameter\":\"speed\"}]}",
+                                      "{\"pitchCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":1}]}]}",
+                                      "{\"pitchCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":1,\"to\":2,\"by\":3}]}]}",
+                                      "{\"pitchCurves\":[{\"parameter\":\"speed\",\"points\":[],\"by\":3}]}"];
+    isize i = 0;
+    while (why.isEmpty() && i < 5) {
+        why = curveUnread(src: copy unread[i]);
+        i = i + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Result<Unit, Owned<Error>> layer = mergeJsonBuffer(src: "{\"gainCurves\":[]}", into: back, strict: true);
+    bool merged = match (give layer) { case Ok(value: u): true; case Err(error: e): false; };
+    if (!merged || back.gainCurves() != 0 || back.pitchCurves() != 1) { return "a layer with no curves of the level was not merged so"; }
+    return "";
+}
+
+// A record of a tone with `level` for its list of level curves and `pitch` for its pitch's.
+fn string curvedBy(const ref string level, const ref string pitch) {
+    return "{\"variations\":[{\"name\":\"tone\"}],\"gainCurves\":[${level}],\"pitchCurves\":[${pitch}]}";
+}
+
+// "" when the sound of `src` is refused with `want`, leaving what was drawn as it was.
+unsafe fn string soundRefused(ref Mixer<OfflineAudioContext> mixer, UnsafePtr<int64> cells, ref Shelf shelf, string src, const ref string want) {
+    int64 blocks = cells[0];
+    int64 held = cells[1];
+    string why = "";
+    Optional<SoundRecord> rr = soundRecord(src: copy src, why: why);
+    SoundRecord record = match (give rr) { case Some(value: x): give x; case None: { return "${src}: ${why}"; } };
+    Result<Sound, AudioError> r = Sound.fromRecord(mixer: mixer, record: record, assets: shelf);
+    string got = match (give r) { case Ok(value: s): "taken"; case Err(error: e): named(e: e); };
+    if (got != want) { return "${src} was ${got}, where ${want} was due"; }
+    if (cells[0] != blocks || cells[1] != held) { return "${src} left ${cells[1]} bytes drawn of ${held}"; }
+    return "";
+}
+
+// A curve's parameter or a point's label not known is NotFound, points out of order Range, by a label's number too, another
+// mixer's parameter InvalidAccess, each after the bus, and each leaves nothing drawn and the mixer's place free; with no
+// room at any budget short of what its curves draw it is OutOfMemory so; and a curve of no points is none.
+unsafe fn string curveRefusals() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> rn = sceneMixer(memory: AudioMemory.global(), events: 32, voices: 2);
+    Mixer<OfflineAudioContext> other = match (give rn) { case Some(value: v): give v; case None: { return "the other mixer was refused"; } };
+    GameParameterRecord record = GameParameterRecord.make();
+    record.addLabel(label: "asphalt");
+    record.addLabel(label: "mud");
+    Optional<GameParameter> rs = given(r: GameParameter.fromRecord(mixer: m, record: record), why: why, what: "the surface");
+    GameParameter surface = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rt = given(r: GameParameter.make(mixer: other, options: GameParameterOptions.make()), why: why, what: "the other's");
+    GameParameter theirs = match (give rt) { case Some(value: x): give x; case None: { return why; } };
+    Shelf shelf = Shelf.make();
+    Optional<AudioBuffer> rb = toneBuffer();
+    AudioBuffer tone = match (give rb) { case Some(value: x): give x; case None: { return "the tone was refused"; } };
+    shelf.putBuffer(name: "tone", buffer: give tone);
+    shelf.putParameter(name: "surface", parameter: give surface);
+    shelf.putParameter(name: "theirs", parameter: give theirs);
+    string fine = "{\"parameter\":\"surface\",\"points\":[{\"label\":\"asphalt\",\"to\":0},{\"label\":\"mud\",\"to\":-9}]}";
+    InlineArray<string>#(10) bad = ["{\"parameter\":\"speed\",\"points\":[{\"at\":0,\"to\":1}]}", "NotFound",
+                                    "{\"parameter\":\"surface\",\"points\":[{\"label\":\"asphalt\",\"to\":0},{\"label\":\"snow\",\"to\":-9}]}", "NotFound",
+                                    "{\"parameter\":\"surface\",\"points\":[{\"label\":\"mud\",\"to\":0},{\"label\":\"asphalt\",\"to\":-9}]}", "Range",
+                                    "{\"parameter\":\"surface\",\"points\":[{\"at\":2,\"to\":0},{\"label\":\"mud\",\"to\":-9}]}", "Range",
+                                    "{\"parameter\":\"theirs\",\"points\":[{\"at\":0,\"to\":1}]}", "InvalidAccess"];
+    isize i = 0;
+    while (why.isEmpty() && i < 5) {
+        why = soundRefused(mixer: m, cells: cp, shelf: shelf, src: curvedBy(level: bad[i * 2], pitch: ""), want: bad[i * 2 + 1]);
+        if (why.isEmpty()) { why = soundRefused(mixer: m, cells: cp, shelf: shelf, src: curvedBy(level: fine, pitch: bad[i * 2]), want: bad[i * 2 + 1]); }
+        i = i + 1;
+    }
+    if (why.isEmpty()) {
+        why = soundRefused(mixer: m, cells: cp, shelf: shelf, src: "{\"bus\":\"none\",\"variations\":[{\"name\":\"tone\"}],\"gainCurves\":[{\"parameter\":\"theirs\",\"points\":[{\"to\":1}]}]}", want: "NotFound");
+    }
+    if (!why.isEmpty()) { return why; }
+    SoundRecord wild = SoundRecord.make();
+    wild.addVariation(name: "tone", weight: 1);
+    CurveRecord nowhere = CurveRecord.of(parameter: "surface");
+    nowhere.addPointAt(label: "mud", to: cast<float32>(0.0 / 0.0));
+    wild.addGainCurve(curve: give nowhere);
+    Result<Sound, AudioError> rw = Sound.fromRecord(mixer: m, record: wild, assets: shelf);
+    string got = match (give rw) { case Ok(value: s): "taken"; case Err(error: e): named(e: e); };
+    if (got != "Range") { return "a point that comes to NaN was ${got}, where Range was due"; }
+    // Its bytes with no curves, then with each more: the budgets between.
+    InlineArray<string>#(4) lists = ["", "{\"parameter\":\"surface\",\"points\":[]}", "", ""];
+    lists[2] = copy fine;
+    lists[3] = copy fine;
+    int64 last = 0;
+    i = 0;
+    while (i < 4) {
+        Optional<SoundRecord> rd = soundRecord(src: curvedBy(level: lists[i], pitch: i == 3 ? fine : ""), why: why);
+        SoundRecord defined = match (give rd) { case Some(value: x): give x; case None: { return why; } };
+        int64 held = cells[1];
+        int64 took = 0;
+        int64 budget = held + last;
+        bool taken = false;
+        while (!taken && budget < held + 65536) {
+            cells[3] = budget;
+            Result<Sound, AudioError> r = Sound.fromRecord(mixer: m, record: defined, assets: shelf);
+            cells[3] = -1;
+            got = "";
+            match (give r) { case Ok(value: s): { took = cells[1] - held; } case Err(error: e): { got = named(e: e); } };
+            taken = got.isEmpty();
+            if (!taken && got != "OutOfMemory") { return "list ${i} with ${budget} bytes was ${got}, where OutOfMemory was due"; }
+            if (cells[1] != held) { return "list ${i} with ${budget} bytes, once gone, left ${cells[1]} drawn of ${held}"; }
+            budget = budget + 1;
+        }
+        if (!taken) { return "list ${i} was not taken with 65,536 bytes"; }
+        if (i == 1 && took != last) { return "a curve of no points took ${took} bytes in all, where the ${last} of none were due"; }
+        if (i > 1 && took <= last) { return "list ${i}'s curves took no more than the last's ${last} bytes"; }
+        if (i == 0) { last = took; }
+        if (i > 1) { last = took; }
+        i = i + 1;
+    }
+    return why;
+}
+
+unsafe fn void parameterDataTests(ref Tally t) {
+    t.verdict(name: "param-data: a discrete parameter takes the whole number nearest to a value set, a half the one above, within its range",
+              why: takesTheNearest());
+    t.verdict(name: "param-data: a discrete one's range's ends and its initial value must be whole, else Range with nothing drawn",
+              why: wholeFromItsMake());
+    t.verdict(name: "param-data: on its way a discrete one steps through the whole numbers, the mixer's, an emitter's and a voice's, forty scenes to the bit as put at each by hand",
+              why: manySteps());
+    t.verdict(name: "param-data: a parameter's record holds its options' names and defaults and its labels, through JSON, KBIN, code and a layer merged",
+              why: paramRecords());
+    t.verdict(name: "param-data: labels make it discrete from 0 to the last, whatever range its record says, each answering its number, its case counted",
+              why: labelled());
+    t.verdict(name: "param-data: a label empty or twice, a start at one not there and a value not whole are refused drawing nothing, and one with no room gives back what it drew",
+              why: paramRefusals());
+    t.verdict(name: "param-data: a sound's curves cross in its record, a point by a number or a label, through JSON, KBIN, code and a layer merged",
+              why: curveRecords());
+    t.verdict(name: "param-data: a sound from a record follows its curves to the bit as its twin given them in code, wherever its parameter's labels stand",
+              why: engineAsItsTwin());
+    t.verdict(name: "param-data: a curve's unknown parameter or label, points out of order, another mixer's parameter and no room each refuse the sound, with nothing left drawn",
+              why: curveRefusals());
+}

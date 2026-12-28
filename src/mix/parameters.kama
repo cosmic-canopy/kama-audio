@@ -2,7 +2,8 @@
 // AGENTS.audio.md decision 133). `audio::sound::GameParameter` is a program's handle to one.
 //
 // - **`ParameterState`** is what every handle to a parameter shares, and each curve that reads it: its range, its value
-//   as last set, and where an update found it, on a straight line there at its seek speed.
+//   as last set, and where an update found it, on a straight line there at its seek speed; a discrete one's read at the
+//   whole number nearest, `whole`. **`Labels`** is a labelled one's names for its values.
 // - **`OwnValues`** is the values an emitter or a voice holds of its own, each in place of the mixer's for what plays
 //   there.
 // - **`Curve`** is a parameter and the points a curve goes through, each the parameter's value and what the curve comes
@@ -13,9 +14,71 @@
 //   curves moved its way (`Snapshots.turn`). With none set or on its way, an update visits none.
 
 import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, MixLevel, DrivenParam, roomForOne, std::memory::Shared, std::memory::Weak,
-         std::collections::DynamicArray, std::collections::FixedArray };
+         std::collections::DynamicArray, std::collections::FixedArray, std::math::floor };
 
-export { ParameterState, Line, OwnValue, OwnValues, Curve, Curves, Sum, Parameters };
+export { ParameterState, Labels, Line, OwnValue, OwnValues, Curve, Curves, Sum, Parameters, whole };
+
+// The whole number nearest to `v`, a half the one above.
+fn float64 whole(float64 v) { return floor(x: v + 0.5); }
+
+// A labelled parameter's labels, its values' names from 0 on, in one block of its mixer's memory: of each its length in
+// four bytes, then its text. None draws nothing.
+type resource Labels {
+    FixedArray<uint8, AudioMemory> text;
+    isize filled = 0;
+
+    // Room for labels of `sizeOf` all told in `text`, none of them there yet.
+    public ctor make(FixedArray<uint8, AudioMemory> text) { this.text = give text; }
+
+    // The bytes `label` takes here.
+    public static fn isize sizeOf(const ref string label) { return 4 + label.length(); }
+
+    // `label` is the next value's name.
+    public fn void add(const ref string label) {
+        int64 n = cast<int64>(label.length());
+        isize i = 0;
+        while (i < 4) {
+            this.text[this.filled + i] = truncate<uint8>(n >> (8 * i));
+            i = i + 1;
+        }
+        i = 0;
+        while (i < label.length()) {
+            this.text[this.filled + 4 + i] = label[i];
+            i = i + 1;
+        }
+        this.filled = this.filled + Labels::sizeOf(label: label);
+    }
+
+    // The length of the label at `at` in the block.
+    const fn isize lengthAt(isize at) {
+        int64 n = 0;
+        isize i = 3;
+        while (i >= 0) {
+            n = n * 256 + cast<int64>(this.text[at + i]);
+            i = i - 1;
+        }
+        return cast<isize>(n);
+    }
+
+    // The value `label` names, or -1.
+    public const fn isize placeOf(const ref string label) {
+        isize place = 0;
+        isize at = 0;
+        while (at < this.filled) {
+            isize n = this.lengthAt(at: at);
+            isize i = 0;
+            bool same = n == label.length();
+            while (same && i < n) {
+                same = this.text[at + 4 + i] == label[i];
+                i = i + 1;
+            }
+            if (same) { return place; }
+            place = place + 1;
+            at = at + 4 + n;
+        }
+        return -1;
+    }
+}
 
 // A value on its way from `from`, where it was at the frame `begun`, to `to`, on a straight line.
 type value Line {
@@ -53,12 +116,14 @@ type resource ParameterState {
     float32 rise = 0;         // its seek speeds, in units a second, up and down, 0 for at once
     float32 fall = 0;
     float32 asked = 0;        // its value as last set
+    bool steps = false;       // whether it is discrete, whole numbers alone
     Line line;                // its way there
     float64 reached = 0;      // where the last update found it
     int64 moves = 0;          // how often an update found it moved
+    Labels labels;            // a labelled one's labels
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, float32 minimum, float32 maximum, float32 initial, float32 rise,
-                     float32 fall) {
+                     float32 fall, bool discrete, Labels labels) {
         this.named = mixer.nextSerial();
         this.mixer = give mixer;
         this.least = minimum;
@@ -66,8 +131,10 @@ type resource ParameterState {
         this.rise = rise;
         this.fall = fall;
         this.asked = initial;
+        this.steps = discrete;
         this.line = Line.still(value: initial);
         this.reached = cast<float64>(initial);
+        this.labels = give labels;
     }
 
     public const fn int64 id() { return this.named; }
@@ -85,15 +152,21 @@ type resource ParameterState {
 
     public const fn float32 fallSpeed() { return this.fall; }
 
+    public const fn bool discrete() { return this.steps; }
+
+    // The value `label` names, or -1.
+    public const fn isize valueNamed(const ref string label) { return this.labels.placeOf(label: label); }
+
     public const fn float32 value() { return this.asked; }
 
     public const fn float64 now() { return this.reached; }
 
     public const fn int64 moved() { return this.moves; }
 
-    // `value` within its range.
+    // `value` as it may stand: a discrete one's whole number nearest, then within its range.
     public const fn float32 within(float32 value) {
-        return value < this.least ? this.least : (value > this.most ? this.most : value);
+        float32 v = this.steps ? cast<float32>(whole(v: cast<float64>(value))) : value;
+        return v < this.least ? this.least : (v > this.most ? this.most : v);
     }
 
     // Set to `value`, within its range, which it moves to at its seek speed from the frame its mixer is at, where the
@@ -107,10 +180,12 @@ type resource ParameterState {
         this.mixer.parameters().stir();
     }
 
-    // An update finds it at `frame`: whether it has further to go.
+    // An update finds it at `frame`, a discrete one at the whole number nearest to where it is on its way: whether it
+    // has further to go.
     public fn bool advance(int64 frame, float64 rate) {
         float64 was = this.reached;
-        this.reached = this.line.at(frame: frame, rate: rate, rise: this.rise, fall: this.fall);
+        float64 at = this.line.at(frame: frame, rate: rate, rise: this.rise, fall: this.fall);
+        this.reached = this.steps ? whole(v: at) : at;
         if (this.reached != was) { this.moves = this.moves + 1; }
         return this.reached != this.line.to;
     }
@@ -118,19 +193,21 @@ type resource ParameterState {
     ~ParameterState() { this.mixer.parameters().stir(); }
 }
 
-// A parameter's value an emitter or a voice holds of its own (`OwnValues`): the parameter's name and its speeds, so it
-// keeps none, and its way there.
+// A parameter's value an emitter or a voice holds of its own (`OwnValues`): the parameter's name, its speeds and
+// whether it is discrete, so it keeps none, and its way there.
 type value OwnValue {
     public int64 parameter = 0;
     public float32 rise = 0;
     public float32 fall = 0;
     public float32 asked = 0;
+    public bool steps = false;
     public Line line;
 
-    public ctor of(int64 parameter, float32 rise, float32 fall, float32 value) {
+    public ctor of(int64 parameter, float32 rise, float32 fall, bool discrete, float32 value) {
         this.parameter = parameter;
         this.rise = rise;
         this.fall = fall;
+        this.steps = discrete;
         this.asked = value;
         this.line = Line.still(value: value);
     }
@@ -140,12 +217,14 @@ type value OwnValue {
         this.parameter = from.parameter;
         this.rise = from.rise;
         this.fall = from.fall;
+        this.steps = from.steps;
         this.asked = value;
-        this.line = Line.of(from: from.at(frame: frame, rate: rate), to: value, begun: frame);
+        this.line = Line.of(from: from.line.at(frame: frame, rate: rate, rise: from.rise, fall: from.fall), to: value, begun: frame);
     }
 
     public const fn float64 at(int64 frame, float64 rate) {
-        return this.line.at(frame: frame, rate: rate, rise: this.rise, fall: this.fall);
+        float64 v = this.line.at(frame: frame, rate: rate, rise: this.rise, fall: this.fall);
+        return this.steps ? whole(v: v) : v;
     }
 }
 
@@ -181,7 +260,8 @@ type resource OwnValues {
                 case Ok(value: u): {}
                 case Err(error: e): { return Result::Err(error: e); }
             };
-            this.list.add(item: OwnValue.of(parameter: parameter.id(), rise: parameter.riseSpeed(), fall: parameter.fallSpeed(), value: to));
+            this.list.add(item: OwnValue.of(parameter: parameter.id(), rise: parameter.riseSpeed(), fall: parameter.fallSpeed(),
+                                             discrete: parameter.discrete(), value: to));
         }
         this.changes = this.changes + 1;
         return Result::Ok(value: Unit::Unit);

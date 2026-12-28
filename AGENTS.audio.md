@@ -1723,10 +1723,10 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **6d4's gate on this Mac** (`53b80af`), in four parts at once, 28 min: every step and every one of the 1,458
          lines of step 5e's, 167 new; its one warning sfx's render time on the wasm leg, at a load of 11.
        - **CI's Linux red on `4fbbc6d`** (run 52226326204), Windows green: sfx's render 100,457 instructions a second
-         over its record, 0.40 %, which 6d1 to 6d3 are. Counted by line in the container (`.scratch/aud30-6d-count/`),
-         each of its 375 updates asks the mixer whether a game parameter moved, each voice whether its sound has a curve
-         and each voice node whether a glide is over, about 260 instructions in all. Meant, so it is the record now, and
-         6d4 counts 5 fewer.
+         over its record, 0.40 %, which 6d1 to 6d3 are; macOS green, in 96 minutes. Counted by line in the container
+         (`.scratch/aud30-6d-count/`), each of its 375 updates asks the mixer whether a game parameter moved, each voice
+         whether its sound has a curve and each voice node whether a glide is over, about 260 instructions in all.
+         Meant, so it is the record now, and 6d4 counts 5 fewer.
        - **Step 6e1 built 2026-12-28, test-first: a voice's distance, direction and elevation** (SPEC.md § Game
          parameters): `GameParameterOptions.type`, each of them worked by the mixer for each voice and read by a sound's
          curves.
@@ -1741,9 +1741,16 @@ natively. What it built is SPEC.md; how, session by session, follows.
            on aarch64, 0.07 %, each update taking the listener's place once and asking each voice's sound whether it
            reads one. The fix's apart: sfx's web code 202 B more and 274 fewer, the loop's 50 and 91 more, and 783
            instructions.
+       - **6e1's gate on this Mac** (`526010d`), in four parts at once, 29 min: every step and every one of the 1,458
+         lines of step 5e's, 182 new, no debug Firefox run at its 300 s; two warnings, the loop's and sfx's times on the
+         wasm leg, at a load of 9 to 25.
+       - **The owner's two answers** (2026-12-28, "I will take your recs on both"): a stretch of a curve bends by an
+         amount a point says, and the program sets a velocity (decision 133). Asked then whether sound bouncing off
+         objects is a later item: it is AUD-20 (decision 20), the reverbs, their zones and occlusion as the program sets
+         them AUD-30's steps 7 and 10.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6e2, a
-            voice's speed, once how an emitter gets a velocity is answered; 6f, sfx's uses, asked, which turn FEATURES'
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d5, a
+            curve's bent stretches; 6e2, a voice's speed; 6f, sfx's uses, asked, which turn FEATURES'
             Sends and returns, Ducking, Game parameters, Built-in parameters and Meters rows built.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
@@ -8681,9 +8688,9 @@ Those questions stay in kyoten's `audio.md`.
          an emitter or a voice is taken at once, there being nothing of its own to move from;
        - *a discrete parameter's value is a whole number, and a labelled one's has names,* which a record sets it by; a
          program sets either by number, as its own enum casts to one;
-       - *open, asked 2026-12-27:* what joins two points, straight or bent by an amount a stretch (recommended),
-         straight alone, or a fixed list of shapes. Straight stretches are built first, since each of the three has
-         them.
+       - *what joins two points,* asked 2026-12-27 and answered 2026-12-28 ("I will take your recs on both"): straight,
+         or bent by an amount a stretch, near FMOD Studio's; straight alone and a fixed list of shapes, Wwise's, were
+         turned down. Straight stretches were built first, since each of the three has them.
      - **What 6d2's layout settles** (2026-12-27), a sound's curves and the values an emitter and a voice hold:
        - *a sound's curves are its state's,* so every copy shares them and every voice of it follows them, those playing
          and those played later, as an FMOD event's automation does its instances;
@@ -8767,10 +8774,35 @@ Those questions stay in kyoten's `audio.md`.
          FMOD's `FMOD_ERR_INVALID_PARAM` for "an automatic parameter" (`studio-api-eventinstance`,
          `setParameterByID`); and so is a curve of one on a bus, a send or an effect's parameter, which no one voice
          feeds. Its own `value()` and `reached()` are 0, as FMOD's `value` of one always is;
-       - *speed waits for its question,* where a velocity comes from, asked 2026-12-27: set by the program each frame,
-         as FMOD, miniaudio and OpenAL take it (recommended); worked from the moves, as Godot and Unity do; or set, and
-         worked until it is. FMOD's cone angle and its two orientations come with step 7's facing of an emitter, and its
-         normalized distance once a sound asks for one.
+       - *speed waits for its question,* where a velocity comes from, asked 2026-12-28 and answered the same day ("I
+         will take your recs on both"): set by the program each frame, as FMOD, miniaudio and OpenAL take it, kyoten's
+         audio module filling it from its physics, so it is exact and a teleport is no burst of speed. Worked from the
+         moves, as Godot and Unity do, and set or else worked, were turned down. FMOD's cone angle and its two
+         orientations come with step 7's facing of an emitter, and its normalized distance once a sound asks for one.
+     - **What 6d5's layout settles** (2026-12-28), a stretch's bend:
+       - *a point says the bend of the stretch after it,* `CurvePoint.bend`, as Wwise's points name the shape after
+         them; 0, straight, by default, so every curve and record written before reads the same;
+       - *it is from -1 to 1, and says where the middle is:* halfway along the stretch the curve has come (1 + bend) / 2
+         of its way, a hyperbola, `t (1 + b) / (1 - b (1 - 2 t))` at `t` of the way along. So above 0 it moves most at
+         first and below 0 most at its end; at 1 it is there just past its point, and at -1 it holds until the next,
+         Wwise's constant. FMOD's own shape is on no page read;
+       - *an exponential was turned down.* Measured by the worst miss of eight shapes one stretch may stand for
+         (`.scratch/bend-families.py`): a hyperbola misses a level falling 6 dB a doubling by 2.0 % of the stretch from
+         1 to 10 m and 6.8 % to 100, where an exponential misses by 3.9 and 12.3 %; the exponential is nearer to a
+         square, a cube and an exponential, 3.3, 3.3 and 0 against 4.7, 6.4 and 6.3 %. A falloff is what a game's curve
+         is most often, and the hyperbola needs no exponential to work, meets both ends exactly and has a middle a
+         person can say.
+     - **What 6e2's layout settles** (2026-12-28), a voice's speed:
+       - *a velocity is set where a place is,* `Emitter.setVelocity(x:, y:, z:)` and `Mixer.setListenerVelocity(x:, y:,
+         z:)`, in the program's units a second, 0 until set and held until set again, so one that stops is set to 0;
+         `Range` for one not finite. It moves nothing: the place is still what `setPosition` says;
+       - *two kinds, FMOD's:* `ParameterType::Speed` is the length of the voice's velocity less the listener's, how fast
+         they pass one another, and `SpeedAbsolute` the voice's own, a car's whichever way the listener goes. Each is 0
+         or more, in the same units, the most a float32 holds past it;
+       - *a voice played at a position stands still,* so its `Speed` is the listener's; and one played nowhere goes with
+         the listener, `Speed` 0 and `SpeedAbsolute` the listener's: wind in the ears of whoever runs. An emitter
+         dropped leaves its voice the velocity last set, as it does its place;
+       - *Doppler, step 7's,* reads the same velocities, so a program sets them once.
 
 ## Where the truth is
 

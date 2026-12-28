@@ -343,8 +343,8 @@ kyoten's fps example (KYR-65).
      - **6d. game parameters:** a named value, the mixer's, an emitter's or a voice's, a voice's over its emitter's
        over the mixer's; curves mapping it to a bus's level, a send's level, a sound's level and pitch and an effect's
        parameter, worked at each update before the voices are weighed, with a seek speed; continuous, discrete and
-       labelled. FEATURES: Game parameters. *Laid out 2026-12-27* (decision 133), in four parts, each test-first; what
-       joins two points of a curve is asked, and each part holds straight stretches, which every answer keeps:
+       labelled. FEATURES: Game parameters. *Laid out 2026-12-27* (decision 133), in five parts, each test-first; what
+       joins two points of a curve was asked, and the first four hold straight stretches, which every answer keeps:
        - **6d1. a mixer's parameter, and a bus's and a send's level by it:** `audio::sound::GameParameter`, its range,
          its value and its seek speeds; `Bus.setGainCurve` and `Send.setLevelCurve`, their dB added to the snapshots'
          in the same gain, worked before the voices are weighed.
@@ -364,14 +364,16 @@ kyoten's fps example (KYR-65).
        - **6d4. kinds and records:** whole numbers, labels, and a sound's curves and a parameter as data.
          *Built 2026-12-27 (SPEC.md §§ Game parameters, Sound records): `GameParameterOptions.discrete`,
          `GameParameterRecord` and its labels, `SoundRecord.gainCurves` and `pitchCurves`.*
+       - **6d5. a bent stretch:** `CurvePoint.bend` and the record's, -1 to 1, of the stretch after its point, the
+         owner's answer of 2026-12-28 (decision 133, *What 6d5's layout settles*).
      - **6e. built-in parameters:** distance, direction, elevation and speed, each a voice's, worked at each update by
        FMOD's definitions in Web Audio's frame and read by a sound's curves. FEATURES: Built-in parameters. *Laid out
        2026-12-27* (decision 133, *What 6e's layout settles*), in two parts, each test-first:
        - **6e1. distance, direction and elevation:** `GameParameterOptions.type` and the record's, a voice's own worked
          from where it and the listener were last set, and what refuses to set one. *Built 2026-12-28 (SPEC.md § Game
          parameters).*
-       - **6e2. speed:** how an emitter and the listener get a velocity asked first, FMOD's set by the game against
-         Godot's, Unity's and Unreal's worked from their moves.
+       - **6e2. speed:** `Emitter.setVelocity` and `Mixer.setListenerVelocity`, set by the program, the owner's answer
+         of 2026-12-28, and `ParameterType`'s `Speed` and `SpeedAbsolute` (decision 133, *What 6e2's layout settles*).
      - **6f. sfx's uses, asked:** a send, the steps lowered by the shots through a key, a snapshot, a game parameter a
        bus's meter drives (decision 132) and a built-in one; its golden recorded again and its records raised, each
        with its reason. FEATURES: those four rows and Meters built, with sfx's budget.

@@ -19,7 +19,7 @@
 import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, MixerState, Curve, Curves, std::memory::Shared, std::memory::Weak,
          std::memory::AllocError, std::collections::DynamicArray, std::math::pow };
 
-export { MixLevel, SnapshotState, Snapshots, roomForOne, gainIn };
+export { MixLevel, SnapshotState, Snapshots, roomForOne, gainIn, GLIDE };
 
 // A gain node's second parameter, its snapshots' and its curves' change.
 comptime int32 CHANGE = 1;

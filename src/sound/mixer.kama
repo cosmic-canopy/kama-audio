@@ -89,11 +89,11 @@ import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::
          audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
          audio::MeterOptions,
          audio::AudioListener, audio::distanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace,
-         audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::OwnValues,
-         audio::mix::Sum, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
+         audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::GLIDE, audio::mix::OwnValues,
+         audio::mix::Sum, audio::mix::Curve, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
          audio::mix::finite, audio::mix::countable, audio::mix::inRange, audio::rt::SlotTable, audio::rt::CapacityError,
-         audio::rt::slotOf, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
-         Bus, BusOptions, Emitter, GameParameter,
+         audio::rt::slotOf, audio::graph::NodeHold, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
+         Bus, BusOptions, Emitter, GameParameter, CurvePoint, std::collections::ConstView,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::collections::DynamicArray, std::memory::replace, std::math::pow, std::math::log10,
          std::math::sqrt, std::math::floor, std::math::fmod, std::random::Rng };
 
@@ -207,10 +207,6 @@ comptime float32 REAL_MARGIN = 1.4125375;
 // The least a voice is weighed at to be real (decisions 116 and 126): -57 dB, 10^(-57/20). A real voice, weighed 3 dB
 // louder, so stays real down to -60 dB, 0.001, and a virtual one comes back only above -57 dB.
 comptime float32 REAL_FROM = 0.0014125375;
-
-// The seconds a voice's level and pitch glide over as its curves move them: the package's one declick length (decision
-// 109).
-comptime float64 GLIDE = 0.01;
 
 // The most cents a voice is detuned by once curves drive it, either way: Web Audio's own range, 128 octaves.
 comptime float64 MOST_CENTS = 153600;
@@ -2117,6 +2113,24 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             case Some(value: v): v.hold(paused: paused, frame: this.frameNow());
             case None: Result::Err(error: AudioError::VoiceGone);
         };
+    }
+
+    // Has `parameter` set `param`, an effect's or any other of its context, by a curve through `points` in its own unit
+    // (decision 133), in place of the curve by it before, no points taking that out: several add, within `param`'s
+    // nominal range. The next update sets it there as `setValue` does, and it glides from then on, over 10 ms or over
+    // its smoothing time where that is longer. One `param`'s node is dropped, its curves go; and one no curve is left
+    // of stays where it is, the program's again. `InvalidState` for one its node sets, `InvalidAccess` for one of
+    // another context, then as `Bus.setGainCurve`; and then nothing changes.
+    public unsafe fn Result<Unit, AudioError> setParamCurve(ref AudioParam param, ref GameParameter parameter, ConstView<CurvePoint> points) {
+        Result<NodeHold, AudioError> owner = NodeHold.ofParam(param: param);
+        NodeHold node = match (give owner) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        Result<NodeHold, AudioError> last = NodeHold.of(node: this.held.destination());
+        NodeHold here = match (give last) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        if (!node.within(other: here)) { return Result::Err(error: AudioError::InvalidAccess); }
+        Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.sounds.where(), points: points);
+        Curve curve = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+        return this.sounds.parameters().drivesParam(context: here, node: node.id(), index: NodeHold::indexOf(param: param),
+                                                    least: param.minValue(), most: param.maxValue(), curve: give curve);
     }
 
     // Sets `voice`'s own value of `parameter` (decision 133), one past its range the end it is past, which its sound's

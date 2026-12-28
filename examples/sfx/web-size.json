@@ -543,6 +543,18 @@
           },
           "code": 235732,
           "why": "AUD-30's second part, step 6d2, a sound's curves and an emitter's and a voice's own values (decision 133): each update reads the curves of a voice's level and pitch where one of their parameters moved and glides its node there, linked whether or not a sound has a curve, as a mixer weighs its voices by them. sfx gives none until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 160314,
+            "sfx.js": 13915,
+            "sfx-worklet.js": 62196
+          },
+          "code": 236425,
+          "why": "AUD-30's second part, step 6d3, an effect's parameter by curves (decision 133): each update reads the curves of the nodes' parameters whose game parameters moved and sends each to its node, linked whether or not a program has one, as a mixer's update visits its list of them. sfx has none until step 6f."
         }
       ]
     },
@@ -1043,6 +1055,17 @@
           },
           "code": 174380,
           "why": "AUD-30's second part, step 6d2, a sound's curves and an emitter's and a voice's own values (decision 133): each update reads the curves of a voice's level and pitch where one of their parameters moved and glides its node there, linked whether or not a sound has a curve, as a mixer weighs its voices by them. sfx gives none until step 6f."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 161179,
+            "sfx.js": 13743
+          },
+          "code": 174922,
+          "why": "AUD-30's second part, step 6d3, an effect's parameter by curves (decision 133): each update reads the curves of the nodes' parameters whose game parameters moved and sends each to its node, linked whether or not a program has one, as a mixer's update visits its list of them. sfx has none until step 6f."
         }
       ]
     }

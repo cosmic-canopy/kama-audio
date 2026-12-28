@@ -5,6 +5,17 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- An effect's parameter by a game parameter (AUD-30's second part, step 6d's third part, decision 133, 2026-12-27):
+  `Mixer.setParamCurve(param:, parameter:, points:)`, new.
+  - It sets any `AudioParam` of the mixer's context, a filter's cutoff or a compressor's threshold, in its own unit: a
+    lowpass that closes as a storm nears. Several curves add, within the parameter's range.
+  - The next update sets it there, and it glides after, over 10 ms or over its own smoothing time where that is longer.
+  - The mixer keeps no handle of the effect, so one removed and dropped is let go with its curves.
+  - Held by eight `param-curves` cases, forty scenes at random to the bit as sent by hand among them, and the golden
+    `param-curves`.
+  - Its costs: 8 bytes of a context's memory and 72 of a mixer's, 40 on wasm32; and after brotli 693 B of web code on
+    sfx's page build and 542 isolated, the loop's 8 more isolated and 64 fewer on its page.
+
 - A sound's level and pitch by a game parameter, and a parameter's value of an emitter's or a voice's own (AUD-30's
   second part, step 6d's second part, decision 133, 2026-12-27): `Sound.setGainCurve` and `Sound.setPitchCurve`;
   `Emitter.setParameter`, `clearParameter` and `parameterValue`; and the same three of `Mixer`, for a voice, new.

@@ -27,7 +27,7 @@
 //   that would change it as `InvalidState`, Web Audio's `InvalidStateError`, before any other refusal, changing nothing;
 //   its smoothing time's set too, since it can never set a value. Its value reads what the node set.
 
-import { audio::graph::NodeHold, AudioError, std::collections::ConstView };
+import { audio::graph::NodeHold, audio::graph::ContextKey, AudioError, std::collections::ConstView };
 
 export { AudioParam };
 
@@ -79,6 +79,15 @@ type resource AudioParam implements Copyable<This>(bare: give) {
         this.most = source.most;
         this.locked = source.locked;
     }
+
+    // Its node's handle, counted once more, and which of the node's parameters it is, reached with a key only the
+    // package mints (`NodeHold.ofParam`): `InvalidState` for one its node sets.
+    public fn Result<NodeHold, AudioError> holdFor(ContextKey key) {
+        match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
+        return Result::Ok(value: copy this.hold);
+    }
+
+    public const fn int32 indexFor(ContextKey key) { return this.index; }
 
     // `InvalidState` for a parameter its node sets, else nothing.
     const fn Optional<AudioError> lockedOut() {

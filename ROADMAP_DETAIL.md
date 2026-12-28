@@ -360,6 +360,7 @@ kyoten's fps example (KYR-65).
          fade, a defect since step 3.*
        - **6d3. an effect's parameter:** a curve on any `AudioParam` of the mixer's context, in the parameter's own
          unit.
+         *Built 2026-12-27 (SPEC.md § Game parameters): `Mixer.setParamCurve`.*
        - **6d4. kinds and records:** whole numbers, labels, and a sound's curves and a parameter as data.
      - **6e. built-in parameters:** distance, direction, elevation and speed, each a voice's, worked at each update by
        FMOD's definitions in Web Audio's frame and read by a game parameter's curves; how an emitter and the listener

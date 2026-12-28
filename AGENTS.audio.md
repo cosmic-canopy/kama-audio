@@ -1704,9 +1704,15 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **A comparison to the bit that heard a quarter,** found by two of 6d3's faults getting through: `sameBits`, the
          bus effects' cases', compared the first 1,024 frames of any render, and 6d2's random voices run for 4,096. It
          compares all of both now and refuses two lengths. 6d2's voices matched to their end as they were.
+       - **Step 6d3 built, test-first: an effect's parameter by a game parameter** (SPEC.md § Game parameters):
+         `Mixer.setParamCurve(param:, parameter:, points:)`, for any `AudioParam` of the mixer's context.
+         - *held by* eight `param-curves` cases, a scene and the `param-curves` golden, all red against a stub, forty
+           scenes at random to the bit as sent by hand among them. 48 mutations, all caught, four missed at first.
+         - *its costs:* 8 B of a context and 72 of a mixer, 40 on wasm32; sfx's web code 693 B more on its page build and
+           542 isolated, the loop's 8 more isolated and 64 fewer on its page.
        - **Next:**
-         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d3, a
-            curve on an effect's parameter, then 6d4; 6e, built-in parameters, how an
+         1. **AUD-30's second part, step 6, built in its parts** (ROADMAP_DETAIL.md § AUD-30, decision 133): 6d4,
+            kinds and records; 6e, built-in parameters, how an
             emitter gets a velocity asked first; 6f, sfx's uses, asked, which turn FEATURES' Sends and returns, Ducking,
             Game parameters, Built-in parameters and Meters rows built.
 

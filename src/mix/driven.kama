@@ -1,0 +1,89 @@
+// audio::mix's `DrivenParam`, **internal**: a node's parameter that a mixer's game parameters set through curves
+// (AGENTS.audio.md decision 133, `audio::sound::Mixer`'s `setParamCurve`), an effect's cutoff most of all.
+// - **It names its node and holds no handle of it,** by the id of its row, whose generation says whether the row is that
+//   node's still. So an effect the program removed and dropped is let go, and its curves with it.
+// - **Its curves come to the parameter's value itself,** in its own unit, their sum clamped to its nominal range. The first
+//   update sets it there at once, as `setValue` does, and each after it glides there from now, over 10 ms or over the
+//   parameter's own smoothing time where that is longer.
+
+import { audio::AudioError, audio::AudioMemory, audio::graph::NodeHold, Curve, Curves, GLIDE };
+
+export { DrivenParam };
+
+type resource DrivenParam {
+    NodeHold context;         // a node of its context no handle counts, the destination, through which its own is reached
+    int64 node = 0;
+    int32 index = 0;
+    float32 least = 0;        // the parameter's nominal range
+    float32 most = 0;
+    Curves curves;
+    bool begun = false;       // whether an update has set it
+    bool owed = false;        // whether the graph had no room for what the last update that visited it sent
+    float64 value = 0;        // what it was sent to
+    int64 reads = 0;          // how many of its curves the last update that visited it read
+
+    // Parameter `index` of the node `node` names in `context`'s context, whose nominal range is `[least, most]`, its curves
+    // drawn from `memory`.
+    public ctor make(NodeHold context, int64 node, int32 index, float32 least, float32 most, AudioMemory memory) {
+        this.context = give context;
+        this.node = node;
+        this.index = index;
+        this.least = least;
+        this.most = most;
+        this.curves = Curves.make(memory: memory);
+    }
+
+    public const fn bool names(int64 node, int32 index) { return this.node == node && this.index == index; }
+
+    // Room for `parameter`'s curve, one it has or one more: `OutOfMemory` with none in `memory`, changing nothing.
+    public unsafe fn Result<Unit, AudioError> roomForCurve(int64 parameter, AudioMemory memory) {
+        return this.curves.roomFor(parameter: parameter, memory: memory);
+    }
+
+    // `curve` in place of its parameter's one before, which has room, an empty one taking that out alone: whether any drives
+    // it still.
+    public fn bool setCurve(Curve curve) {
+        this.curves.set(curve: give curve);
+        return this.curves.count() > 0;
+    }
+
+    // An update reads its curves and sends it where they come to, if that moved: whether its node is there still.
+    public fn bool drive() {
+        Optional<NodeHold> found = this.context.again(id: this.node);
+        NodeHold held = match (give found) { case Some(value: h): give h; case None: { return false; } };
+        this.reads = 0;
+        float64 to = 0;
+        isize i = 0;
+        while (i < this.curves.count()) {
+            if (this.curves.at(index: i).read()) { this.reads = this.reads + 1; }
+            to = to + this.curves.at(index: i).last();
+            i = i + 1;
+        }
+        float64 low = cast<float64>(this.least);
+        float64 high = cast<float64>(this.most);
+        to = to < low ? low : (to > high ? high : to);
+        if (this.begun && !this.owed && to == this.value) { return true; }
+        float64 own = held.paramSmoothing(index: this.index);
+        Result<Unit, AudioError> r = this.begun
+            ? held.rampNow(index: this.index, value: cast<float32>(to), duration: own > GLIDE ? own : GLIDE, exponential: false)
+            : held.setParamValue(index: this.index, value: cast<float32>(to));
+        match (r) {
+            case Ok(value: u): {
+                this.begun = true;
+                this.owed = false;
+                this.value = to;
+            }
+            case Err(error: e): { this.owed = true; }
+        };
+        return true;
+    }
+
+    // Whether the last update that visited it had no room to send it, so the next visits it again.
+    public const fn bool owes() { return this.owed; }
+
+    // How many of its curves that update read: those of the parameters that moved, and those set since.
+    public const fn int64 curvesRead() { return this.reads; }
+
+    // How many rows its context has given back, all told (`NodeHold.givenBack`).
+    public const fn int64 givenBack() { return this.context.givenBack(); }
+}

@@ -150,6 +150,13 @@
           "context": 2930116,
           "buffer": 384200,
           "why": "AUD-30's step 5e, the meter (decision 132), which the loop does not use: its context 8 B more natively and on wasm32, the count of the meters whose ballistics ran, which the tests read. The buffer is unchanged."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930124,
+          "buffer": 384200,
+          "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, by which a mixer learns that a node its curves set is gone, 8 bytes."
         }
       ]
     },
@@ -295,6 +302,13 @@
           "context": 2859608,
           "buffer": 384124,
           "why": "AUD-30's step 5e, the meter (decision 132), which the loop does not use: its context 8 B more natively and on wasm32, the count of the meters whose ballistics ran, which the tests read. The buffer is unchanged."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859616,
+          "buffer": 384124,
+          "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, by which a mixer learns that a node its curves set is gone, 8 bytes."
         }
       ]
     }

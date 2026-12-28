@@ -22,7 +22,7 @@ Decision 31 sets the first cut:
 |---|---|
 | `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `StereoPannerNode`, `StereoPannerOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
 | `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Send`, `SendOptions`, `Snapshot`, `SnapshotOptions`, `GameParameter`, `GameParameterOptions`, `CurvePoint`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
-| `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); its game parameters, `ParameterState` and `Parameters`, and the `Curve`s that read them (§ Game parameters); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
+| `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); its game parameters, `ParameterState` and `Parameters`, the `Curve`s that read them, and `DrivenParam`, a node's parameter they set (§ Game parameters); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
 | `audio::store` | **internal**: `Slots`, the storage under every declared capacity, taken once from the allocator a part is handed and never grown. std's collections cannot serve, since each traps when its allocator has no room (KAMA_GAPS.md KAUD-7). Its indexer masks a ring's counter at the array, and an index already in the array, as every part kept by slot uses, skips the division |
@@ -469,8 +469,8 @@ made:
   | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.5 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,620 | 6,744 | 0.3 % |
-  | **the context** | | | | **2,930,116** | **2,859,608** | |
+  | the rest | | | | 7,628 | 6,752 | 0.3 % |
+  | **the context** | | | | **2,930,124** | **2,859,616** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.8 % of the context, then its
@@ -3829,7 +3829,8 @@ snapshots, Unity's mixer snapshots, Unreal's sound mixes and Wwise's states are 
 
 **A value the game sets, and curves that turn it into levels** (decision 133): an engine's speed, a player's health, how
 far a storm has come. FMOD Studio's parameters and automation, Wwise's RTPCs and Unreal's audio modulation are this
-(RESEARCH.md § 24.11). A bus's level and a send's follow one, and a sound's level and its pitch.
+(RESEARCH.md § 24.11). A bus's level and a send's follow one, a sound's level and its pitch, and any parameter of an
+effect's.
 - **`GameParameter.make(mixer:, options:)`** makes one and returns `Result<GameParameter, AudioError>`.
   `GameParameterOptions.make()`: its range, `minimum` to `maximum`, 0 to 1 by default; `initial`, its value from its
   make, 0; and its seek speeds, `riseSpeed` and `fallSpeed`, in units of it a second, 0 by default.
@@ -3845,13 +3846,23 @@ far a storm has come. FMOD Studio's parameters and automation, Wwise's RTPCs and
   of every voice of the sound, in dB, and their pitch, in cents, added to a play's random pitch: those playing and those
   played later, each from its first frame, as an FMOD event's automation does its instances. The sound's copies share
   its curves, its `gain()` stays as made, and a voice is detuned at most 153,600 cents either way, Web Audio's range.
+- **`Mixer.setParamCurve(param:, parameter:, points:)`** has it set an `AudioParam` of the mixer's context, an effect's
+  cutoff or threshold most of all, a source's of the program's own or the listener's too, in the parameter's own unit.
+  A level is changed by its curves and keeps what the program set; here the curves come to the value itself, FMOD's
+  automation of an effect's property. The curves of several game parameters add, and a sum past the parameter's range is
+  the end it is past; two that move one filter's cutoff in the ear's own steps have the second on its `detune`.
+  - The first update after its first curve sets it there as `setValue` does, and each move after glides from now, over
+    10 ms or over the parameter's own `smoothingTime` where that is longer.
+  - The mixer holds no handle of its node, so an effect removed and dropped is let go with its curves, once the context
+    has given its row back. A program that sets one itself is heard until its curves next move it, and one with no curve
+    left stays where it is, the program's again.
 - **An emitter and a voice may each hold a value of its own,** FMOD's local parameters, which the curves of a sound read
-  in place of the mixer's: a voice's own, else its emitter's, else the mixer's. A bus's and a send's read the mixer's
-  alone. `Emitter.setParameter(parameter:, value:)` sets an emitter's, for each voice playing at it, one of a sound that
-  is not placed too, and `Mixer.setParameter(voice:, parameter:, value:)` a voice's; `clearParameter` takes one out, so
-  the next one out is read from the next update on; and `parameterValue` answers it as set, or none. The first set of
-  one is there at once, there being nothing of its own to move from, and one set after moves there at the parameter's
-  speeds. So an emitter given to another enemy is cleared, then set.
+  in place of the mixer's: a voice's own, else its emitter's, else the mixer's. A bus's, a send's and an effect's read
+  the mixer's alone. `Emitter.setParameter(parameter:, value:)` sets an emitter's, for each voice playing at it, one of
+  a sound that is not placed too, and `Mixer.setParameter(voice:, parameter:, value:)` a voice's; `clearParameter` takes
+  one out, so the next one out is read from the next update on; and `parameterValue` answers it as set, or none. The
+  first set of one is there at once, there being nothing of its own to move from, and one set after moves there at the
+  parameter's speeds. So an emitter given to another enemy is cleared, then set.
 - **A curve goes through its points,** each `CurvePoint.of(at:, to:)`: with the parameter at `at` it comes to `to`.
   Between two it is a straight line, and past the first and the last it is what they come to. Of two at one value it is
   the first's below it and the second's from it on, a step.
@@ -3879,12 +3890,13 @@ far a storm has come. FMOD Studio's parameters and automation, Wwise's RTPCs and
   levels they drive, each a block for four, then one of twice as many as it fills each. A sound's curves of its level,
   those of its pitch, and an emitter's own values are such lists too, each drawn at its first set. The voices' own are
   one list of the mixer's, of those that hold any, so a voice that holds none costs the mixer its place in it alone, 4
-  bytes. An own value holds no parameter, so one the program and every curve let go goes. An update draws none. Of the
+  bytes. An own value holds no parameter, so one the program and every curve let go goes. An effect's driven parameters
+  are one list of the mixer's, with a list of its curves each. An update draws none. Of the
   graph it takes no row and no connection, and of the pool of events one for a level once it has been changed.
 - **Its refusals change nothing:** a range, a value or a speed not finite, a minimum above the maximum, an initial value
   outside them, a speed below 0, a point not finite or one whose `at` is below the one's before it, `Range`; a parameter
-  of another mixer, `InvalidAccess`; a voice that is over, `VoiceGone`; and no room in the mixer's memory,
-  `OutOfMemory`.
+  of another mixer and an `AudioParam` of another context, `InvalidAccess`; one its node sets, a compressor's automatic
+  `makeupGain`, `InvalidState`; a voice that is over, `VoiceGone`; and no room in the mixer's memory, `OutOfMemory`.
 
 ### Emitters and the listener
 
@@ -4379,6 +4391,31 @@ worked apart from the curves in float64, and glided there over 10 ms:
 - and three cars' engines, two at emitters with speeds of their own and one at the mixer's, a crowd's noise taking all
   three down, are held to three voices by hand within a part in a million of full scale and to the golden
   `voice-params`.
+
+`tests/src/param_curves_tests.kama`, the `param-curves` cases, eight of them, a scene and its golden, an effect's
+parameter by curves. Each was red against a stub that took every curve and set nothing, and all are proved by mutation
+(§ Proved by mutation). Each render is held to the bit to a second mixer like the first, a tone on a bus holding a
+lowpass and a compressor, whose parameters the case sets and ramps by hand at the same updates to what the curves come
+to, worked apart in float64:
+- forty scenes at random of three game parameters over the lowpass's frequency, by two curves, past its range at times,
+  its detune, smoothed over 20 ms, its Q, from the tenth update and smoothed over 5, and the compressor's threshold; the
+  program's own set of a driven frequency held until its curves next move it; a curve set again; and the frequency's two
+  taken out, where it stays until the program sets it;
+- a first update sets a parameter, not gliding, at the value set in the same frame and at its range's end, and the next
+  move glides; and the listener's x is driven as a node's parameter is;
+- six lowpasses driven, taken off their bus and dropped with nothing else moving leave no more drawn than the second
+  did; the filter that takes the last's row reads as made while the game parameter moves; and one the program keeps goes
+  on;
+- a makeup gain its compressor sets, another context's parameter, another mixer's game parameter and points out of order
+  or not finite are refused, and the curve before them drives on;
+- each of five curves of one gain is `OutOfMemory` at every budget short of what it draws, nothing left drawn, and taken
+  with it, and no points for one no curve drives draw nothing;
+- a first set and a move the backlog has no room for are sent at the next update, the game parameter at rest; and once
+  sent, or once the game parameter is back where it was, no update visits it again;
+- an update draws no memory, visits a driven parameter as its game parameter moves and once when the context has given a
+  row back, and none at rest;
+- and a storm's distance over the lowpass's frequency and the compressor's threshold is held to the scene by hand and to
+  the golden `param-curves`.
 
 `tests/src/emitter_tests.kama`, the `emitters` cases, 12 of them, each placed voice held, every frame of both channels,
 to a source into a panner made by hand in a context of its own given the same calls at the same updates, the spatial
@@ -9230,3 +9267,28 @@ What they changed:
   level or the pitch of the curves before; its clock not moved on, or not from there, or at the pitch before; its glide
   over 10 ms or over the fade's rest alone, its fade in not told; its loudness of its own level alone; not read at an
   update, not sent, or not read at its play; and an emitter's place taken by a sound not placed, or its values not.
+
+### An effect's parameter by curves (AUD-30's second part, step 6d3, decision 133, 2026-12-27)
+
+The eight `param-curves` cases (`tests/src/param_curves_tests.kama`), their scene and its golden were each red against a
+stub that took every curve and set nothing.
+
+**48 mutations: 48 caught** (`.scratch/6d3/mutate.py`, as step 6c's). The first run missed four. Two were the
+comparison's own: it heard the first 1,024 frames of 4,096, and the curves are taken out at 3,072 and 3,328; it hears
+every frame now. Two have a case of their own: one refused, then sent or back where it was, that every later update went
+on visiting.
+
+What they changed:
+- **A driven parameter's own** (28): its node or its parameter alone told apart; its last curve alone summed, its curves
+  uncounted, never cleared of the last update's or never read; either end of its range let past, or lost at its make,
+  and its place among the node's lost there; sent at every update, never after its first, or its first gliding; its
+  glide over its own smoothing time alone, never over that, over the shorter, exponential, or of the node's first
+  parameter, as its first set was; where it was sent not kept; owed for good, never, or though it is there; and kept
+  once its node is gone, with no curve, or let go with one.
+- **The mixer's list of them** (13): each curve a parameter listed anew; its room, its first curve's or a later one's
+  not asked, or its place's asked first, which a refusal left drawn; a curve not heard of until something else moves;
+  one no curve drives kept; looked at whenever a row had ever come back, or never; the visit or the curves read
+  uncounted; what it owes not visited again; and one whose node is gone kept.
+- **The program's call and the graph's way to a node** (7): another context's parameter or one its node sets taken; the
+  range or the parameter's place lost; the listener counted as a node is, or a node's handle not counted; the rows given
+  back uncounted.

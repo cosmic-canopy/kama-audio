@@ -9,9 +9,10 @@
 //   mixer's updates fall. `reached()` is where the last update found it. `jumpTo(value:)` passes its speed, and a value
 //   set after it in the same frame is moved to from there.
 // - **Curves read it,** each held by what it changes: a bus's level (`Bus.setGainCurve`), a send's
-//   (`Send.setLevelCurve`) and a sound's (`Sound.setGainCurve`), in dB, and a sound's pitch (`Sound.setPitchCurve`), in
-//   cents. A curve goes through its `CurvePoint`s in straight lines, its first's and its last's value past them,
-//   and of two at one value of the parameter it is the first's up to there and the second's from there on.
+//   (`Send.setLevelCurve`) and a sound's (`Sound.setGainCurve`), in dB, a sound's pitch (`Sound.setPitchCurve`), in
+//   cents, and an effect's parameter (`Mixer.setParamCurve`), in its own unit. A curve goes through its `CurvePoint`s
+//   in straight lines, its first's and its last's value past them, and of two at one value of the parameter it is the
+//   first's up to there and the second's from there on.
 // - **An emitter and a voice may each hold a value of it of their own** (`Emitter.setParameter`, `Mixer.setParameter`),
 //   which a sound's curves read in place of this one: the voice's, else its emitter's, else this.
 // - **It is a counted resource:** its copies share it, and a curve holds it, so one whose handles a program dropped

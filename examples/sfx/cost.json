@@ -227,6 +227,14 @@
           "mixer": 409768,
           "buffers": 381560,
           "why": "AUD-30's second part, step 6d2 (decision 133): about 41 bytes more for each of the 512 voices it may keep: its own level and pitch beside those its sound's curves give it, the frame it is faded in at, when its curves and its values last changed, and where the mixer lists its own values."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2930124,
+          "mixer": 409840,
+          "buffers": 381560,
+          "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, 8 bytes, and the mixer's list of the nodes' parameters its curves set, empty, with what it last read of that count."
         }
       ]
     },
@@ -456,6 +464,14 @@
           "mixer": 302680,
           "buffers": 381028,
           "why": "AUD-30's second part, step 6d2 (decision 133): about 41 bytes more for each of the 512 voices it may keep: its own level and pitch beside those its sound's curves give it, the frame it is faded in at, when its curves and its values last changed, and where the mixer lists its own values."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "context": 2859616,
+          "mixer": 302720,
+          "buffers": 381028,
+          "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, 8 bytes, and the mixer's list of the nodes' parameters its curves set, empty, with what it last read of that count."
         }
       ]
     }

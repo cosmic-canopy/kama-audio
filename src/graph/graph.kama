@@ -20,7 +20,7 @@
 //   each update, never ahead of the audio side, so it never counts fewer events than the audio side holds.
 
 import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::PagePort, audio::PageSegment, FarOptions, flushBytes, openBytes, postBytes,
-         audio::BaseAudioContext, audio::AudioNode, audio::AudioBuffer,
+         audio::BaseAudioContext, audio::AudioNode, audio::AudioParam, audio::AudioBuffer,
          audio::rt::SlotTable, std::collections::FixedArray, std::memory::AllocError,
          audio::rt::Ring, audio::rt::Backlog, audio::rt::CapacityError, audio::rt::slotOf, audio::rt::generationOf,
          audio::store::Slots, std::memory::Shared, Engine, Event, reportsFor, AudioSide, Link, Posted, Snapshot, SnapshotRow, Landings, noPlayhead, audio::rt::TripleBuffer, Connections, EVERY_INPUT, engineFrom, Samples, SampleData,
@@ -611,6 +611,7 @@ type resource ContextState {
     int64 nowStaged = 0;
     int64 nowPlaced = 0;
     InlineArray<int64>#(4) nowFlushed = [0; (4)];
+    int64 returned = 0;                       // the rows the way back has given back to the table, all told
 
     public ctor make(SlotTable<AudioMemory> nodes, Backlog<Command, AudioMemory> waiting, Connections links, Link link,
                      Slots<uint8, AudioMemory> sources, Slots<SourceStart, AudioMemory> starts,
@@ -1667,8 +1668,12 @@ type resource ContextState {
                 case None: { more = false; }
             };
         }
+        this.returned = this.returned + cast<int64>(freed);
         return freed;
     }
+
+    // How many rows the way back has given back to the table, all told.
+    public const fn int64 rowsGivenBack() { return this.returned; }
 
     // How many nodes the audio side holds.
     public const fn isize audioHeld() {
@@ -2563,6 +2568,22 @@ type resource NodeHold implements Copyable<This>(bare: give) {
             case None: Result::Err(error: AudioError::InvalidAccess);
         };
     }
+
+    // A counted copy of the handle of `param`'s node, the listener's counting nothing, and which of its parameters
+    // `param` is (decision 133), as a mixer reaches one its curves set: `InvalidState` for one its node sets alone.
+    public ctor Result<NodeHold, AudioError> ofParam(ref AudioParam param) { return param.holdFor(key: ContextKey.mint()); }
+
+    public static fn int32 indexOf(ref AudioParam param) { return param.indexFor(key: ContextKey.mint()); }
+
+    // The node `id` names in this one's context, counted again (decision 133): none once the program's last handle of
+    // it is gone, whose row may be another's by now. The listener, which no handle counts, is always there.
+    public fn Optional<NodeHold> again(int64 id) {
+        if (id != this.state.listenerId() && !this.state.countUp(id: id)) { return Optional::None; }
+        return Optional::Some(value: NodeHold.adopt(state: copy this.state, row: id));
+    }
+
+    // How many rows its context has given back, all told: with none more, every node named by its id is as it was.
+    public const fn int64 givenBack() { return this.state.rowsGivenBack(); }
 
     // The id of the node's row: its slot and generation (decision 34).
     public const fn int64 id() { return this.row; }

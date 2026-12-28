@@ -651,6 +651,18 @@
           },
           "code": 183632,
           "why": "AUD-30's second part, step 6c, snapshots (decision 133): a gain's second parameter, its change, and a ramp after the last of a parameter's calls, the engine's and its commands'; the loop makes no mixer."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107488,
+            "loop.js": 13819,
+            "loop-worklet.js": 62261
+          },
+          "code": 183568,
+          "why": "AUD-30's second part, step 6d3 (decision 133): the context counts the rows its way back gives back, by which a mixer learns that a node its curves set is gone, one addition at each poll that frees any; the loop has no mixer."
         }
       ]
     },
@@ -1250,6 +1262,17 @@
           },
           "code": 121123,
           "why": "AUD-30's second part, step 6c, snapshots (decision 133): a gain's second parameter, its change, and a ramp after the last of a parameter's calls, the engine's and its commands'; the loop makes no mixer."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107470,
+            "loop.js": 13661
+          },
+          "code": 121131,
+          "why": "AUD-30's second part, step 6d3 (decision 133): the context counts the rows its way back gives back, by which a mixer learns that a node its curves set is gone, one addition at each poll that frees any; the loop has no mixer."
         }
       ]
     },
@@ -1891,6 +1914,18 @@
           },
           "code": 181979,
           "why": "AUD-30's second part, step 6c, snapshots (decision 133): a gain's second parameter, its change, and a ramp after the last of a parameter's calls, the engine's and its commands'; the loop makes no mixer."
+        },
+        {
+          "date": "2026-12-27",
+          "kama": "0.9.1136+g856223c0",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 105899,
+            "loop.js": 13788,
+            "loop-worklet.js": 62261
+          },
+          "code": 181948,
+          "why": "AUD-30's second part, step 6d3 (decision 133): the context counts the rows its way back gives back, by which a mixer learns that a node its curves set is gone, one addition at each poll that frees any; the loop has no mixer."
         }
       ]
     }

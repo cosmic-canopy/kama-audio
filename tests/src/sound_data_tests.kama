@@ -11,6 +11,10 @@
 //   program's `SoundAssets`; one it does not know is `NotFound`, a bus of another mixer `InvalidAccess`, a value out of
 //   range answers as `make` does, before any name, and every refusal changes nothing: no block is left drawn, and the
 //   mixer's one place is still free.
+// - `BusRecord` is a bus's, in the same way: `BusOptions`' fields, its meter none unless named, and its parent's name, ""
+//   for the master. `Bus.fromRecord(mixer:, record:, assets:)` makes the bus as `Bus.make` makes one of the same options
+//   under the same parent; its refusals are a value out of range, before any name, then an unknown parent, `NotFound`, then
+//   `Bus.make`'s.
 
 import { Tally, named, countedIn, roomFor, readyIn, constantOf,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
@@ -18,7 +22,7 @@ import { Tally, named, countedIn, roomFor, readyIn, constantOf,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::StealRule,
          audio::sound::PickRule, audio::sound::VirtualReturn, audio::sound::Bus, audio::sound::BusOptions,
-         audio::sound::SoundRecord, audio::sound::SoundAssets, audio::sound::GameParameter, audio::sound::CurveRecord,
+         audio::sound::SoundRecord, audio::sound::BusRecord, audio::sound::SoundAssets, audio::MeterOptions, audio::MeterNode, audio::sound::GameParameter, audio::sound::CurveRecord,
          std::collections::DynamicArray, std::memory::Owned,
          std::serialization::text::json::deserializeJsonBuffer, std::serialization::text::json::serializeJsonBuffer,
          std::serialization::text::json::mergeJsonBuffer };
@@ -581,6 +585,172 @@ unsafe fn string refusals() {
                      want: "TooManySounds", what: "a second sound in a mixer of one");
 }
 
+// ---- a bus as data ----------------------------------------------------------------------------------------------------
+
+// The bus record `src` defines, read strictly; or none, `why` saying why.
+fn Optional<BusRecord> busOf(string src, ref string why) {
+    Result<BusRecord, Owned<Error>> r = deserializeJsonBuffer::<BusRecord>(src: give src, strict: true);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string m = e.message(); why = "the read was refused: ${m}"; return Optional::None; }
+    };
+}
+
+// The JSON `record` writes, or its refusal's words.
+fn string busJson(const ref BusRecord record) {
+    Result<string, Owned<Error>> r = serializeJsonBuffer(v: record);
+    return match (give r) { case Ok(value: t): give t; case Err(error: e): { string m = e.message(); return "refused: ${m}"; } };
+}
+
+// "" when `record` writes `want`, or what it wrote.
+fn string busWrites(const ref BusRecord record, const ref string want, const ref string what) {
+    string got = busJson(record: record);
+    return got == want ? "" : "${what} wrote ${got} where ${want} was due";
+}
+
+// `{}` and a record made in code hold `BusOptions`' defaults, the master and no meter, and write every field; one of
+// every option reads and writes them all; and a meter's own times are each optional, so `{}` is a meter of its defaults.
+fn string busReads() {
+    BusOptions d = BusOptions.make();
+    string plain = "{\"gain\":1,\"smoothingTime\":0.01,\"parent\":\"\",\"meter\":null}";
+    string why = "";
+    Optional<BusRecord> r0 = busOf(src: "{}", why: why);
+    BusRecord empty = match (give r0) { case Some(value: x): give x; case None: { return "{}: ${why}"; } };
+    BusOptions e = empty.options();
+    if (e.gain != d.gain || e.smoothingTime != d.smoothingTime || e.meter.isSome() || !empty.parent().isEmpty()) {
+        return "a record read from {} did not hold BusOptions' defaults, the master and no meter";
+    }
+    why = busWrites(record: empty, want: plain, what: "a record read from {}");
+    if (why.isEmpty()) { why = busWrites(record: BusRecord.make(), want: plain, what: "a record made in code"); }
+    if (why.isEmpty()) { why = busWrites(record: BusRecord.of(options: d, parent: ""), want: plain, what: "a record of the defaults"); }
+    if (!why.isEmpty()) { return why; }
+    string full = "{\"gain\":0.5,\"smoothingTime\":0.25,\"parent\":\"sfx\",\"meter\":{\"attack\":0.5,\"hold\":0.25,\"release\":2,\"rmsTime\":0.125}}";
+    Optional<BusRecord> r1 = busOf(src: copy full, why: why);
+    BusRecord all = match (give r1) { case Some(value: x): give x; case None: { return "every field: ${why}"; } };
+    BusOptions a = all.options();
+    MeterOptions m = match (a.meter) { case Some(value: t): t; case None: { return "the meter it named was not read"; } };
+    if (a.gain != 0.5 || a.smoothingTime != 0.25 || all.parent() != "sfx" || m.attack != 0.5 || m.hold != 0.25 || m.release != 2
+        || m.rmsTime != 0.125) {
+        return "a record of every field did not hold what it read";
+    }
+    why = busWrites(record: all, want: full, what: "a record of every field");
+    if (why.isEmpty()) { why = busWrites(record: BusRecord.of(options: a, parent: "sfx"), want: full, what: "one made in code of the same options"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<BusRecord> r2 = busOf(src: "{\"meter\":{}}", why: why);
+    BusRecord metered = match (give r2) { case Some(value: x): give x; case None: { return "a meter of {}: ${why}"; } };
+    MeterOptions md = MeterOptions.make();
+    BusOptions mo = metered.options();
+    bool same = match (mo.meter) {
+        case Some(value: t): t.attack == md.attack && t.hold == md.hold && t.release == md.release && t.rmsTime == md.rmsTime;
+        case None: false;
+    };
+    if (!same) { return "a meter of {} was not a meter of MeterOptions' defaults"; }
+    // A layer that names one level changes it alone.
+    Result<Unit, Owned<Error>> merged = mergeJsonBuffer::<BusRecord>(src: "{\"gain\":0.125}", into: all, strict: true);
+    if (merged.isErr()) { return "a layer naming its gain was refused"; }
+    why = busWrites(record: all, want: "{\"gain\":0.125,\"smoothingTime\":0.25,\"parent\":\"sfx\",\"meter\":{\"attack\":0.5,\"hold\":0.25,\"release\":2,\"rmsTime\":0.125}}",
+                    what: "a record with its gain changed by a layer");
+    if (!why.isEmpty()) { return why; }
+    Optional<BusRecord> r3 = busOf(src: "{\"volume\":1}", why: why);
+    return r3.isNone() ? "" : "a field it has not was read";
+}
+
+// The first sample of a constant 1 played by a sound on a bus of level 0.5 into one of 0.25 into the master, at the
+// render's third update, both buses made from records or both in code; or a negative number, `why` saying why.
+unsafe fn float32 throughTwoBuses(bool fromData, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = dataMixer(sounds: 1, memory: AudioMemory.global(), seed: Optional::None);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return -1; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render did not start"; return -1; } };
+    Shelf shelf = Shelf.make();
+    Optional<AudioBuffer> one = constantOf(frames: 4096, value: 1);
+    match (give one) { case Some(value: b): shelf.putBuffer(name: "one", buffer: give b); case None: { why = "a buffer was refused"; return -1; } };
+    Bus master = m.master();
+    BusOptions outer = BusOptions.make();
+    outer.gain = 0.25;
+    BusOptions inner = BusOptions.make();
+    inner.gain = 0.5;
+    inner.meter = Optional::Some(value: MeterOptions.make());
+    Result<Bus, AudioError> ro = fromData
+        ? Bus.fromRecord(mixer: m, record: BusRecord.of(options: outer, parent: ""), assets: shelf)
+        : Bus.make(mixer: m, parent: master, options: outer);
+    Bus sfx = match (give ro) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the outer bus was ${n}"; return -1; } };
+    shelf.putBus(name: "sfx", bus: copy sfx);
+    Result<Bus, AudioError> ri = fromData
+        ? Bus.fromRecord(mixer: m, record: BusRecord.of(options: inner, parent: "sfx"), assets: shelf)
+        : Bus.make(mixer: m, parent: sfx, options: inner);
+    Bus shots = match (give ri) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the inner bus was ${n}"; return -1; } };
+    Optional<MeterNode> meter = shots.meter();
+    if (meter.isNone() || sfx.meter().isSome()) { why = "the inner bus's meter, which it asked for, was not the only one"; return -1; }
+    shelf.putBus(name: "shots", bus: give shots);
+    string readWhy = "";
+    Result<Sound, AudioError> made = soundFrom(mixer: m, src: "{\"bus\":\"shots\",\"variations\":[{\"name\":\"one\"}]}", assets: shelf, why: readWhy);
+    Sound s = match (give made) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); why = "the sound was ${n}"; return -1; } };
+    Result<Voice, AudioError> p = m.play(sound: s);
+    if (p.isErr()) { why = "the play was refused"; return -1; }
+    int32 u = 0;
+    while (u < 8) {
+        m.update();
+        u = u + 1;
+    }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: b): give b; case None: { why = "the render was not ready"; return -1; } };
+    InlineArray<float32>#(1) got = [-1.0; (1)];
+    borrow got.viewMut() as v { Result<Unit, AudioError> c = out.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 300); }
+    return got[0];
+}
+
+// A bus read from a record is the one `Bus.make` makes of the same options under the same parent: its level, its parent's
+// level and its meter.
+unsafe fn string busMadeAsItsTwin() {
+    string why = "";
+    float32 data = throughTwoBuses(fromData: true, why: why);
+    if (!why.isEmpty()) { return "from records, ${why}"; }
+    float32 code = throughTwoBuses(fromData: false, why: why);
+    if (!why.isEmpty()) { return "made in code, ${why}"; }
+    if (data != code) { return "a sound through the records' buses read ${data} and through the code's ${code}"; }
+    return data == 0.125 ? "" : "a constant 1 through levels of 0.5 and 0.25 read ${data} where 0.125 was due";
+}
+
+// "" when the bus `src` defines in `mixer` is refused with the error named `want`, no block left drawn, or why not.
+unsafe fn string busRefused(ref Mixer<OfflineAudioContext> mixer, UnsafePtr<int64> cells, string src, ref Shelf assets,
+                            const ref string want, const ref string what) {
+    string why = "";
+    Optional<BusRecord> read = busOf(src: give src, why: why);
+    BusRecord record = match (give read) { case Some(value: x): give x; case None: { return "${what}: ${why}"; } };
+    int64 blocks = cells[0];
+    Result<Bus, AudioError> r = Bus.fromRecord(mixer: mixer, record: record, assets: assets);
+    string got = match (r) { case Ok(value: b): "a bus"; case Err(error: e): named(e: e); };
+    if (got != want) { return "${what} answered ${got} where ${want} was due"; }
+    int64 left = cells[0] - blocks;
+    return left == 0 ? "" : "${what} left ${left} blocks drawn";
+}
+
+// A value out of range is refused before any name, a parent the assets do not know is NotFound, one of another mixer
+// InvalidAccess, and with every bus held it is TooManyBuses; each leaves no block drawn.
+unsafe fn string busRefusals() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<Mixer<OfflineAudioContext>> rm = dataMixer(sounds: 1, memory: countedIn(cells: c), seed: Optional::None);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> rn = dataMixer(sounds: 1, memory: AudioMemory.global(), seed: Optional::None);
+    Mixer<OfflineAudioContext> n = match (give rn) { case Some(value: x): give x; case None: { return "the other mixer was refused"; } };
+    string why = "";
+    Shelf shelf = shelfOf(mixer: m, why: why);
+    Shelf elsewhere = shelfOf(mixer: n, why: why);
+    if (!why.isEmpty()) { return why; }
+    why = busRefused(mixer: m, cells: c, src: "{\"parent\":\"nope\"}", assets: shelf, want: "NotFound", what: "a parent of an unknown name");
+    if (why.isEmpty()) { why = busRefused(mixer: m, cells: c, src: "{\"gain\":-1,\"parent\":\"nope\"}", assets: shelf, want: "Range", what: "a gain of -1 beside an unknown parent"); }
+    if (why.isEmpty()) { why = busRefused(mixer: m, cells: c, src: "{\"smoothingTime\":-1,\"parent\":\"nope\"}", assets: shelf, want: "Range", what: "a smoothing time of -1 beside an unknown parent"); }
+    if (why.isEmpty()) { why = busRefused(mixer: m, cells: c, src: "{\"meter\":{\"hold\":-1},\"parent\":\"nope\"}", assets: shelf, want: "Range", what: "a meter's hold of -1 beside an unknown parent"); }
+    if (why.isEmpty()) { why = busRefused(mixer: m, cells: c, src: "{\"parent\":\"sfx\"}", assets: elsewhere, want: "InvalidAccess", what: "a parent of another mixer"); }
+    if (!why.isEmpty()) { return why; }
+    Result<Bus, AudioError> second = Bus.fromRecord(mixer: m, record: BusRecord.make(), assets: shelf);
+    if (second.isErr()) { return "the mixer's second bus was refused"; }
+    return busRefused(mixer: m, cells: c, src: "{\"parent\":\"sfx\"}", assets: shelf, want: "TooManyBuses", what: "a third bus in a mixer of two");
+}
+
 unsafe fn void soundDataTests(ref Tally t) {
     t.verdict(name: "sound-data: a record read from {} and one made in code hold SoundOptions' defaults, the master and no variations, and write every field",
               why: readsDefaults());
@@ -596,4 +766,10 @@ unsafe fn void soundDataTests(ref Tally t) {
               why: madeAsItsTwin());
     t.verdict(name: "sound-data: an unknown name is NotFound, another mixer's bus InvalidAccess, a value out of range as make answers before any name, each changing nothing",
               why: refusals());
+    t.verdict(name: "sound-data: a bus's record holds BusOptions' fields, no meter unless named, and its parent's name, read, written, made in code and merged",
+              why: busReads());
+    t.verdict(name: "sound-data: a bus made from a record is Bus.make's of the same options under the same parent, its meter with it",
+              why: busMadeAsItsTwin());
+    t.verdict(name: "sound-data: a bus's value out of range is refused before its parent's name, an unknown parent NotFound, another mixer's InvalidAccess, a full mixer TooManyBuses",
+              why: busRefusals());
 }

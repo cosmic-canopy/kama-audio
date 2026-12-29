@@ -7,6 +7,7 @@
 //   level multiplies every voice and every bus under it. The master is the mixer's own bus, its level into the
 //   destination, which `Mixer.master()` reaches, and every other bus is under it or under another bus. A sound's voices
 //   play into its bus's input, the master's until `Sound.setBus(bus:)` says another.
+//   `fromRecord(mixer:, record:, assets:)` makes one a `BusRecord` defines, its parent named.
 // - **Its effects sit between its input and its level** (decision 129), in order: lower-tier nodes the program makes on
 //   the mixer's context, such as a filter or a stereo panner, each hearing the bus's whole mix before its level, as a
 //   DAW's inserts do. `addEffect(node:)` appends one, `insertEffect(node:, at:)` puts one at `at`, an index at the end or
@@ -84,7 +85,7 @@ import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioPar
          audio::EffectChain, audio::MeterNode, audio::MeterOptions, audio::mix::MixerState, audio::mix::MixerKey,
          audio::mix::MixLevel, audio::mix::Curve,
          audio::mix::inRange, audio::graph::meterTimesIn, audio::graph::NodeHold, SoundMixer, Send, SendOptions,
-         GameParameter, CurvePoint, std::collections::ConstView, std::memory::Shared, std::memory::replace };
+         GameParameter, CurvePoint, BusRecord, SoundAssets, std::collections::ConstView, std::memory::Shared, std::memory::replace };
 
 export { Bus, BusOptions };
 
@@ -438,6 +439,25 @@ type resource Bus implements Copyable<This>(bare: give) {
     Shared<BusState, AudioMemory> state;
 
     private ctor adopt(Shared<BusState, AudioMemory> state) { this.state = give state; }
+
+    // The bus `record` defines in `mixer`, as `make` makes one of its options under the parent it names, the master for
+    // none. A value `make` refuses is refused before any name; then a parent `assets` does not know is `NotFound`; and the
+    // rest is `make`'s, a parent of another mixer `InvalidAccess` among them. Nothing changes on any.
+    public unsafe ctor Result<Bus, AudioError> fromRecord(SoundMixer mixer, const ref BusRecord record, SoundAssets assets) {
+        BusOptions options = record.options();
+        if (!inRange(value: options.gain) || !inRange(value: options.smoothingTime) || !meterIn(o: options)) {
+            return Result::Err(error: AudioError::Range);
+        }
+        Bus up = mixer.masterFor(key: MixerKey.mint());
+        if (!record.parent().isEmpty()) {
+            Optional<Bus> named = assets.busNamed(name: record.parent());
+            up = match (give named) {
+                case Some(value: b): give b;
+                case None: { return Result::Err(error: AudioError::NotFound); }
+            };
+        }
+        return Bus.make(mixer: mixer, parent: up, options: options);
+    }
 
     // A bus in `mixer` under `parent`, at `options`' gain from its first frame, its changes gliding over `options`'
     // smoothing time, and metered after its level when `options.meter` asks (decision 132). Its state is drawn before its

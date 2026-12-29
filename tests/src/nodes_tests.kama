@@ -819,8 +819,8 @@ unsafe fn string channelBytes() {
     return each == 3072 ? "" : "at 5 nodes, a channel more took ${each} bytes where 3,072 were due";
 }
 
-// A context draws each row's cost times its capacity, its buffers' index and 8,140 bytes besides on a 64-bit target,
-// 7,264 on wasm32: the destination's slot in each part sized for it, the listener's parameters, its own two and its
+// A context draws each row's cost times its capacity, its buffers' index and 8,156 bytes besides on a 64-bit target,
+// 7,272 on wasm32: the destination's slot in each part sized for it, the listener's parameters, its own two and its
 // four chunks past the
 // pool (decision 105), the parts' and the state's own fields, and the output, 512 of them at 128 frames of one channel.
 // The changes from now took 416 of them (decision 108): the snapshot's landings, 64 bytes in each of its three copies,
@@ -872,13 +872,13 @@ unsafe fn string defaultsAddUp() {
     int64 smallRows = (node + ring + backlog + connection + event + buffer + suspend) * 4 + chunk * 2 + indexBytes(buffers: 4);
     int64 rest = small - smallRows;
     int64 pointer = cast<int64>(sizeof(UnsafePtr<uint8>));
-    int64 restDue = pointer == 8 ? 8140 : 7264;
+    int64 restDue = pointer == 8 ? 8156 : 7272;
     if (rest != restDue) { return "the small context drew ${rest} bytes besides its rows where ${restDue} were due"; }
     if (defaults != rows + rest) {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2930636 : 2860128;
+    int64 due = pointer == 8 ? 2930652 : 2860136;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -908,6 +908,6 @@ fn void nodesTests(ref Tally t) {
               why: chunkBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,140 bytes besides (7,264 on wasm32), 2,930,636 at the defaults (2,860,128)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,156 bytes besides (7,272 on wasm32), 2,930,652 at the defaults (2,860,136)",
               why: defaultsAddUp());
 }

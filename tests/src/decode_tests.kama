@@ -2,7 +2,7 @@
 // for bit (decision 84: dr_wav is the tests' reference, compiled into the tests program alone). Each fixture is written
 // here, as a file holds it, so the same bytes reach both readers natively and in wasm.
 
-import { Tally, named, countedIn, audio::decodeAudioData, audio::DecodeRequest, audio::DecodeStatus, audio::DecodeOptions,
+import { Tally, named, countedIn, audio::decodeAudioData, audio::decodeSamples, audio::AudioSamples, audio::AudioMemory, audio::DecodeRequest, audio::DecodeStatus, audio::DecodeOptions,
          audio::AudioBuffer, audio::AudioError, std::collections::DynamicArray, std::collections::FixedArray };
 
 export { decodeTests };
@@ -537,6 +537,59 @@ unsafe fn string noBudget() {
     return got == "NotSupported" ? "" : "a framesPerPoll of 0 answered ${got} where NotSupported was due";
 }
 
+// "" when `decodeSamples` answers the WAV `spec` describes with dr_wav's samples, every one, read through a buffer over
+// them.
+unsafe fn string outrightAsDrWav(const ref WavSpec spec) {
+    DynamicArray<uint8> bytes = wavOf(spec: spec);
+    Result<AudioSamples, AudioError> decoded = decodeSamples(audioData: bytes.view());
+    AudioSamples samples = match (give decoded) {
+        case Ok(value: s): give s;
+        case Err(error: e): { string n = named(e: e); return "the decode answered ${n}"; }
+    };
+    Result<AudioBuffer, AudioError> over = AudioBuffer.fromSamples(samples: give samples, memory: AudioMemory.global());
+    AudioBuffer b = match (give over) {
+        case Ok(value: x): give x;
+        case Err(error: e): { string n = named(e: e); return "the buffer over them answered ${n}"; }
+    };
+    return sameAsDrWav(bytes: bytes, buffer: b);
+}
+
+// Three layouts: 24-bit stereo of an odd length at 44,100 Hz, float64 mono, and 16 bits in 6 channels.
+unsafe fn string outright() {
+    WavSpec odd = wavSpec(format: 1, bytes: 3, channels: 2, frames: 1001);
+    odd.rate = 44100;
+    string why = outrightAsDrWav(spec: odd);
+    if (!why.isEmpty()) { return "24-bit stereo at 44,100 Hz: ${why}"; }
+    why = outrightAsDrWav(spec: wavSpec(format: 3, bytes: 8, channels: 1, frames: 1000));
+    if (!why.isEmpty()) { return "float64 mono: ${why}"; }
+    WavSpec six = wavSpec(format: 1, bytes: 2, channels: 6, frames: 1);
+    six.ext = true;
+    why = outrightAsDrWav(spec: six);
+    return why.isEmpty() ? "" : "one frame of 6 channels: ${why}";
+}
+
+// `decodeSamples` refuses what `decodeAudioData` does, by the same names.
+unsafe fn string outrightRefusals() {
+    string why = outrightRefused(spec: wavSpec(format: 1, bytes: 2, channels: 0, frames: 10), due: AudioError::Encoding);
+    if (!why.isEmpty()) { return "a WAV of no channels: ${why}"; }
+    why = outrightRefused(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 0), due: AudioError::NotSupported);
+    if (!why.isEmpty()) { return "a WAV of no frames: ${why}"; }
+    why = outrightRefused(spec: wavSpec(format: 1, bytes: 2, channels: 33, frames: 10), due: AudioError::NotSupported);
+    return why.isEmpty() ? "" : "33 channels: ${why}";
+}
+
+unsafe fn string outrightRefused(const ref WavSpec spec, AudioError due) {
+    DynamicArray<uint8> bytes = wavOf(spec: spec);
+    Result<AudioSamples, AudioError> decoded = decodeSamples(audioData: bytes.view());
+    string got = match (decoded) { case Ok(value: s): "samples"; case Err(error: e): named(e: e); };
+    string want = named(e: due);
+    return got == want ? "" : "it answered ${got} where ${want} was due";
+}
+
+unsafe fn string outrightOff() {
+    return outrightRefused(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000), due: AudioError::Encoding);
+}
+
 // With AUDIO_WAV off (the gate's leg built `--undefine AUDIO_WAV`), a WAV is Encoding, nothing drawn (decision 83).
 unsafe fn string wavOff() { return refused(spec: wavSpec(format: 1, bytes: 2, channels: 2, frames: 1000), due: AudioError::Encoding); }
 
@@ -545,6 +598,7 @@ fn void decodeTests(ref Tally t) {
     t.verdict(name: "decode-wav, AUDIO_WAV off: a WAV is Encoding, nothing drawn", why: wavOff());
     t.verdict(name: "decode-wav, AUDIO_WAV off: bytes in no format are Encoding", why: notAWav());
     t.verdict(name: "decode-wav, AUDIO_WAV off: no bytes are Encoding", why: noBytes());
+    t.verdict(name: "decode-wav, AUDIO_WAV off: decoded into samples owned outright, a WAV is Encoding", why: outrightOff());
 }
 
 @compileFor(AUDIO_WAV)
@@ -579,6 +633,8 @@ fn void decodeTests(ref Tally t) {
     t.verdict(name: "decode-wav: a WAV of no frames is NotSupported, as an AudioBuffer of none is", why: noFrames());
     t.verdict(name: "decode-wav: 33 channels are NotSupported", why: tooManyChannels());
     t.verdict(name: "decode-wav: a rate below 3,000 Hz is NotSupported", why: rateTooLow());
+    t.verdict(name: "decode-wav: decoded into samples owned outright, every sample dr_wav's", why: outright());
+    t.verdict(name: "decode-wav: decoded into samples owned outright, its refusals are decodeAudioData's", why: outrightRefusals());
     t.verdict(name: "decode-wav: a rate of 16,777,217 Hz, past what a float32 holds whole, is NotSupported", why: rateTooHigh());
     t.verdict(name: "decode-wav: a framesPerPoll below 1 is NotSupported", why: noBudget());
 }

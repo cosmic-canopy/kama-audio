@@ -7,6 +7,15 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A bus's definition as data, as a sound's is (2026-12-28): `BusRecord`, its level, its smoothing time, its meter and the
+  name of the bus it goes into, read and written by any std backend, and `Bus.fromRecord(mixer:, record:, assets:)`, which
+  makes it. A program's `SoundAssets` resolves its parent's name.
+
+- A sound decoded on one thread and played from another (2026-12-28): `decodeSamples(audioData:)` answers `AudioSamples`,
+  owned outright and `Sendable`, and `AudioBuffer.fromSamples(samples:, memory:)` makes the buffer over them without a copy.
+  `AudioSamples.make` takes a program's own samples the same way.
+  - A buffer's shared block is 16 bytes larger, 8 on wasm32, for what it holds its samples by.
+
 - A machine with no sound output is answered by name, `DeviceError::NoOutput` and a context's `AudioError::NoOutput`, where
   it was `NotSupported`, a wrong option's (AUD-56, 2026-12-28): so a program can go on without sound. Natively it is the
   make's or the open's, and on the web a page's that gives no context, or one whose destination takes no channel, as Firefox's does with no

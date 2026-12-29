@@ -6,6 +6,8 @@
 // - **A program makes one with `make(options:)`, Web Audio's constructor** (decision 44): its samples drawn from the
 //   options' memory, the global heap by default, never a context's, so it belongs to no context, and each sample 0.
 //   An offline render makes one too, its output, drawn at the context's make (decision 37).
+// - **`fromSamples(samples:, memory:)` takes the samples a program holds outright,** decoded or made on another thread,
+//   without a copy (`AudioSamples`).
 // - **`copyToChannel(source:, channelNumber:, bufferOffset:)` is Web Audio's,** under `copyFromChannel`'s rules.
 // - **`copyFromChannel(destination:, channelNumber:, bufferOffset:)` is Web Audio's:** it copies as many frames as fit
 //   from `bufferOffset` into `destination`, and leaves the rest of `destination` untouched. A channel the buffer does
@@ -13,8 +15,8 @@
 //   argument cannot be; an offset at or past the end copies nothing. kama has no default arguments, so the offset is
 //   always named.
 
-import { audio::graph::Samples, audio::graph::SampleData, audio::graph::samplesFrom, audio::graph::shapeSupported,
-         AudioError, AudioMemory,
+import { audio::graph::Samples, audio::graph::SampleData, audio::graph::samplesFrom, audio::graph::samplesOver,
+         audio::graph::shapeSupported, AudioError, AudioMemory, AudioSamples,
          std::memory::Shared, std::collections::View, std::collections::ConstView };
 
 export { AudioBuffer, AudioBufferOptions, ChannelsMut, SamplesWritable };
@@ -90,6 +92,22 @@ type resource AudioBuffer implements Copyable<This>(bare: give), SamplesWritable
         };
         samples.clear();
         return Result::Ok(value: AudioBuffer.of(samples: give samples));
+    }
+
+    // A buffer over `samples`, which it takes and never copies: the blocks its handles share are drawn from `memory`, and
+    // so is the copy a write makes while a context plays them (decision 45). `OutOfMemory` with no room for the blocks, the
+    // samples then gone.
+    public unsafe ctor Result<AudioBuffer, AudioError> fromSamples(AudioSamples samples, AudioMemory memory) {
+        int32 channels = samples.numberOfChannels();
+        int64 frames = samples.length();
+        float32 rate = samples.sampleRate();
+        if (frames < 1) { return Result::Err(error: AudioError::NotSupported); }
+        Result<Shared<Samples, AudioMemory>, AudioError> drawn =
+            samplesOver(samples: samples.take(), memory: memory, channels: channels, frames: frames, sampleRate: rate);
+        return match (give drawn) {
+            case Ok(value: s): Result::Ok(value: AudioBuffer.of(samples: give s));
+            case Err(error: e): Result::Err(error: e);
+        };
     }
 
     // Copies `source` into channel `channelNumber` from `bufferOffset`, as many frames as fit, Web Audio's

@@ -10,17 +10,20 @@
 // - `voiceLimit` crosses as an `int64`, as kama gives an `isize` no wire form; one `isize` cannot hold is `Range` where
 //   the record is read into options.
 // - The enums cross by their names: `StealRule`, `PickRule`, `VirtualReturn` and the lower tier's `DistanceModelType`.
+// - A bus's is the same (`BusRecord`): `BusOptions`' level, smoothing time and meter, and the name of the bus it goes into,
+//   the master for none; `Bus.fromRecord(mixer:, record:, assets:)` makes the bus.
 // - A record is the program's data, not the package's state: what std draws for it is the program's, and a sound made
 //   from it draws its own state from its mixer's memory, as `make` does.
 
-import { audio::AudioBuffer, audio::AudioError, audio::DistanceModelType, SoundOptions, StealRule, PickRule,
-         VirtualReturn, Bus, GameParameter, GameParameterOptions, ParameterType, std::collections::DynamicArray };
+import { audio::AudioBuffer, audio::AudioError, audio::DistanceModelType, audio::MeterOptions, SoundOptions, StealRule,
+         PickRule, VirtualReturn, Bus, BusOptions, GameParameter, GameParameterOptions, ParameterType,
+         std::collections::DynamicArray };
 
-export { SoundRecord, VariationRecord, GameParameterRecord, CurveRecord, CurvePointRecord, SoundAssets };
+export { BusRecord, MeterRecord, SoundRecord, VariationRecord, GameParameterRecord, CurveRecord, CurvePointRecord, SoundAssets };
 
-// What a program hands `Sound.fromRecord` to resolve a record's names (decisions 127 and 133): the buffer a variation
-// names, the bus a record names and the game parameter a curve names, each a copy sharing what the program holds, or
-// none for a name it does not know.
+// What a program hands `Sound.fromRecord` and `Bus.fromRecord` to resolve a record's names (decisions 127 and 133): the
+// buffer a variation names, the bus a record names and the game parameter a curve names, each a copy sharing what the
+// program holds, or none for a name it does not know.
 type contract SoundAssets for resource {
     fn Optional<AudioBuffer> bufferNamed(const ref string name);
     fn Optional<Bus> busNamed(const ref string name);
@@ -309,4 +312,71 @@ type resource SoundRecord {
     public const fn isize pitchCurves() { return this.pitches.length(); }
 
     public const fn const ref CurveRecord pitchCurveAt(isize index) { return this.pitches[index]; }
+}
+
+// A bus's meter as data: `MeterOptions`' times under their names and defaults, so `{}` asks for a meter of its defaults.
+@generate(Serializable, Deserializable)
+type value MeterRecord {
+    @field(default) float64 attack = 0;
+    @field(default) float64 hold = 0;
+    @field(default) float64 release = 0.85;
+    @field(default) float64 rmsTime = 0.3;
+
+    // A record of `MeterOptions`' defaults.
+    public ctor make() {}
+
+    public ctor of(MeterOptions options) {
+        this.attack = options.attack;
+        this.hold = options.hold;
+        this.release = options.release;
+        this.rmsTime = options.rmsTime;
+    }
+
+    public const fn MeterOptions options() {
+        MeterOptions o = MeterOptions.make();
+        o.attack = this.attack;
+        o.hold = this.hold;
+        o.release = this.release;
+        o.rmsTime = this.rmsTime;
+        return o;
+    }
+}
+
+// A bus's definition: its options under `BusOptions`' names and defaults, its meter none unless it is named, and the
+// name of the bus it goes into, "" for the master. Its own name is the program's, as a sound's is.
+@generate(Serializable, Deserializable)
+type resource BusRecord {
+    @field(default) float32 gain = 1;
+    @field(default) float32 smoothingTime = 0.01;
+    @field(name: "parent", default) string into = "";
+    @field(name: "meter", default) Optional<MeterRecord> metered = Optional::None;
+
+    // A record of `BusOptions`' defaults, going into the master.
+    public ctor make() {}
+
+    // A record of `options`, going into the bus named `parent`, "" for the master.
+    public ctor of(BusOptions options, string parent) {
+        this.gain = options.gain;
+        this.smoothingTime = options.smoothingTime;
+        this.into = give parent;
+        match (options.meter) {
+            case Some(value: m): { this.metered = Optional::Some(value: MeterRecord.of(options: m)); }
+            case None: { }
+        };
+    }
+
+    // Its options. Each value is checked as `Bus.make` checks it, where a bus is made from it.
+    public const fn BusOptions options() {
+        BusOptions o = BusOptions.make();
+        o.gain = this.gain;
+        o.smoothingTime = this.smoothingTime;
+        match (this.metered) {
+            case Some(value: m): { o.meter = Optional::Some(value: m.options()); }
+            case None: { }
+        };
+        return o;
+    }
+
+    // The name of the bus it goes into, "" for the master.
+    public const fn const ref string parent() { return this.into; }
 }

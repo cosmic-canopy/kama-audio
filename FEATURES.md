@@ -226,7 +226,7 @@ that kind needs.
 
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
-| WAV | `decodeAudioData` | — | built | loop | decode-wav | 1.6 KB, what WAV adds to the loop's |
+| WAV | `decodeAudioData` | on the program's thread, a budget a poll ✓ · whole, on any thread, into samples that cross to another ✓ | built | loop | decode-wav | 1.6 KB, what WAV adds to the loop's |
 | FLAC | — | — | planned | session | decode-flac | — |
 | MP3 | — | the encoder's delay and padding trimmed | planned | asked | decode-mp3 | — |
 | Vorbis | — | — | planned | sfx | decode-vorbis | — |
@@ -266,7 +266,7 @@ that kind needs.
 | Feature | Web Audio's name | Rungs, cheap to best (needs) | Status | Example | Test | Budget |
 |---|---|---|---|---|---|---|
 | Sounds and their variations | — | sequence · shuffle · random without repeats · weighted; random pitch and volume | built | sfx | variations | 259.2 KB · 3.17 MB, the sfx's |
-| Sound definitions as data | — | a sound's record, its options, its bus, its variations and its curves by name, any std backend's ✓, made into a sound through the program's assets ✓ (decisions 127 and 133) | built | sfx | sound-data | 259.2 KB · 3.17 MB, the sfx's |
+| Sound definitions as data | — | a sound's record, its options, its bus, its variations and its curves by name, any std backend's ✓, a bus's, its options and its parent by name ✓, made into a sound through the program's assets ✓ (decisions 127 and 133) | built | sfx | sound-data | 259.2 KB · 3.17 MB, the sfx's |
 | Looping sounds | `loop`, `loopStart`, `loopEnd` | the whole buffer ✓ · a region of it ✓ | built | sfx | sound-loop | 259.2 KB · 3.17 MB, the sfx's |
 | Voices | — | — | built | sfx | voices | 259.2 KB · 3.17 MB, the sfx's |
 | Voice nodes made once and played again | — | the voices' at the mixer's make · more for those fading out | built | sfx | pool | 259.2 KB · 3.17 MB, the sfx's |

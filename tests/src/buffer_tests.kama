@@ -9,7 +9,8 @@
 // - `copyToChannel` is Web Audio's: as many frames as fit from `bufferOffset`, the rest of the channel untouched. A
 //   channel the buffer does not have, or an offset below 0, is `IndexSize`, and writes nothing.
 
-import { Tally, named, countedIn, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioError };
+import { Tally, named, countedIn, heapBytesOut, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioError,
+         audio::AudioMemory, audio::AudioSamples, std::collections::DynamicArray };
 
 export { bufferTests };
 
@@ -311,6 +312,151 @@ unsafe fn string copyRefusals() {
     return allZero(b: b, moment: "after the refused copies");
 }
 
+// ---- samples given ----------------------------------------------------------------------------------------------------
+
+// A ramp of `count` samples from 1, in an array of the program's own.
+unsafe fn DynamicArray<float32> rampArray(int64 count) {
+    DynamicArray<float32> a = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(count));
+    int64 i = 0;
+    while (i < count) {
+        a.add(item: cast<float32>(i + 1));
+        i = i + 1;
+    }
+    return give a;
+}
+
+// `count` samples of a ramp in `channels` channels at 48 kHz, owned outright.
+unsafe fn Optional<AudioSamples> given(int64 count, int32 channels) {
+    Result<AudioSamples, AudioError> made =
+        AudioSamples.make(samples: rampArray(count: count), numberOfChannels: channels, sampleRate: 48000);
+    return match (give made) { case Ok(value: s): Optional::Some(value: give s); case Err(error: e): Optional::None; };
+}
+
+// What a thread may be handed: only a `Sendable` type is this function's.
+fn void handed<T: Sendable>(T it) { }
+
+// "" when `count` samples as `channels` channels at `rate` answer `want`, "" for made.
+unsafe fn string shapedAs(int64 count, int32 channels, float32 rate, const ref string want, const ref string what) {
+    Result<AudioSamples, AudioError> made =
+        AudioSamples.make(samples: rampArray(count: count), numberOfChannels: channels, sampleRate: rate);
+    string got = match (made) { case Ok(value: s): ""; case Err(error: e): named(e: e); };
+    return got == want ? "" : "${what} answered '${got}' where '${want}' was due";
+}
+
+// The shapes no buffer takes are refused, as is a count that is not whole frames, and each bound is made.
+unsafe fn string givenShapes() {
+    float64 zero = 0.0;
+    float32 nan = cast<float32>(zero / zero);
+    string bad = "NotSupported";
+    string none = "";
+    string why = shapedAs(count: 10, channels: 0, rate: 48000, want: bad, what: "0 channels");
+    if (why.isEmpty()) { why = shapedAs(count: 10, channels: -1, rate: 48000, want: bad, what: "-1 channels"); }
+    if (why.isEmpty()) { why = shapedAs(count: 33, channels: 33, rate: 48000, want: bad, what: "33 channels"); }
+    if (why.isEmpty()) { why = shapedAs(count: 64, channels: 32, rate: 48000, want: none, what: "32 channels"); }
+    if (why.isEmpty()) { why = shapedAs(count: 0, channels: 1, rate: 48000, want: bad, what: "no samples"); }
+    if (why.isEmpty()) { why = shapedAs(count: 1, channels: 2, rate: 48000, want: bad, what: "1 sample in 2 channels"); }
+    if (why.isEmpty()) { why = shapedAs(count: 9, channels: 2, rate: 48000, want: bad, what: "9 samples in 2 channels"); }
+    if (why.isEmpty()) { why = shapedAs(count: 1, channels: 1, rate: 3000, want: none, what: "1 sample at 3,000 Hz"); }
+    if (why.isEmpty()) { why = shapedAs(count: 1, channels: 1, rate: 2999, want: bad, what: "2,999 Hz"); }
+    if (why.isEmpty()) { why = shapedAs(count: 1, channels: 1, rate: 768001, want: bad, what: "768,001 Hz"); }
+    if (why.isEmpty()) { why = shapedAs(count: 1, channels: 1, rate: nan, want: bad, what: "a rate of NaN"); }
+    return why;
+}
+
+// A buffer over given samples has their shape and reads them, channel after channel, at the address they were at: they
+// are taken and not copied, two small blocks drawn from the memory given. A copy of the buffer keeps them, and at the
+// last drop the blocks go back to that memory and the samples to the heap they came from.
+unsafe fn string givenNotCopied() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    int64 heapBefore = heapBytesOut();
+    {
+        Result<AudioSamples, AudioError> made =
+            AudioSamples.make(samples: rampArray(count: 2000), numberOfChannels: 2, sampleRate: 44100);
+        AudioSamples s = match (give made) { case Ok(value: x): give x; case Err(error: e): { return "the samples were refused"; } };
+        int32 sc = s.numberOfChannels();
+        int64 sl = s.length();
+        float32 sr = s.sampleRate();
+        if (sc != 2 || sl != 1000 || sr != 44100) { return "the samples were ${sc} channels of ${sl} at ${sr} Hz where 2 of 1,000 at 44,100 were due"; }
+        UnsafeConstPtr<float32> at = s.view().dataPtr();
+        Result<AudioBuffer, AudioError> one = AudioBuffer.make(options: AudioBufferOptions.make(length: 1, sampleRate: 48000));
+        AudioBuffer kept = match (give one) { case Ok(value: x): give x; case Err(error: e): { return "a buffer of one frame was refused"; } };
+        {
+            Result<AudioBuffer, AudioError> took = AudioBuffer.fromSamples(samples: give s, memory: countedIn(cells: c));
+            AudioBuffer b = match (give took) { case Ok(value: x): give x; case Err(error: e): { string n = named(e: e); return "the buffer answered ${n}"; } };
+            int32 bc = b.numberOfChannels();
+            int64 bl = b.length();
+            float32 br = b.sampleRate();
+            if (bc != 2 || bl != 1000 || br != 44100) { return "the buffer was ${bc} channels of ${bl} at ${br} Hz where 2 of 1,000 at 44,100 were due"; }
+            if (b.block().first() != at) { return "the buffer's samples are not where the given ones were: they were copied"; }
+            float32 first = sampleOf(b: b, channel: 0, frame: 0);
+            float32 last = sampleOf(b: b, channel: 0, frame: 999);
+            float32 second = sampleOf(b: b, channel: 1, frame: 0);
+            float32 end = sampleOf(b: b, channel: 1, frame: 999);
+            if (first != 1 || last != 1000 || second != 1001 || end != 2000) { return "its channels' ends read ${first}, ${last}, ${second} and ${end} where 1, 1000, 1001 and 2000 were due"; }
+            int64 blocks = cells[0];
+            int64 bytes = cells[1];
+            if (blocks != 2 || bytes > 256) { return "the buffer drew ${blocks} blocks of ${bytes} bytes from the memory where 2 small ones were due"; }
+            kept = copy b;
+        }
+        float32 still = sampleOf(b: kept, channel: 1, frame: 999);
+        if (still != 2000) { return "a copy of the buffer read ${still} once the first was gone"; }
+    }
+    int64 left = cells[0];
+    if (left != 0) { return "${left} blocks were still drawn from the memory once the buffer was gone"; }
+    int64 heapLeft = heapBytesOut() - heapBefore;
+    return heapLeft == 0 ? "" : "the samples left ${heapLeft} bytes on the heap once the buffer was gone";
+}
+
+// With no room for either of the two blocks a given buffer draws it is OutOfMemory, with nothing left drawn and the
+// samples gone.
+unsafe fn string givenNoRoom() {
+    int64 heapBefore = heapBytesOut();
+    int64 refused = 0;
+    int64 room = 0;
+    while (room <= 256) {
+        InlineArray<int64>#(4) cells = [0; (4)];
+        cells[3] = room;
+        UnsafePtr<int64> c = addr(of: cells[0]);
+        bool made = false;
+        {
+            Optional<AudioSamples> hundred = given(count: 100, channels: 1);
+            AudioSamples s = match (give hundred) { case Some(value: x): give x; case None: { return "the samples were refused"; } };
+            Result<AudioBuffer, AudioError> took = AudioBuffer.fromSamples(samples: give s, memory: countedIn(cells: c));
+            string got = match (took) { case Ok(value: b): ""; case Err(error: e): named(e: e); };
+            made = got == "";
+            if (!made && got != "OutOfMemory") { return "with ${room} bytes of room it answered ${got}"; }
+        }
+        int64 left = cells[0];
+        if (left != 0) { return "with ${room} bytes of room ${left} blocks were left drawn"; }
+        if (!made) { refused = refused + 1; }
+        if (made && refused < 2) { return "with ${room} bytes of room it was made, after ${refused} refusals"; }
+        room = room + 8;
+    }
+    int64 heapLeft = heapBytesOut() - heapBefore;
+    if (heapLeft != 0) { return "the refused buffers' samples left ${heapLeft} bytes on the heap"; }
+    return "";
+}
+
+// They may be handed to a thread, given out to the program, and once given out they make no buffer.
+unsafe fn string givenOut() {
+    Optional<AudioSamples> eight = given(count: 8, channels: 2);
+    AudioSamples s = match (give eight) { case Some(value: x): give x; case None: { return "the samples were refused"; } };
+    handed(it: give s);
+    Optional<AudioSamples> again = given(count: 8, channels: 2);
+    AudioSamples t = match (give again) { case Some(value: x): give x; case None: { return "the samples were refused again"; } };
+    DynamicArray<float32> out = t.take();
+    isize count = out.length();
+    float32 last = out[count - 1];
+    if (count != 8 || last != 8) { return "they were given out as ${count} samples ending in ${last} where 8 ending in 8 were due"; }
+    int64 left = t.length();
+    if (left != 0) { return "it held ${left} frames once they were given out"; }
+    Result<AudioBuffer, AudioError> took = AudioBuffer.fromSamples(samples: give t, memory: AudioMemory.global());
+    string got = match (took) { case Ok(value: b): "a buffer"; case Err(error: e): named(e: e); };
+    return got == "NotSupported" ? "" : "samples given out already made ${got} where NotSupported was due";
+}
+
 unsafe fn void bufferTests(ref Tally t) {
     t.verdict(name: "buffer: the options take Web Audio's one channel, and a make with them is made", why: defaults());
     t.verdict(name: "buffer: a make holds its channels, length and rate, and every sample is 0", why: shape());
@@ -323,4 +469,10 @@ unsafe fn void bufferTests(ref Tally t) {
     t.verdict(name: "buffer: copyToChannel copies what fits from its offset, and nothing else changes", why: copiesWhatFits());
     t.verdict(name: "buffer: copyToChannel refuses a channel or offset out of range as IndexSize, writing nothing",
               why: copyRefusals());
+    t.verdict(name: "given-samples: a shape no buffer takes is NotSupported, and so is a count that is not whole frames", why: givenShapes());
+    t.verdict(name: "given-samples: a buffer over them reads them where they were, never copied, and they go at its last drop",
+              why: givenNotCopied());
+    t.verdict(name: "given-samples: with no room for a buffer's two blocks it is OutOfMemory, nothing left out, the samples gone",
+              why: givenNoRoom());
+    t.verdict(name: "given-samples: they may be handed to a thread, and given out, after which they make no buffer", why: givenOut());
 }

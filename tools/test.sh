@@ -562,7 +562,7 @@ done
 
 # A codec the program did not turn on reads nothing (decision 83). The tests program turns AUDIO_WAV on; this leg builds
 # it with the flag off and runs the decode's cases alone (KAMA_AUDIO_TESTS=decode), whose half for that build holds a
-# WAV to Encoding. Each of its three cases must pass, so a build that left the flag on fails it.
+# WAV to Encoding. Each of its four cases must pass, so a build that left the flag on fails it.
 step "tests, native, debug, AUDIO_WAV off (decision 83): the decode's cases"
 wavOff="$OUT/native-wavoff/audiotests$EXE"
 rm -f "$wavOff"
@@ -570,8 +570,8 @@ if "$KAMA" build tests/kama.json --undefine AUDIO_WAV -o "$wavOff" > "$OUT/build
     KAMA_AUDIO_TESTS=decode "$wavOff" > "$OUT/run-native-wavoff.log" 2>&1
     status=$?
     tr -d '\r' < "$OUT/run-native-wavoff.log"
-    if [ "$status" != 0 ] || [ "$(grep -c '^ok   decode-wav, AUDIO_WAV off: ' "$OUT/run-native-wavoff.log")" != 3 ]; then
-        echo "FAIL tests, native, AUDIO_WAV off: the decode's three cases for that build did not all pass (status $status)"
+    if [ "$status" != 0 ] || [ "$(grep -c '^ok   decode-wav, AUDIO_WAV off: ' "$OUT/run-native-wavoff.log")" != 4 ]; then
+        echo "FAIL tests, native, AUDIO_WAV off: the decode's four cases for that build did not all pass (status $status)"
         failed=1
     fi
 else

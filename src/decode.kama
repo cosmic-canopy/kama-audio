@@ -10,14 +10,17 @@
 //   frames decoded so far, or `Ready` with the `AudioBuffer`, again at every poll after. A budget of the whole length
 //   decodes in one poll. `Failed` is for a codec that finds its data bad partway; WAV's never does, a short file's
 //   whole frames being its length.
+// - **`decodeSamples(audioData:)` decodes the whole at once into samples owned outright** (`AudioSamples`), which may cross
+//   to another thread: for a program that decodes on a thread of its own, as a game's loader does, where a buffer's
+//   samples are shared by a count one thread keeps. The same refusals; its samples are the global heap's.
 // - **A decode never converts the rate** (decision 86): the buffer carries the file's, and a source plays it at the
 //   buffer's rate over the context's. Web Audio's converts to the context's; this is the one place the two differ.
 
 import { audio::codec::PcmLayout, audio::codec::wavLayout, audio::codec::wavFrames, audio::graph::Samples,
-         audio::graph::samplesFrom, audio::graph::shapeSupported, AudioBuffer, AudioError, AudioMemory,
-         std::collections::DynamicArray, std::memory::Shared };
+         audio::graph::samplesFrom, audio::graph::shapeSupported, AudioBuffer, AudioError, AudioMemory, AudioSamples,
+         std::collections::DynamicArray, std::collections::ConstView, std::memory::AllocError, std::memory::Shared };
 
-export { decodeAudioData, DecodeRequest, DecodeStatus, DecodeOptions };
+export { decodeAudioData, decodeSamples, DecodeRequest, DecodeStatus, DecodeOptions };
 
 // `decodeAudioData`'s options: the frames a poll decodes at most, and the memory the buffer's samples are drawn from.
 type value DecodeOptions {
@@ -80,4 +83,26 @@ unsafe fn Result<DecodeRequest, AudioError> decodeAudioData(DynamicArray<uint8> 
     };
     return Result::Ok(value: DecodeRequest.of(bytes: give audioData, layout: layout, samples: give samples,
                                               perPoll: options.framesPerPoll));
+}
+
+// Decodes all of `audioData` now, on the calling thread, which may be any: the samples, owned outright.
+unsafe fn Result<AudioSamples, AudioError> decodeSamples(ConstView<uint8> audioData) {
+    PcmLayout layout = wavLayout(b: audioData);
+    if (!layout.known) { return Result::Err(error: AudioError::Encoding); }
+    float32 rate = cast<float32>(layout.rate);
+    if (!shapeSupported(channels: layout.channels, frames: layout.frames, sampleRate: rate)) {
+        return Result::Err(error: AudioError::NotSupported);
+    }
+    // A sample is at least a byte of the file, so the count of them fits an isize as the file's does.
+    isize count = cast<isize>(layout.frames * cast<int64>(layout.channels));
+    DynamicArray<float32> planes = DynamicArray::<float32>.empty();
+    Result<Unit, AllocError> room = planes.tryReserve(n: count);
+    if (room.isErr()) { return Result::Err(error: AudioError::OutOfMemory); }
+    isize i = 0;
+    while (i < count) {
+        planes.add(item: 0);
+        i = i + 1;
+    }
+    wavFrames(b: audioData, layout: layout, from: 0, count: layout.frames, first: planes.dataPtrMut());
+    return AudioSamples.make(samples: give planes, numberOfChannels: layout.channels, sampleRate: rate);
 }

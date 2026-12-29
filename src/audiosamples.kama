@@ -1,0 +1,56 @@
+// audio::AudioSamples, the samples of a sound that no buffer holds yet: what a program decodes or makes on a thread of its
+// own, and hands to the thread its context is on.
+//
+// - **It is `Sendable`, which an `AudioBuffer` is not:** a buffer's handles share its samples by a count one thread keeps,
+//   and they come from the program's own memory, whose callbacks one thread may call (decision 36). These are owned
+//   outright, in a `DynamicArray` of the global heap's, which every thread draws from.
+// - **`AudioBuffer.fromSamples(samples:, memory:)` takes them without a copy,** so a sound decoded away from the
+//   program's thread costs it nothing there but the two small blocks its handles share.
+// - **`make(samples:, numberOfChannels:, sampleRate:)` takes a program's own,** channel-planar as `copyToChannel` and
+//   `getChannelData` see them: every frame of channel 0, then every frame of channel 1. `NotSupported` for a shape no
+//   `AudioBuffer` takes, or a count that is not whole frames.
+// - **`take()` gives them out,** for a program that keeps its sounds in a type of its own, and leaves none.
+//
+// Web Audio has no such type: a page's own `decodeAudioData` works off its thread for it, and a buffer cannot be posted
+// to a worker. WebCodecs' `AudioData`, which can, is the nearest.
+
+import { audio::graph::shapeSupported, AudioError, std::collections::DynamicArray, std::collections::ConstView,
+         std::memory::replace };
+
+export { AudioSamples };
+
+type resource AudioSamples implements Sendable {
+    DynamicArray<float32> planes;
+    int32 channelCount = 0;
+    float32 rate = 0;
+
+    public ctor Result<AudioSamples, AudioError> make(DynamicArray<float32> samples, int32 numberOfChannels,
+                                                      float32 sampleRate) {
+        int64 count = cast<int64>(samples.length());
+        int64 frames = numberOfChannels < 1 ? 0 : count / cast<int64>(numberOfChannels);
+        if (!shapeSupported(channels: numberOfChannels, frames: frames, sampleRate: sampleRate)
+            || frames * cast<int64>(numberOfChannels) != count) {
+            return Result::Err(error: AudioError::NotSupported);
+        }
+        this.planes = give samples;
+        this.channelCount = numberOfChannels;
+        this.rate = sampleRate;
+        return Result::Ok(value: this);
+    }
+
+    public const fn int32 numberOfChannels() { return this.channelCount; }
+
+    // The frames each channel holds.
+    public const fn int64 length() { return cast<int64>(this.planes.length()) / cast<int64>(this.channelCount); }
+
+    public const fn float32 sampleRate() { return this.rate; }
+
+    // Every channel's frames, one channel after another.
+    public const fn ConstView<float32> view() { return this.planes.view(); }
+
+    // The samples, given out; it holds none after.
+    public unsafe fn DynamicArray<float32> take() {
+        DynamicArray<float32> none = DynamicArray::<float32>.empty();
+        return replace(place: this.planes, with: give none);
+    }
+}

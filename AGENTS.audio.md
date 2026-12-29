@@ -1881,6 +1881,15 @@ natively. What it built is SPEC.md; how, session by session, follows.
              as too many channels asked. RESEARCH.md § 20.3 had recorded the refusal and not its cause;
            - the examples' players say `skip` and no FAIL where the machine has no output, and the gate skips them only
              where they say so, where a player that failed at anything else on such a machine was skipped too.
+         - *A decoded sound that crosses threads,* `decodeSamples`, `AudioSamples` and `AudioBuffer.fromSamples`: an engine's
+           loader decodes on its own thread, and an `AudioBuffer` cannot leave it, its samples shared by a count that is
+           not atomic. The samples are owned outright until the main thread makes the buffer over them, which copies
+           nothing, so the store of a buffer is one of two, the slots a context draws or a program's array.
+           - an argument built inside a `try new` leaks where there is no room (KAUD-32), found by the no-room cases and
+             worked around with a local.
+         - *`BusRecord`, a bus as data* as `SoundRecord` is a sound (decision 127), its parent by name through the program's
+           `SoundAssets`, the last thing KYR-15's records ask of the package. A value out of range is refused before a name
+           is asked for, as a sound's is.
        - **Next:**
          0. **KYR-15's kyoten half comes first** (the owner, 2026-12-28): kyoten's FIRST-SLICE.md § Where it stands says
             where it is. Step 7 below waits for it.

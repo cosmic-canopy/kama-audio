@@ -24,7 +24,7 @@ import { Tally, named, letGo, countedIn, drawnFor, flushSends, expectSent, sentI
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::AudioParam, audio::RenderRequest,
          audio::RenderStatus, audio::AudioDestinationNode, std::collections::DynamicArray, std::collections::View,
-         std::random::Rng, std::math::floor, std::math::ceil, std::math::fmod };
+         std::random::Rng, std::math::floor, std::math::ceil, std::math::fmod, audio::AudioSamples };
 
 export { bufferSourceTests, bufferSourceIn, bufferOf, buffersHeldIn, audioBuffersIn, indexBytes, readyOf, stepsOn, rampOf, contextFor,
          playerOf, counts, silent };
@@ -730,6 +730,52 @@ unsafe fn string writeGoesToACopy() {
     int64 drewAfter = cells[2] - drawnAfter;
     if (why.isEmpty() && drewAfter != 0) { why = "a write once no source held the buffer drew ${drewAfter} blocks"; }
     return why;
+}
+
+// A source plays samples the program gave frame for frame, and a write into them while it plays goes to a copy drawn from
+// the memory given with them (decision 45): the source plays what it took, and the given samples go once it is done.
+unsafe fn string playsGivenSamples() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    Optional<OfflineAudioContext> got = contextFor(length: 768, perUpdate: 128, buffers: 4, backlog: 32);
+    OfflineAudioContext context = match (give got) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    DynamicArray<float32> ramp = DynamicArray::<float32>.empty();
+    int64 i = 0;
+    while (i < 600) {
+        ramp.add(item: cast<float32>(i + 1));
+        i = i + 1;
+    }
+    Result<AudioSamples, AudioError> shaped = AudioSamples.make(samples: give ramp, numberOfChannels: 1, sampleRate: 48000);
+    AudioSamples given = match (give shaped) { case Ok(value: x): give x; case Err(error: e): { return "the samples were refused"; } };
+    Result<AudioBuffer, AudioError> over = AudioBuffer.fromSamples(samples: give given, memory: countedIn(cells: c));
+    AudioBuffer b = match (give over) { case Ok(value: x): give x; case Err(error: e): { return "the buffer was refused"; } };
+    int64 small = cells[1];
+    Optional<AudioBufferSourceNode> made = playerOf(context: context, buffer: copy b);
+    AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return "the source was refused"; } };
+    Optional<float64> none = Optional::None;
+    string why = takes(r: s.start(when: 0, offset: 0, duration: none), what: "the start");
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render did not start"; } };
+    context.update();
+    why = takes(r: writeInto(b: b, at: 200, value: 1000), what: "a write into the playing buffer");
+    if (!why.isEmpty()) { return why; }
+    int64 drew = cells[1] - small;
+    if (drew < 2400) { return "the write drew ${drew} bytes from the memory where a copy's 2,400 of samples were due"; }
+    int32 k = 0;
+    while (k < 5) {
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> out = readyOf(r: r);
+    AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = counts(b: o, from: 0, to: 600, first: 1);
+    if (!why.isEmpty()) { return "the source did not play the samples given: ${why}"; }
+    why = counts(b: b, from: 100, to: 200, first: 101);
+    if (!why.isEmpty()) { return "the buffer lost what was not written: ${why}"; }
+    int64 blocks = cells[0];
+    return blocks == 3 ? "" : "${blocks} blocks were out once the source was done where the copy's two and the handles' box were due";
 }
 
 // A write into a held buffer with no room for the copy is OutOfMemory, and nothing changes; with room it is taken.
@@ -1791,6 +1837,8 @@ unsafe fn void bufferSourceTests(ref Tally t) {
               why: startSends());
     t.verdict(name: "buffer-source: a write into a buffer it plays goes to a copy, every handle seeing the copy",
               why: writeGoesToACopy());
+    t.verdict(name: "given-samples: a source plays them, and a write while it does goes to a copy from the memory given with them",
+              why: playsGivenSamples());
     t.verdict(name: "buffer-source: a write into a held buffer with no room for the copy is OutOfMemory, changing nothing",
               why: writeWithoutRoom());
     t.verdict(name: "buffer-source: a write window writes every channel in place, a channel a slice", why: windowWrites());

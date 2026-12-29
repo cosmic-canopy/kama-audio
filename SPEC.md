@@ -21,8 +21,8 @@ Decision 31 sets the first cut:
 
 | Module | What it holds |
 |---|---|
-| `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `StereoPannerNode`, `StereoPannerOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus` and `DecodeOptions`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
-| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `Bus`, `BusOptions`, `Send`, `SendOptions`, `Snapshot`, `SnapshotOptions`, `GameParameter`, `GameParameterOptions`, `CurvePoint`, `GameParameterRecord`, `CurveRecord`, `CurvePointRecord`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
+| `audio` | the lower tier, Web Audio's graph under Web Audio's names, Web Audio the model and never the limit (decision 3): `AudioMemory`, with the callbacks a program's allocator is handed over as (`AllocateFn`, `ReallocateFn`, `DeallocateFn`), `BaseAudioContext`, `OfflineAudioContext`, `OfflineAudioContextOptions`, `AudioError`, `AudioNode`, `AudioDestinationNode`, `AudioParam`, `GainNode`, `ConstantSourceNode`, `ConstantSourceOptions`, `AudioBufferSourceNode`, `AudioBufferSourceOptions`, `PannerNode`, `PannerOptions`, `PanningModelType`, `DistanceModelType`, `distanceGain`, `AudioListener`, `StereoPannerNode`, `StereoPannerOptions`, `AudioBuffer`, `AudioBufferOptions`, its write window (`SamplesWritable`, `ChannelsMut`), `AudioSamples`, `RenderRequest`, `RenderStatus`; the decode, `decodeAudioData`, `DecodeRequest`, `DecodeStatus`, `DecodeOptions` and `decodeSamples`; the real-time context, `AudioContext`, `AudioContextOptions`, `AudioContextState`, `AudioTimestamp` and `AudioPlaybackStats`; and the device it is handed (decisions 53 and 56), `AudioDevice`, `boxDevice`, `DeviceRender`, `DeviceRequest`, `LatencyHint`, `DeviceFormat`, `DeviceError`, `DeviceState`, `DeviceTimestamp`, `DeviceUnderruns`, `DeviceEvent`, `DeviceEventKind`, `ManualDevice`, `ManualDeviceOptions`, the page route's port (`PagePort`, `PageSegment`, `PagePostFn`, `PageReceiveFn`), natively `MiniaudioDevice` and `MiniaudioDeviceOptions`, and on the web `WebAudioDevice` and `WebAudioDeviceOptions` |
+| `audio::sound` | the upper tier (decisions 103 and 104), on the lower tier's public API alone (decision 2): `Mixer`, `MixerOptions`, `Refusal`, `Voice`, `SoundMixer`, `Sound`, `SoundOptions`, `StealRule`, `PickRule`, `VirtualReturn`, `Variation`, `SoundRecord`, `VariationRecord`, `SoundAssets`, `BusRecord`, `MeterRecord`, `Bus`, `BusOptions`, `Send`, `SendOptions`, `Snapshot`, `SnapshotOptions`, `GameParameter`, `GameParameterOptions`, `CurvePoint`, `GameParameterRecord`, `CurveRecord`, `CurvePointRecord`, `Emitter`, `EmitterOptions`, `gainOf` and `decibelsOf` |
 | `audio::mix` | **internal**: what a mixer and the sounds, buses, emitters and snapshots made from it share, `MixerState`; where an emitter is, `EmitterPlace`, which its voices share past it; a mixer's snapshots, `SnapshotState` and `Snapshots`, and a bus's or a send's level as they reach it, `MixLevel` (§ Snapshots); its game parameters, `ParameterState` and `Parameters`, a labelled one's `Labels`, the `Curve`s that read them, and `DrivenParam`, a node's parameter they set, and the `Vantage` a voice's place is read from (§ Game parameters); `MixerKey`, which `SoundMixer`'s members ask for, so only the package reaches that state; and the upper tier's range checks, `inRange` and `MOST_FLOAT`, `finite` and `countable` |
 | `audio::rt` | the real-time primitives that the engine and a program's own DSP share: `Ring`, `Backlog`, `SlotTable`, `SlotArray`, `TripleBuffer`, `OutputClock`, `CapacityError`, `slotOf`, `generationOf` |
 | `audio::dsp` | the DSP that the engine and a program's own share, public for `audio::rt`'s reasons (the tests program, and the DAW and speech packages, reach only public modules): `RateConverter` and `RateError` |
@@ -3308,6 +3308,16 @@ public API alone (decision 2), so a program could build it itself.
   `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
   `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label`, `to` and
   `bend`. A record read from `{}` holds the defaults and writes them all.
+- **A bus's definition is a record too, `BusRecord`:** `BusOptions`' `gain` and `smoothingTime`, under their names and
+  defaults; `parent`, the name of the bus it goes into, "" for the master; and `meter`, none unless it is named, a
+  `MeterRecord` of `MeterOptions`' `attack`, `hold`, `release` and `rmsTime`, each optional, so `{}` asks for a meter of the
+  defaults. A write names every field, in that order. It is made in code by `BusRecord.make()` or
+  `BusRecord.of(options:, parent:)`, and read by `options()` and `parent()`. A bus's own name is not in it, as a sound's is
+  not: a program keeps its records by name.
+- **`Bus.fromRecord(mixer:, record:, assets:)` makes the bus one defines,** as `Bus.make` makes one of the same options under
+  the same parent, which `assets`' `busNamed(name:)` resolves, asked only for a record naming one. So a program makes a
+  bus's parent before it. A value `make` refuses is `Range` before any name is asked; an unknown parent is `NotFound`; and
+  the rest is `make`'s, a parent of another mixer `InvalidAccess` among them. Nothing changes on any.
 - **A layer of data merges into a record** through std's `merge…` reads (`mergeJsonBuffer(src:, into:, strict:)`),
   replacing only what it names, a list of variations whole, and a layer wrong anywhere leaves the record as it was.
 - **It is made in code too:** `SoundRecord.make()`, the defaults, and `SoundRecord.of(options:, bus:)`, with
@@ -4767,6 +4777,27 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
   frames before its end, its length.
 - **The samples go back to their memory** once the request and every handle on the buffer are gone.
 
+### `audio::decodeSamples` and `audio::AudioSamples`
+
+**A sound decoded on one thread and played from another,** as a game's loader does: an `AudioBuffer` cannot cross, since
+its handles share its samples by a count one thread keeps, and its memory is the program's, whose callbacks one thread
+may call.
+- **`decodeSamples(audioData:)` decodes the whole now, on the calling thread,** from a `ConstView<uint8>` it reads and does
+  not keep, and answers `Result<AudioSamples, AudioError>`: `Encoding` and `NotSupported` as `decodeAudioData` answers
+  them, and `OutOfMemory` with no room for the samples, which are the global heap's. It never converts the rate either.
+- **`AudioSamples` is the samples of a sound no buffer holds yet,** owned outright and `Sendable`, so kama lets it cross to
+  another thread: `numberOfChannels()`, `length()` in frames, `sampleRate()`, and `view()`, every frame of channel 0, then
+  every frame of channel 1.
+- **`AudioSamples.make(samples:, numberOfChannels:, sampleRate:)` takes a program's own,** a `DynamicArray<float32>` laid out
+  so, made on whatever thread: `NotSupported` for a shape no `AudioBuffer` takes, or a count that is not whole frames.
+- **`AudioBuffer.fromSamples(samples:, memory:)` makes the buffer over them, and never copies them:** what it draws from
+  `memory` is the two small blocks its handles share, `OutOfMemory` with no room for them, the samples then gone. A write
+  while a source plays them goes to a copy drawn from `memory` (decision 45). They go back to the heap at the last drop.
+- **`take()` gives the samples out,** for a program that keeps its sounds in a type of its own, and leaves none: a buffer over
+  what is left is `NotSupported`.
+- **Web Audio has no such type.** A page's `decodeAudioData` works off the page's thread by itself, and an `AudioBuffer`
+  cannot be posted to a worker; WebCodecs' `AudioData`, which can, is the nearest.
+
 ### WAV
 
 `audio::codec`'s WAV, `codec/wav.kama` under `AUDIO_WAV` (decision 84):
@@ -4787,7 +4818,7 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 
 ### Tested
 
-- **`tests/src/decode_tests.kama`, the `decode` cases,** 32 of them, each WAV written by the cases as a file holds it
+- **`tests/src/decode_tests.kama`, the `decode` cases,** 34 of them, each WAV written by the cases as a file holds it
   and held to dr_wav's reading of the same bytes, every sample bit for bit (dr_wav compiled into the tests program
   alone, `tests/csrc/drwav_ref.c`, dr_libs' `f12e197`):
   - 8-bit mono, 16-bit stereo past a fact, an odd LIST and a junk chunk, 24-bit stereo of an odd length, 32-bit mono,
@@ -4805,8 +4836,14 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
   The first 25 were seen red against a stub first (20 failed; the 5 `Encoding` refusals were green against it), and the
   rest were written for mutations.
 - **With `AUDIO_WAV` off,** the gate's leg built `--undefine AUDIO_WAV` runs the decode's cases alone
-  (`KAMA_AUDIO_TESTS=decode`), its 3 for that build: a WAV is `Encoding`, nothing drawn, and so are bytes in no format
-  and no bytes. The leg fails unless all 3 pass, so a build that left the flag on fails it.
+  (`KAMA_AUDIO_TESTS=decode`), its 4 for that build: a WAV is `Encoding`, nothing drawn, and so are bytes in no format,
+  no bytes, and a WAV decoded by `decodeSamples`. The leg fails unless all 4 pass, so a build that left the flag on fails
+  it.
+- **`decodeSamples` and `AudioSamples`:** three layouts decoded by it hold dr_wav's samples, every one, read through a buffer
+  over them, and its refusals are `decodeAudioData`'s. The `given-samples` cases: the shapes refused and taken; a buffer
+  over them reading them at the address they were at, two blocks and no more drawn from the memory given, both given back
+  and the samples with them at the last drop; no room for either block; a function that takes only what is `Sendable`
+  handed them; and a source playing them while a write goes to a copy.
 - **Proved by mutation** (`.scratch/aud21/mutate.py`, each mutation built natively in debug and its decode cases run):
   25 mutations of the reader and the decode, 25 caught, 4 of them by a trap (a `ds64` past 2^63 cast, a WAV of no
   channels dividing by zero, and the range's `assert`, twice). One more, the decode's own integer check of the rate,

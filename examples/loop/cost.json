@@ -157,6 +157,13 @@
           "context": 2930124,
           "buffer": 384200,
           "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, by which a mixer learns that a node its curves set is gone, 8 bytes."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2930140,
+          "buffer": 384216,
+          "why": "A buffer's shared block holds its samples as a context's slots or as a program's own array, for AudioBuffer.fromSamples (0.2.0), 16 bytes more a buffer natively and 8 on wasm32"
         }
       ]
     },
@@ -309,6 +316,13 @@
           "context": 2859616,
           "buffer": 384124,
           "why": "AUD-30's second part, step 6d3 (decision 133): the context's count of the rows given back, by which a mixer learns that a node its curves set is gone, 8 bytes."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2859624,
+          "buffer": 384132,
+          "why": "A buffer's shared block holds its samples as a context's slots or as a program's own array, for AudioBuffer.fromSamples (0.2.0), 16 bytes more a buffer natively and 8 on wasm32"
         }
       ]
     }

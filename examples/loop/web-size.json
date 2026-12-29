@@ -699,6 +699,18 @@
           },
           "code": 185318,
           "why": "The records of this day's move to kama 0.9.1232 were measured before three source files' long lines were rewrapped; measured again as committed. The wasm is the same size uncompressed: only the line numbers its traps name moved, and they compress differently."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 108343,
+            "loop.js": 13868,
+            "loop-worklet.js": 62606
+          },
+          "code": 184817,
+          "why": "0.2.0's three additions: no sound output answered by name, NoOutput, and its messages (AUD-56); a buffer's samples held as a context's slots or as a program's own array, for AudioBuffer.fromSamples; and a decode in one call, decodeSamples. Smaller all the same: of the loop's isolated build's 554 B less, 87 B are AUD-56's and 467 B how a buffer holds its samples."
         }
       ]
     },
@@ -1342,6 +1354,17 @@
           },
           "code": 122600,
           "why": "The records of this day's move to kama 0.9.1232 were measured before three source files' long lines were rewrapped; measured again as committed. The wasm is the same size uncompressed: only the line numbers its traps name moved, and they compress differently."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 108136,
+            "loop.js": 13910
+          },
+          "code": 122046,
+          "why": "0.2.0's three additions: no sound output answered by name, NoOutput, and its messages (AUD-56); a buffer's samples held as a context's slots or as a program's own array, for AudioBuffer.fromSamples; and a decode in one call, decodeSamples. Smaller all the same: of the loop's isolated build's 554 B less, 87 B are AUD-56's and 467 B how a buffer holds its samples."
         }
       ]
     },
@@ -2031,6 +2054,18 @@
           },
           "code": 183731,
           "why": "The records of this day's move to kama 0.9.1232 were measured before three source files' long lines were rewrapped; measured again as committed. The wasm is the same size uncompressed: only the line numbers its traps name moved, and they compress differently."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 106824,
+            "loop.js": 13855,
+            "loop-worklet.js": 62606
+          },
+          "code": 183285,
+          "why": "0.2.0's three additions: no sound output answered by name, NoOutput, and its messages (AUD-56); a buffer's samples held as a context's slots or as a program's own array, for AudioBuffer.fromSamples; and a decode in one call, decodeSamples. Smaller all the same: of the loop's isolated build's 554 B less, 87 B are AUD-56's and 467 B how a buffer holds its samples."
         }
       ]
     }

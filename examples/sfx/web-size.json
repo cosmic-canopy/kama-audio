@@ -639,6 +639,18 @@
           },
           "code": 259241,
           "why": "The records of this day's move to kama 0.9.1232 were measured before three source files' long lines were rewrapped; measured again as committed. The wasm is the same size uncompressed: only the line numbers its traps name moved, and they compress differently."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182222,
+            "sfx.js": 13971,
+            "sfx-worklet.js": 62556
+          },
+          "code": 258749,
+          "why": "0.2.0's three additions: no sound output answered by name, NoOutput, and its messages (AUD-56); a buffer's samples held as a context's slots or as a program's own array, for AudioBuffer.fromSamples; and a decode in one call, decodeSamples. Smaller all the same: of the loop's isolated build's 554 B less, 87 B are AUD-56's and 467 B how a buffer holds its samples."
         }
       ]
     },
@@ -1227,6 +1239,17 @@
           },
           "code": 197397,
           "why": "The records of this day's move to kama 0.9.1232 were measured before three source files' long lines were rewrapped; measured again as committed. The wasm is the same size uncompressed: only the line numbers its traps name moved, and they compress differently."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 183233,
+            "sfx.js": 14058
+          },
+          "code": 197291,
+          "why": "0.2.0's three additions: no sound output answered by name, NoOutput, and its messages (AUD-56); a buffer's samples held as a context's slots or as a program's own array, for AudioBuffer.fromSamples; and a decode in one call, decodeSamples. Smaller all the same: of the loop's isolated build's 554 B less, 87 B are AUD-56's and 467 B how a buffer holds its samples."
         }
       ]
     }

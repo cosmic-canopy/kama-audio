@@ -259,6 +259,14 @@
           "mixer": 421710,
           "buffers": 381560,
           "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): two compressors' state, a bus and two sends, a meter, a snapshot's two changes, three game parameters and their curves. The context's 192 B are the walker's own surface, a list drawn from the mixer's memory at its first set, as the scene plays, which the run counts here."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2930332,
+          "mixer": 421710,
+          "buffers": 381672,
+          "why": "A buffer's shared block holds its samples as a context's slots or as a program's own array, for AudioBuffer.fromSamples (0.2.0), 16 bytes more a buffer natively and 8 on wasm32"
         }
       ]
     },
@@ -520,6 +528,14 @@
           "mixer": 312534,
           "buffers": 381028,
           "why": "AUD-30's second part, step 6f, its uses of the mix (decision 133): two compressors' state, a bus and two sends, a meter, a snapshot's two changes, three game parameters and their curves. The context's 192 B are the walker's own surface, a list drawn from the mixer's memory at its first set, as the scene plays, which the run counts here."
+        },
+        {
+          "date": "2026-12-28",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2859816,
+          "mixer": 312534,
+          "buffers": 381084,
+          "why": "A buffer's shared block holds its samples as a context's slots or as a program's own array, for AudioBuffer.fromSamples (0.2.0), 16 bytes more a buffer natively and 8 on wasm32"
         }
       ]
     }

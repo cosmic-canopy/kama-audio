@@ -31,14 +31,16 @@ int64_t kama_audio_ma_event_bytes(void);
 
 /* Makes the context in the block at `at`: miniaudio's null backend alone when `nullOutput`, else every backend this
    platform has but the null one, so a machine with no output refuses the open instead of playing to nothing.
-   0 when made, 1 when no backend could be. */
+   0 when made, 1 when no backend could be, 2 when there was no memory for it. */
 int32_t kama_audio_ma_make(void *at, int32_t nullOutput);
 
 /* The playback devices the context lists, or -1 when it cannot list them. */
 int32_t kama_audio_ma_outputs(void *at);
 
 /* Opens the device: playback, float32, `channels` channels at the device's own rate, `period` frames a callback asked
-   for. 0 when opened, 1 when refused. */
+   for. 0 when opened, 1 when the machine gave no output to open, 2 when there was no memory for it. miniaudio converts
+   the channels and takes the device's own rate, so once the request is in range nothing in it is what an open fails
+   on. */
 int32_t kama_audio_ma_open(void *at, int32_t channels, int64_t period, kama_audio_ma_render render, void *user,
                            kama_audio_ma_note note, void *noteUser);
 
@@ -63,6 +65,10 @@ int64_t kama_audio_ma_events_dropped(const void *at);
    having asked (0 when stopped). */
 void kama_audio_ma_notify(void *at, int32_t type);
 int32_t kama_audio_ma_stop_behind(void *at);
+
+/* The tests' seam: the next open is answered with miniaudio's `result` in place of its own, as a machine with no output
+   (`MA_NO_DEVICE`) or no memory (`MA_OUT_OF_MEMORY`) would answer it, and opens nothing. */
+void kama_audio_ma_answer_next_open(void *at, int32_t result);
 
 int64_t kama_audio_ma_rate(const void *at);     /* the device's rate, in whole Hz */
 int64_t kama_audio_ma_period(const void *at);   /* the frames a callback asks for */

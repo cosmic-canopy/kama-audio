@@ -127,6 +127,7 @@ fn AudioError fromDevice(DeviceError e) {
         case NotSupported: AudioError::NotSupported;
         case InvalidState: AudioError::InvalidState;
         case OutOfMemory: AudioError::OutOfMemory;
+        case NoOutput: AudioError::NoOutput;
     };
 }
 

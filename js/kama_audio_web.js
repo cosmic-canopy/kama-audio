@@ -40,7 +40,9 @@ addToLibrary({
   // Web Audio's latency categories and 3 for `seconds`, `period` as its renderSizeHint (a request only: a browser that
   // refuses it is asked again without it), and `channels` set on its destination. Writes its rate, its quantum
   // (renderQuantumSize where the browser gives one, else 128) and its destination's most channels as doubles at `out`.
-  // Answers its handle, 0 when the page refuses the rate or the hint, or -1 when the destination has fewer channels.
+  // Answers its handle, 0 when the page refuses the rate or the hint, -1 when the destination has fewer channels, or -2 when
+  // the page has no output: it gives no context at all, or one whose destination takes no channel, as Firefox's does with
+  // no audio backend.
   kama_audio_webjs_make__proxy: 'sync',
   kama_audio_webjs_make__deps: ['$kamaAudioRegister', '$HEAPF64', '$kamaAudioContexts'],
   kama_audio_webjs_make: (rate, hint, seconds, period, channels, out) => {
@@ -52,7 +54,11 @@ addToLibrary({
     try {
       context = new AudioContext(Object.assign({'renderSizeHint': period}, options));
     } catch (e) {
-      try { context = new AudioContext(options); } catch (e2) { return 0; }
+      try { context = new AudioContext(options); } catch (e2) {
+        // What was asked for, or the page's having no context to give: a plain one says which, and is closed (AUD-56).
+        try { new AudioContext()['close']()['catch'](() => {}); } catch (e3) { return -2; }
+        return 0;
+      }
     }
     var o = out >> 3;
     var most = context['destination']['maxChannelCount'];
@@ -61,7 +67,7 @@ addToLibrary({
     HEAPF64[o + 2] = most;
     if (channels > most) {
       context['close']()['catch'](() => {});
-      return -1;
+      return most < 1 ? -2 : -1;
     }
     context['destination']['channelCount'] = channels;
     context['suspend']()['catch'](() => {});

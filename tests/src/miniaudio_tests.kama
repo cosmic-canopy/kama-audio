@@ -29,7 +29,7 @@ import { Tally, countedIn, core::println, core::env::envOr, std::time::monotonic
          audio::DeviceRender, audio::PagePort, thr_start, thr_join };
 
 export { miniaudioTests, realOutputTests, miniaudioOutputsIn, miniaudioEntryLatencyIn, miniaudioStampedIn, miniaudioClockedIn,
-         miniaudioNotifyIn, miniaudioStopBehindIn };
+         miniaudioNotifyIn, miniaudioStopBehindIn, miniaudioAnswerNextOpenIn };
 
 // The package's seams into a miniaudio device (`friend` grants in `src/miniaudio.kama`).
 fn int32 miniaudioOutputsIn(ref MiniaudioDevice device) { return device.outputs(); }
@@ -43,6 +43,8 @@ fn int32 miniaudioClockedIn(ref MiniaudioDevice device) { return device.clockedB
 @noheap fn void miniaudioNotifyIn(ref MiniaudioDevice device, int32 type) { device.notify(type: type); }
 
 fn bool miniaudioStopBehindIn(ref MiniaudioDevice device) { return device.stopBehind(); }
+
+fn void miniaudioAnswerNextOpenIn(ref MiniaudioDevice device, int32 result) { device.answerNextOpen(result: result); }
 
 // The seam's host clock, as CoreAudio converts its stamps: -1 off Apple.
 extern "kama_audio_miniaudio.h";
@@ -58,6 +60,7 @@ fn string errorNamed(DeviceError e) {
         case NotSupported: "NotSupported";
         case InvalidState: "InvalidState";
         case OutOfMemory: "OutOfMemory";
+        case NoOutput: "NoOutput";
     };
 }
 
@@ -214,6 +217,29 @@ unsafe fn string opensAtItsOwnRate() {
     };
     if (m.channels != 1) { return "a mono open gave ${m.channels} channels"; }
     return "";
+}
+
+// An open miniaudio refuses is the machine's, since a request out of range never reaches it: no output, whatever its own
+// word for one, and no memory for memory. Either leaves the device unopened, and the next open is miniaudio's own.
+unsafe fn string answersNoOutput() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    InlineArray<int64>#(8) cells = [0; (8)];
+    // MA_NO_DEVICE, MA_NO_BACKEND, MA_FAILED_TO_OPEN_BACKEND_DEVICE, MA_ERROR, and MA_OUT_OF_MEMORY.
+    InlineArray<int32>#(5) results = [-204, -203, -401, -1, -4];
+    isize k = 0;
+    while (k < results.length()) {
+        int32 result = results[k];
+        miniaudioAnswerNextOpenIn(device: d, result: result);
+        string n = openedAs(r: openRecording(device: d, request: DeviceRequest.make(channels: 2), cells: addr(of: cells[0])));
+        string want = result == -4 ? "OutOfMemory" : "NoOutput";
+        if (n != want) { return "miniaudio's ${result} answered '${n}' where ${want} was due"; }
+        string s = stateNamed(s: d.state());
+        if (s != "Unopened") { return "miniaudio's ${result} left it ${s}"; }
+        k = k + 1;
+    }
+    string n = openedAs(r: openRecording(device: d, request: DeviceRequest.make(channels: 2), cells: addr(of: cells[0])));
+    return n == "" ? "" : "the open after them answered '${n}'";
 }
 
 unsafe fn string refusesARequest() {
@@ -909,6 +935,7 @@ unsafe fn void miniaudioTests(ref Tally t) {
     t.verdict(name: "miniaudio: it opens at its own rate whatever is asked, the channels asked and the period it gave",
               why: opensAtItsOwnRate());
     t.verdict(name: "miniaudio: a request it cannot play is NotSupported, and leaves it unopened", why: refusesARequest());
+    t.verdict(name: "miniaudio: an output that would not open is NoOutput, no memory for it OutOfMemory, and leaves it unopened", why: answersNoOutput());
     t.verdict(name: "miniaudio: its calls answer in order", why: callsInOrder());
     t.verdict(name: "miniaudio: its callback runs only while started, with its user pointer, the channels, interleaved strides and the program's floating point",
               why: callbackRunsOnlyWhileStarted());
@@ -1352,6 +1379,8 @@ unsafe fn void realOutputTests(ref Tally t) {
         case Ok(value: x): give x;
         case Err(error: e): {
             println(s: "real-output: no backend could be made, so 0 outputs");
+            string n = errorNamed(e: e);
+            t.verdict(name: "real output: a machine no backend can be made on is NoOutput", why: n == "NoOutput" ? "" : "its make answered '${n}'");
             println(s: "real-output: skipped, no output");
             return;
         }
@@ -1359,6 +1388,9 @@ unsafe fn void realOutputTests(ref Tally t) {
     int32 outputs = miniaudioOutputsIn(device: d);
     println(s: "real-output: ${outputs} outputs listed");
     if (outputs == 0) {
+        InlineArray<int64>#(8) cells = [0; (8)];
+        string n = openedAs(r: openRecording(device: d, request: DeviceRequest.make(channels: 2), cells: addr(of: cells[0])));
+        t.verdict(name: "real output: an open on a machine that lists no output is NoOutput", why: n == "NoOutput" ? "" : "it answered '${n}'");
         println(s: "real-output: skipped, no output");
         return;
     }

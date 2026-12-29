@@ -27,6 +27,7 @@ fn string deviceNamed(DeviceError e) {
         case NotSupported: "NotSupported";
         case InvalidState: "InvalidState";
         case OutOfMemory: "OutOfMemory";
+        case NoOutput: "NoOutput";
     };
 }
 

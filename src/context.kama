@@ -27,7 +27,7 @@ export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, Audi
 type enum AudioError implements Error {
     NotSupported, OutOfMemory, TooManyNodes, TooManyCommands, TooManyConnections, InvalidAccess, InvalidState, IndexSize,
     TooManySuspends, Range, TooManyEvents, TooManyBuffers, TooManyParameters, Encoding, TooManySounds, TooManyVoices, VoiceGone,
-    TooManyBuses, TooManyEmitters, TooSoon, NotFound;
+    TooManyBuses, TooManyEmitters, TooSoon, NotFound, NoOutput;
 
     public const fn string message() {
         return match (this) {
@@ -52,6 +52,7 @@ type enum AudioError implements Error {
             case TooManyEmitters: "every emitter the mixer declared is held; an emitter's place comes back when the last copy of it is dropped, a voice playing at it holding where it was, not the emitter";
             case TooSoon: "the sound's cooldown has not passed since its last play taken: a play of it is taken again once the cooldown's frames on its mixer's clock have passed since the frame that play was stamped at (decision 127)";
             case NotFound: "a sound's record names a buffer or a bus its program's SoundAssets does not resolve: each name a record gives, its variations' and its bus's, is resolved through the SoundAssets handed Sound.fromRecord (decision 127)";
+            case NoOutput: "the machine gave no output to play on: it has none, or its default output would not open; a program may go on without sound";
         };
     }
 }

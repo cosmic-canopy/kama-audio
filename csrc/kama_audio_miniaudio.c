@@ -94,6 +94,7 @@ typedef struct {
     int64_t heardAfter;
     int64_t entryLatency;
     int32_t counts;
+    ma_result nextOpen;   /* the tests' seam: what miniaudio is to have answered the next open; MA_SUCCESS, itself */
     kama_audio_ma_render render;
     void *user;
     kama_audio_ma_note note;
@@ -407,6 +408,9 @@ static void onData(ma_device *device, void *output, const void *input, ma_uint32
     (void)input;
 }
 
+/* What the seam answers for a refusal of miniaudio's: 2 for no memory, else 1, no output. */
+static int32_t refusal(ma_result result) { return result == MA_OUT_OF_MEMORY ? 2 : 1; }
+
 int32_t kama_audio_ma_make(void *at, int32_t nullOutput) {
     kama_audio_ma *m = (kama_audio_ma *)at;
     memset(m, 0, sizeof *m);
@@ -429,7 +433,8 @@ int32_t kama_audio_ma_make(void *at, int32_t nullOutput) {
     }
     if (count == 0) { return 1; }
     ma_context_config config = ma_context_config_init();
-    if (ma_context_init(backends, (ma_uint32)count, &config, &m->context) != MA_SUCCESS) { return 1; }
+    ma_result made = ma_context_init(backends, (ma_uint32)count, &config, &m->context);
+    if (made != MA_SUCCESS) { return refusal(made); }
     m->made = 1;
     return 0;
 }
@@ -441,6 +446,8 @@ int32_t kama_audio_ma_outputs(void *at) {
     if (!m->made || ma_context_get_devices(&m->context, &playback, &count, NULL, NULL) != MA_SUCCESS) { return -1; }
     return (int32_t)count;
 }
+
+void kama_audio_ma_answer_next_open(void *at, int32_t result) { ((kama_audio_ma *)at)->nextOpen = (ma_result)result; }
 
 int32_t kama_audio_ma_open(void *at, int32_t channels, int64_t period, kama_audio_ma_render render, void *user,
                            kama_audio_ma_note note, void *noteUser) {
@@ -461,7 +468,10 @@ int32_t kama_audio_ma_open(void *at, int32_t channels, int64_t period, kama_audi
     m->user = user;
     m->note = note;
     m->noteUser = noteUser;
-    if (ma_device_init(&m->context, &config, &m->device) != MA_SUCCESS) { return 1; }
+    ma_result opened = m->nextOpen;
+    m->nextOpen = MA_SUCCESS;
+    if (opened == MA_SUCCESS) { opened = ma_device_init(&m->context, &config, &m->device); }
+    if (opened != MA_SUCCESS) { return refusal(opened); }
     m->opened = 1;
     m->heardAfter = 0;
     m->entryLatency = (int64_t)m->device.playback.internalPeriodSizeInFrames

@@ -3,7 +3,7 @@
 An audio library for [kama](https://kama-lang.org), on the browser's Web Audio and the same API natively: playback,
 mixing, effects and spatial sound. It names no engine, so a tool, an editor, a product or a game can use it.
 
-**Status (0.1.0):** two tiers.
+**Status (0.2.0):** two tiers.
 - **`audio`, Web Audio's graph under Web Audio's names:** an `AudioContext` on a device and an `OfflineAudioContext`
   that renders to a buffer; gain, constant, buffer-source, panner, stereo-panner, biquad-filter and
   dynamics-compressor nodes, and a meter; and automated parameters.
@@ -24,7 +24,7 @@ Firefox; Safari is not yet measured. WAV is the first codec. [SPEC.md](SPEC.md) 
 It needs kama 0.9.1232 or later. A program names it, and turns on each codec it plays in its own `kama.json`:
 
 ```json
-"dependencies": { "@kama/audio": { "version": "^0.1.0" } },
+"dependencies": { "@kama/audio": { "version": "^0.2.0" } },
 "flags": { "AUDIO_WAV": { "default": true } }
 ```
 

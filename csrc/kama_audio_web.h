@@ -38,8 +38,9 @@ int64_t kama_audio_web_head_bytes(int64_t events);
 
 /* Makes the page's context, suspended: `rate` 0 for the page's own, `hint` 0 interactive, 1 balanced, 2 playback or 3
    for `seconds`, `period` as its renderSizeHint, `channels` on its destination. Writes its rate, its quantum and its
-   destination's most channels at `out`. Answers its handle, 0 when the page refuses the rate or the hint, or -1 when
-   the destination has fewer than `channels`. */
+   destination's most channels at `out`. Answers its handle, 0 when the page refuses the rate or the hint, -1 when the
+   destination has fewer than `channels`, or -2 when the page has no output: no context at all, or
+   one whose destination takes no channel. */
 int32_t kama_audio_web_make(int64_t rate, int32_t hint, double seconds, int64_t period, int32_t channels, int64_t *out);
 
 /* Closes and forgets a context made by kama_audio_web_make that never started. */

@@ -18,7 +18,8 @@ file @compileFor(ARCH_WASM32);
 // - **The open makes the page's context, suspended,** at the rate asked (0 for the page's own), the request's
 //   `latencyHint` (decision 67) and its period as `renderSizeHint` (decision 15), with the channels asked on its
 //   destination. It answers the context's rate, the channels, and its quantum. The worklet's thread, its processor and
-//   its node come asynchronously, so callbacks begin once they are up.
+//   its node come asynchronously, so callbacks begin once they are up. A page with no output, which gives no
+//   context at all or one whose destination takes no channel, as Firefox's does with no audio backend, is `NoOutput`.
 // - **The worklet's stack is drawn from the program's memory at the open,** sized for the context's quantum:
 //   emscripten's copy of each quantum's frames, plus the options' render reserve, whole (decision 68), plus what
 //   emscripten keeps below the render's stack (RESEARCH.md § 18.3). A control block at its
@@ -94,6 +95,8 @@ extern fn isize kama_audio_web_page_receive(UnsafePtr block, UnsafePtr<uint8> in
 
 comptime int32 SHARED = 1;   // the routes kama_audio_web_supported answers (decision 71)
 comptime int32 PAGED = 2;
+
+comptime int32 UNHEARD = -2;   // what the page's make answers where it has no output, whatever is asked
 
 // The page route's port (decision 71): the seam's, `user` the device's block.
 unsafe fn void webPagePost(UnsafePtr user, UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments,
@@ -231,6 +234,7 @@ type resource WebAudioDevice implements AudioDevice {
                                          seconds: seconds, period: request.period, channels: request.channels,
                                          out: addr(of: got[0]));
         this.destination = got[2];
+        if (made == UNHEARD) { return Result::Err(error: DeviceError::NoOutput); }
         if (made <= 0) { return Result::Err(error: DeviceError::NotSupported); }
         int64 rate = got[0];
         int64 quantum = got[1];

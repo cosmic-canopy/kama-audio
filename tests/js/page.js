@@ -68,6 +68,27 @@ addToLibrary({
     audiotestsShadow[0] = null;
   },
 
+  // What the page's AudioContext refuses from here on: every one (`kind` 1), as a browser that finds no output refuses it;
+  // one asked for a sample rate alone (2); none, but each context's destination takes no channel (3), as Firefox's does with
+  // no audio backend; or none, the browser's own put back (0). Run on the page's thread, where the contexts are made,
+  // whether `main` runs there or in a worker.
+  $audiotestsContext: [null],
+  audiotests_refuse_contexts__deps: ['$audiotestsContext'],
+  audiotests_refuse_contexts__proxy: 'sync',
+  audiotests_refuse_contexts: (kind) => {
+    if (audiotestsContext[0]) globalThis['AudioContext'] = audiotestsContext[0];
+    audiotestsContext[0] = null;
+    if (kind == 0) return;
+    var real = globalThis['AudioContext'];
+    audiotestsContext[0] = real;
+    globalThis['AudioContext'] = function(options) {
+      if (kind == 1 || (options && options['sampleRate'])) throw new DOMException('refused', 'NotSupportedError');
+      var made = new real(options);
+      if (kind == 3) Object.defineProperty(made['destination'], 'maxChannelCount', {'value': 0});
+      return made;
+    };
+  },
+
   // The page route's output, read for a case: an AnalyserNode on the newest worklet node the package registered, both
   // channels mixed as the analyser mixes them, keeping its largest window, 32,768 frames (0.68 s at 48 kHz), so a read
   // sees what played since the last one on a page whose frames come up to half a second apart. `audiotests_tapped`

@@ -80,6 +80,7 @@ fn string errorNamed(DeviceError e) {
         case NotSupported: "NotSupported";
         case InvalidState: "InvalidState";
         case OutOfMemory: "OutOfMemory";
+        case NoOutput: "NoOutput";
     };
 }
 
@@ -399,7 +400,7 @@ type resource WebCases implements App {
     // ---- 0: a request it cannot play ----
     unsafe fn void refused() {
         string why = "";
-        string name = "web device: a request it cannot play, or more channels than the page's destination, is NotSupported and leaves it unopened";
+        string name = "web device: a request it cannot play, or more channels than the page's destination, is NotSupported, a page with no output NoOutput, and each leaves it unopened";
         Optional<WebAudioDevice> made = webDevice(memory: AudioMemory.global(), reserve: RESERVE);
         WebAudioDevice d = match (give made) {
             case Some(value: x): give x;
@@ -436,6 +437,23 @@ type resource WebCases implements App {
         if (why.isEmpty() && most < 1) { why = "the open read no destination's channels"; }
         if (why.isEmpty() && most < 32 && got != "NotSupported") { why = "32 channels on a destination of ${most}: '${got}'"; }
         if (why.isEmpty() && most >= 32) { why = "the destination takes ${most} channels, so none is too many here"; }
+        // A page has no output where its browser gives no context at all, or one whose destination takes no channel; one that
+        // gives a context, but not at the rate asked, cannot play the request, and the one it gave to say so is closed.
+        DeviceRequest plain = DeviceRequest.make(channels: 2);
+        DeviceRequest rated = DeviceRequest.make(channels: 2);
+        rated.sampleRate = 44100;
+        audiotests_refuse_contexts(kind: 1);
+        got = openedAs(r: d.open(request: plain, render: silence, user: null));
+        if (why.isEmpty() && got != "NoOutput") { why = "a page that gives no context: '${got}'"; }
+        got = openedAs(r: d.open(request: rated, render: silence, user: null));
+        if (why.isEmpty() && got != "NoOutput") { why = "a page that gives no context, asked for a rate: '${got}'"; }
+        audiotests_refuse_contexts(kind: 2);
+        got = openedAs(r: d.open(request: rated, render: silence, user: null));
+        if (why.isEmpty() && got != "NotSupported") { why = "a page that gives no context at the rate asked: '${got}'"; }
+        audiotests_refuse_contexts(kind: 3);
+        got = openedAs(r: d.open(request: plain, render: silence, user: null));
+        if (why.isEmpty() && got != "NoOutput") { why = "a page whose destination takes no channel: '${got}'"; }
+        audiotests_refuse_contexts(kind: 0);
         string s = stateNamed(s: d.state());
         if (why.isEmpty() && s != "Unopened") { why = "after the refusals it was ${s}"; }
         int64 drawn = webBlockBytesIn(device: d);
@@ -1371,6 +1389,7 @@ extern fn int32 thr_tls_touch();
 extern "page.h";
 extern fn void audiotests_shadow(float64 placedAt, float64 quantum);
 extern fn void audiotests_unshadow();
+extern fn void audiotests_refuse_contexts(int32 kind);
 
 // Where the placement cases' scripted clock puts a device's frames (decision 125): 2^20 frames, about 22 s at 48 kHz,
 // far from any frame a context reaches in a case, so a device that placed them by the browser's own clock is told apart.

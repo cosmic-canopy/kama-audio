@@ -1865,6 +1865,22 @@ natively. What it built is SPEC.md; how, session by session, follows.
            README and the SPEC no longer say "not published", before the upload, since an archive is never replaced.
            What remains is the owner's `./ops publish ../kama-audio/kama.json` in kama-registry and its push; then
            AUD-39 is retired and the commit published tagged `v0.1.0`.
+       - **At the session of 2026-12-28, its third** (the owner: "lets start the next session"; the plan approved): what
+         KYR-15's player asks of the package first, each general and each built here before kyoten uses it. **0.1.0 is
+         `66828e3`,** and the manifest says 0.2.0 from the first of these on, so nothing after it is published as 0.1.0.
+         - *AUD-56, no output has its own error,* `NoOutput` in `DeviceError` and in `AudioError`. The name is ours: Web
+           Audio's specification names none, a failed acquiring of the output firing `error` at the context and a sink id
+           that is not there answering false.
+           - natively any failure of miniaudio's own open is one but `MA_OUT_OF_MEMORY`, since what the request could get
+             wrong is refused before it. A machine with no output cannot be scripted from outside, so the seam takes the
+             next open's answer from a test (`kama_audio_ma_answer_next_open`), and it was run for real in a Linux container
+             twice: with no audio library the make answers it, and with ALSA and no card the open does. There ALSA lists one
+             output, "default", so the gate's real-output leg says FAIL and not skip; no machine that runs the gate is so;
+           - on a page the first form was wrong, and only a real refusal showed it: Firefox 160 with
+             `media.cubeb.force_null_context` still makes a context, whose destination takes 0 channels, so it was answered
+             as too many channels asked. RESEARCH.md § 20.3 had recorded the refusal and not its cause;
+           - the examples' players say `skip` and no FAIL where the machine has no output, and the gate skips them only
+             where they say so, where a player that failed at anything else on such a machine was skipped too.
        - **Next:**
          0. **KYR-15's kyoten half comes first** (the owner, 2026-12-28): kyoten's FIRST-SLICE.md § Where it stands says
             where it is. Step 7 below waits for it.

@@ -25,6 +25,13 @@ fn uint8 failed(const ref string why) {
     return 1;
 }
 
+// A machine with no sound output, said, and the status of a run that played nothing. A game would go on in silence here;
+// the loop has nothing else to do.
+fn uint8 unheard() {
+    println(s: "skip loop, play: this machine has no sound output to play on");
+    return 1;
+}
+
 // `loop play`: the loop on the default output at `volume`, from 0 to 100, to the render's end. Its exit status.
 unsafe fn uint8 play(int32 volume) {
     println(s: "loop: play, native");
@@ -43,6 +50,7 @@ unsafe fn uint8 play(int32 volume) {
     MiniaudioDevice d = match (give madeDevice) {
         case Ok(value: x): give x;
         case Err(error: e): {
+            if (e == DeviceError::NoOutput) { return unheard(); }
             string refused = e.message();
             return failed(why: "the default output could not be opened: " + refused);
         }
@@ -59,6 +67,7 @@ unsafe fn uint8 play(int32 volume) {
     AudioContext context = match (give madeContext) {
         case Ok(value: c): give c;
         case Err(error: e): {
+            if (e == AudioError::NoOutput) { return unheard(); }
             string refused = e.message();
             return failed(why: "the context was refused: " + refused);
         }

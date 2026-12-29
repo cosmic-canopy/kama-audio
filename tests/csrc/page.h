@@ -22,3 +22,7 @@ void audiotests_browser_clock(double *out);
    browser's own put back when no context took it. */
 void audiotests_shadow(double placedAt, double quantum);
 void audiotests_unshadow(void);
+/* What the page's AudioContext refuses from here on: every one (kind 1), as a page whose browser finds no output does; one
+   asked for a sample rate alone (2); none, but each destination takes no channel (3), as Firefox's does with no audio
+   backend; or none, the browser's own put back (0). */
+void audiotests_refuse_contexts(int32_t kind);

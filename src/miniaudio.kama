@@ -11,7 +11,7 @@ file @compileFor(!ARCH_WASM32);
 //   one miniaudio gave.
 // - **The platform's own backends, and the null device only when asked** (`MiniaudioDeviceOptions.nullOutput`). Given no
 //   list, miniaudio falls back to its null backend, which plays to nothing on a timer. So a machine with no output
-//   refuses the open (`NotSupported`) instead. The null device is the seam's smoke test, on any machine.
+//   refuses the make or the open (`NoOutput`) instead. The null device is the seam's smoke test, on any machine.
 // - **Its timestamp and underruns come from the OS's own output clock** (decision 60): on CoreAudio, the `AudioTimeStamp`
 //   read by a render notify on miniaudio's `AudioUnit` and the overload listener. Each callback notes its stamp in the
 //   device's `OutputClock` before it renders, and the clock crosses to the program's `update()` as the latest value
@@ -48,6 +48,7 @@ extern fn int32 kama_audio_ma_take_event(UnsafePtr at, UnsafePtr<int64> out);
 extern fn int64 kama_audio_ma_events_dropped(UnsafeConstPtr<uint8> at);
 extern fn void kama_audio_ma_notify(UnsafePtr at, int32 type);
 extern fn int32 kama_audio_ma_stop_behind(UnsafePtr at);
+extern fn void kama_audio_ma_answer_next_open(UnsafePtr at, int32 result);
 extern fn int64 kama_audio_ma_align();
 extern fn int32 kama_audio_ma_make(UnsafePtr at, int32 nullOutput);
 extern fn int32 kama_audio_ma_outputs(UnsafePtr at);
@@ -152,7 +153,7 @@ type resource MiniaudioState {
         int32 opened = kama_audio_ma_open(at: this.seam.place(), channels: request.channels, period: request.period,
                                           render: render, user: user, note: note,
                                           noteUser: cast<UnsafePtr>(addr(of: this)));
-        if (opened != 0) { return Result::Err(error: DeviceError::NotSupported); }
+        if (opened != 0) { return Result::Err(error: refusal(answered: opened)); }
         int64 rate = kama_audio_ma_rate(at: this.seam.reading());
         if (rate < LOWEST || rate > HIGHEST) {
             kama_audio_ma_close(at: this.seam.place());
@@ -232,6 +233,10 @@ type resource MiniaudioState {
 
     public unsafe fn void notify(int32 type) { kama_audio_ma_notify(at: this.seam.place(), type: type); }
 
+    public unsafe fn void answerNextOpen(int32 result) {
+        kama_audio_ma_answer_next_open(at: this.seam.place(), result: result);
+    }
+
     public unsafe fn bool stopBehind() { return kama_audio_ma_stop_behind(at: this.seam.place()) == 0; }
 
     public unsafe fn int32 outputs() { return kama_audio_ma_outputs(at: this.seam.place()); }
@@ -245,6 +250,10 @@ type resource MiniaudioState {
     // The device stopped for good before what its callbacks write goes: its clock and the crossing.
     unsafe ~MiniaudioState() { kama_audio_ma_close(at: this.seam.place()); }
 }
+
+// What the seam's refusal of a make or an open is: 2 is no memory, and any other the machine's, since a request out of range
+// is refused before it reaches miniaudio, which converts the channels and takes the device's own rate (AUD-56).
+fn DeviceError refusal(int32 answered) { return answered == 2 ? DeviceError::OutOfMemory : DeviceError::NoOutput; }
 
 // kama's monotonic clock, for the seam's events, on whichever thread miniaudio tells of one.
 @noheap unsafe fn int64 eventNow() { return cast<int64>(monotonicNow().rawNanos); }
@@ -265,11 +274,12 @@ type resource MiniaudioDevice implements AudioDevice {
     friend audiotests::miniaudioClockedIn[clockedBackend];
     friend audiotests::miniaudioNotifyIn[notify];
     friend audiotests::miniaudioStopBehindIn[stopBehind];
+    friend audiotests::miniaudioAnswerNextOpenIn[answerNextOpen];
 
     private ctor adopt(Shared<MiniaudioState, AudioMemory> inner) { this.inner = give inner; }
 
     // A device on the platform's own output, or miniaudio's null device when `options.nullOutput`, drawn from
-    // `options.memory`. `NotSupported` when no backend can be made, as on a machine with no output;
+    // `options.memory`. `NoOutput` when no backend can be made, as on a machine with no audio system;
     // `OutOfMemory` when the memory has no room, and then nothing is left drawn.
     public unsafe ctor Result<MiniaudioDevice, DeviceError> make(MiniaudioDeviceOptions options) {
         Optional<UnsafePtr> drawn = options.memory.allocate(bytes: cast<usize>(kama_audio_ma_size()),
@@ -279,9 +289,8 @@ type resource MiniaudioDevice implements AudioDevice {
             case None: { return Result::Err(error: DeviceError::OutOfMemory); }
         };
         SeamBlock seam = SeamBlock.make(at: at, memory: options.memory);
-        if (kama_audio_ma_make(at: at, nullOutput: options.nullOutput ? 1 : 0) != 0) {
-            return Result::Err(error: DeviceError::NotSupported);
-        }
+        int32 answered = kama_audio_ma_make(at: at, nullOutput: options.nullOutput ? 1 : 0);
+        if (answered != 0) { return Result::Err(error: refusal(answered: answered)); }
         Result<TripleBuffer<OutputClock, uint8, AudioMemory>, CapacityError> made =
             TripleBuffer::<OutputClock, uint8, AudioMemory>.withCapacityAndAllocator(
                 allocator: options.memory, rows: 1, header: OutputClock.make(rate: 1, heardAfter: 0, entryLatency: 0),
@@ -341,4 +350,8 @@ type resource MiniaudioDevice implements AudioDevice {
     // interruption begun and ended), and stops the device through miniaudio alone, as the OS would (decision 101).
     private fn void notify(int32 type) { this.inner.notify(type: type); }
     private fn bool stopBehind() { return this.inner.stopBehind(); }
+
+    // The next open is answered with miniaudio's `result` in place of its own, and opens nothing: a machine with no output
+    // (-204, `MA_NO_DEVICE`) or no memory (-4), which no machine a test runs on is.
+    private fn void answerNextOpen(int32 result) { this.inner.answerNextOpen(result: result); }
 }

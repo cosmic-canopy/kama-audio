@@ -1825,20 +1825,23 @@ done
 # examples/loop's player plays natively at volume 0 (decisions 96 and 97), each mode: `loop play --volume 0`, the loop
 # played on the machine's default output to the render's end, in silence, as the real-output leg writes silence. It says
 # the gain its node holds, read back from the node, which is held at 0. A machine with no output skips it only where the
-# real-output leg skipped the same mode in this run, the package's own listing and the OS both reporting none: a program
-# is given no listing, so the player says only that the output could not be opened. `playSkipped <status> <mode> <the
-# modes the leg skipped>`, held to crafted cases first.
-playSkipped() { [ "$1" != 0 ] && [[ " $3 " == *" $2 "* ]]; }
+# real-output leg skipped the same mode in this run, the package's own listing and the OS both reporting none, and the
+# player says itself that the machine has none (AUD-56): one that failed at anything else fails there too. `playSkipped
+# <status> <mode> <the modes the leg skipped> <what the player printed>`, held to crafted cases first.
+playSkipped() { [ "$1" != 0 ] && [[ " $3 " == *" $2 "* ]] && grep -q '^skip [a-z]*, play: this machine has no sound output' <<< "$4"; }
 step "the native player's skip is the real-output leg's (playSkipped, crafted)"
-skipCase() {   # <name> <status> <mode> <the modes the leg skipped> <whether it must skip>
+unheard=$'loop: play, native\nskip loop, play: this machine has no sound output to play on'
+skipCase() {   # <name> <status> <mode> <the modes the leg skipped> <whether it must skip> [what the player printed]
     local said=no
-    playSkipped "$2" "$3" "$4" && said=yes
+    playSkipped "$2" "$3" "$4" "${6:-$unheard}" && said=yes
     gateCase "the player's skip: $1" "$5" "$said"
 }
 skipCase "a run that failed where the leg skipped its mode is skipped" 1 debug " debug" yes
 skipCase "a run that failed where the leg ran is not" 1 debug "" no
 skipCase "a run that failed where the leg skipped the other mode is not" 1 debug " release" no
 skipCase "a run that passed is held, whatever the leg did" 0 debug " debug" no
+skipCase "a run that failed at something else where the leg skipped its mode is not" 1 debug " debug" no \
+    $'loop: play, native\nFAIL loop, play: its asset is not beside it\nloop: play, 1 failed'
 for kind in debug release release-wav-off; do
     mode="${kind%%-*}"
     step "examples/loop's player plays natively, $kind, at volume 0 (the default output, in silence)"
@@ -1853,7 +1856,7 @@ for kind in debug release release-wav-off; do
     (cd "$player" && "./loop$EXE" play --volume 0) 2>&1 | tr -d '\r' | tee "$log"
     status=${PIPESTATUS[0]}
     set -e
-    if playSkipped "$status" "$mode" "${noOutput:-}"; then
+    if playSkipped "$status" "$mode" "${noOutput:-}" "$(cat "$log")"; then
         echo "skip no output here: the player could not play, and the real-output leg found none ($kind)"
         continue
     fi
@@ -1888,7 +1891,7 @@ for mode in debug release; do
     (cd "$player" && "./sfx$EXE" play --volume 0) 2>&1 | tr -d '\r' | tee "$log"
     status=${PIPESTATUS[0]}
     set -e
-    if playSkipped "$status" "$mode" "${noOutput:-}"; then
+    if playSkipped "$status" "$mode" "${noOutput:-}" "$(cat "$log")"; then
         echo "skip no output here: the sfx player could not play, and the real-output leg found none ($mode)"
         continue
     fi

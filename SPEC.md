@@ -4824,7 +4824,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   package, and kama backends later, each one more implementation. A program hands one to its context.
 - **`open(request:, render:, user:)`** answers `Result<DeviceFormat, DeviceError>`: the device opened for a
   `DeviceRequest`, its callback `render` handed `user` on every call, once. `NotSupported` for a request it cannot
-  play, and `InvalidState` once it has been opened or closed. It is `unsafe`, as its user pointer is raw.
+  play, `NoOutput` for one it could if the machine gave it an output, and `InvalidState` once it has been opened or
+  closed. It is `unsafe`, as its user pointer is raw.
 - **`start()` and `stop()`** answer `Result<Unit, DeviceError>`, `InvalidState` before the open or after the close; a
   start while running and a stop while stopped are taken and change nothing.
 - **`close()`** stops it for good: every call after it is `InvalidState`, and a second close changes nothing.
@@ -4872,8 +4873,14 @@ hand. Built before the context, which is its first user, so the context's own lo
 
   **`eventsDropped()`** counts those it had no room to keep, since the open; one past the capacity is dropped, and
   never waits. An interruption is not an event: it shows in `state()`.
-- **`DeviceError`** is `NotSupported`, `InvalidState` or `OutOfMemory`; **`DeviceState`** is `Unopened`, `Stopped`,
-  `Running` or `Closed`.
+- **`DeviceError`** is `NotSupported`, `InvalidState`, `OutOfMemory` or `NoOutput`; **`DeviceState`** is `Unopened`,
+  `Stopped`, `Running` or `Closed`.
+- **`NoOutput` is the machine's, never the request's** (AUD-56): it has no sound output, or its default would not open. A
+  program tells it from a wrong option, and may go on without sound. A context's make answers it as
+  `AudioError::NoOutput`. The name is the package's own: Web Audio gives a missing output none, and says it by an `error`
+  event with no reason. On a page it is a browser's that gives no context at all, or one whose destination's
+  `maxChannelCount` is 0, as Firefox 160's is with no audio backend. Chrome with its output turned off gives one of two
+  channels, and plays it to nothing (RESEARCH.md § 20.3), so a page there is never told.
 
 ### `audio::ManualDevice`
 
@@ -4987,6 +4994,10 @@ hand. Built before the context, which is its first user, so the context's own lo
   A request of no channel, more than 32, no period, or a rate outside 3,000 to 768,000 Hz (other than 0) is
   `NotSupported`, and leaves it unopened. A device whose rate falls outside that range is refused the same way, and
   closed.
+- **A machine with no output is `NoOutput`** (AUD-56), and leaves it unopened: the make's, where no backend can be made, as
+  on a Linux with no audio library; else the open's, where a backend is made and miniaudio's own open then fails. That
+  open is reached only by a request in range, whose channels miniaudio converts and whose rate it does not take, so what
+  it fails on is the machine; its `MA_OUT_OF_MEMORY` alone is `OutOfMemory`.
 - **A start or a stop miniaudio refuses is `InvalidState`:** it refuses a device it has not initialized, or has let go
   of, so before the open and after the close, and on its own account.
   `state()` is miniaudio's own state, read from any thread, through a read-only pointer, so it stays `const`, but
@@ -5183,7 +5194,9 @@ hand. Built before the context, which is its first user, so the context's own lo
   - **it makes the page's `AudioContext`,** suspended at once, at the rate asked (none for the page's own), the
     request's `latencyHint` (decision 67) and its period as `renderSizeHint`, asked again without the hint where a
     browser refuses it, with the channels asked set on its destination. A rate the page refuses is `NotSupported`, and
-    so are more channels than the destination's `maxChannelCount`, the context closed;
+    so are more channels than the destination's `maxChannelCount`, the context closed. Where the page refuses both, it is
+    asked for a plain one, which is closed at once: a page that refuses that too gives none at all, and is `NoOutput`,
+    as is one whose destination takes no channel, its context closed;
   - **it draws one block of the program's memory** (decision 36), 16-aligned: a control block and the ring its events
     are kept in (decision 101), `eventCapacity` slots of 16 bytes, then the worklet thread's stack, sized for the context's quantum (decision 68): emscripten's copy of each quantum's frames
     (`channels × quantum × 4` bytes) and its one output's `AudioSampleFrame`, 16-aligned, then the reserve, then what

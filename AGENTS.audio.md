@@ -1890,6 +1890,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *`BusRecord`, a bus as data* as `SoundRecord` is a sound (decision 127), its parent by name through the program's
            `SoundAssets`, the last thing KYR-15's records ask of the package. A value out of range is refused before a name
            is asked for, as a sound's is.
+         - *27 mutations of the three, all caught,* one only once a case was sharpened: a write's copy of a playing buffer
+           that copied its first channel alone passed every case, each of whose buffers had one channel.
        - **Next:**
          0. **KYR-15's kyoten half comes first** (the owner, 2026-12-28): kyoten's FIRST-SLICE.md § Where it stands says
             where it is. Step 7 below waits for it.

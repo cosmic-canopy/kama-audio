@@ -60,7 +60,6 @@ off and comes back where its clock says (2026-12-23).
 
 | id | item | why |
 |---|---|---|
-| AUD-39 | **The first publish**: `tests/` green on every target the library claims, the notices complete, and the README and description written for the registry | [detail](ROADMAP_DETAIL.md#publish) |
 | AUD-41 | **A page whose first stream Firefox lost**: measure whether making the page's contexts anew gets a working stream, and how long a start that never runs takes to tell from a page waiting for its gesture; then decide whether `WebAudioDevice` detects it and remakes its context | [detail](ROADMAP_DETAIL.md#lost-stream) |
 | AUD-42 | **A buffer the far side had no room for, reported per buffer**: on the page route, the refusal named on the way back and a read a program learns it from, its shape decided once FMOD's, Wwise's and Web Audio's error surfaces are read at their source. Until then it is refused and counted, its sources silent | [decision 76](AGENTS.audio.md#decided) |
 | AUD-47 | **A change heard from where it lands**: a ramp, a target or a hold from the quantum its command lands in, replacing later events, as decision 107's fade; a smoothing time each parameter keeps for its sets; each flush's landing frame reported back. Before AUD-30's buses | [decision 108](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#landing) |

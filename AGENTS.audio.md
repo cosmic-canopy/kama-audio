@@ -1863,8 +1863,11 @@ natively. What it built is SPEC.md; how, session by session, follows.
            natively and isolated on the web, debug and release, and for an ordinary page at release, and its player run
            natively and in both pinned browsers on both routes, none failed. The changelog's section is dated and the
            README and the SPEC no longer say "not published", before the upload, since an archive is never replaced.
-           What remains is the owner's `./ops publish ../kama-audio/kama.json` in kama-registry and its push; then
-           AUD-39 is retired and the commit published tagged `v0.1.0`.
+           **Published on 2026-12-28 by the registry's session** (kama-registry `b41e5ed`), 0.1.0 from `66828e3`, tagged
+           `v0.1.0`, its archive's SHA-256 beginning `71a3f001`, which a program's install from the registry then locked.
+           By that session's report, `examples/loop` out of the live archive, naming `^0.1.0` on a store of its own, ran on
+           0.9.1331: natively and on wasm under node, debug and release, to its golden, and its player in both pinned
+           browsers on both routes. AUD-39 is retired.
        - **At the session of 2026-12-28, its third** (the owner: "lets start the next session"; the plan approved): what
          KYR-15's player asks of the package first, each general and each built here before kyoten uses it. **0.1.0 is
          `66828e3`,** and the manifest says 0.2.0 from the first of these on, so nothing after it is published as 0.1.0.

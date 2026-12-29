@@ -612,13 +612,3 @@ The owner, 2026-12-07, "Roadmap row: measure (Recommended)", once the armed brow
     looks the same from the program's side: started, `suspended`, no callback.
 - **Then decide:** whether the device detects it and remakes its context, or reports it as an error the program sees.
   Either way it binds kyoten's audio module, which a game in Firefox reaches through this device.
-
-<a id="publish"></a>
-## AUD-39: the first publish
-
-**What drives it:** the library's first users take it from the registry, not from a path.
-- **What it needs:**
-  - `tests/` green on every target the library claims;
-  - the notices complete (pffft's FFTPACK notice, SADIE II's citation, each vendored decoder's);
-  - the README and the description written for the registry.
-- **Done:** a program outside the repository builds the loop example from the registry, natively and on the web.

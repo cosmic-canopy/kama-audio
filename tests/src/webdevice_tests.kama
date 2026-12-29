@@ -81,6 +81,7 @@ fn string errorNamed(DeviceError e) {
         case InvalidState: "InvalidState";
         case OutOfMemory: "OutOfMemory";
         case NoOutput: "NoOutput";
+        case NoWorkletInstance: "NoWorkletInstance";
     };
 }
 

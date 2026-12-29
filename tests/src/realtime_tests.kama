@@ -663,6 +663,7 @@ fn DeviceError deviceErrorOf(int32 code) {
     if (code == 2) { return DeviceError::InvalidState; }
     if (code == 3) { return DeviceError::OutOfMemory; }
     if (code == 4) { return DeviceError::NoOutput; }
+    if (code == 5) { return DeviceError::NoWorkletInstance; }
     return DeviceError::NotSupported;
 }
 
@@ -795,9 +796,9 @@ unsafe fn string scriptedRefusals() {
     more.answerChannels = 3;
     why = scriptedAnswer(script: more, want: "NotSupported", after: DeviceState::Closed, what: "a device giving three channels of two");
     if (!why.isEmpty()) { return why; }
-    InlineArray<string>#(4) names = ["NotSupported", "InvalidState", "OutOfMemory", "NoOutput"];
+    InlineArray<string>#(5) names = ["NotSupported", "InvalidState", "OutOfMemory", "NoOutput", "NoWorkletInstance"];
     int32 code = 1;
-    while (code <= 4) {
+    while (code <= 5) {
         string name = copy names[cast<isize>(code - 1)];
         Script open = Script.make();
         open.refuseOpen = code;

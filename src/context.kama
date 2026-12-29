@@ -27,7 +27,7 @@ export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, Audi
 type enum AudioError implements Error {
     NotSupported, OutOfMemory, TooManyNodes, TooManyCommands, TooManyConnections, InvalidAccess, InvalidState, IndexSize,
     TooManySuspends, Range, TooManyEvents, TooManyBuffers, TooManyParameters, Encoding, TooManySounds, TooManyVoices, VoiceGone,
-    TooManyBuses, TooManyEmitters, TooSoon, NotFound, NoOutput;
+    TooManyBuses, TooManyEmitters, TooSoon, NotFound, NoOutput, NoWorkletInstance;
 
     public const fn string message() {
         return match (this) {
@@ -53,6 +53,7 @@ type enum AudioError implements Error {
             case TooSoon: "the sound's cooldown has not passed since its last play taken: a play of it is taken again once the cooldown's frames on its mixer's clock have passed since the frame that play was stamped at (decision 127)";
             case NotFound: "a sound's record names a buffer or a bus its program's SoundAssets does not resolve: each name a record gives, its variations' and its bus's, is resolved through the SoundAssets handed Sound.fromRecord (decision 127)";
             case NoOutput: "the machine gave no output to play on: it has none, or its default output would not open; a program may go on without sound";
+            case NoWorkletInstance: "the page shares no memory with its audio thread, and the program handed no worklet instance to mix there: build one for the package's target, AUDIO_WORKLET_INSTANCE, and hand WebAudioDevice.make its URL";
         };
     }
 }

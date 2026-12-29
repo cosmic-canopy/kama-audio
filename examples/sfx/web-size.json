@@ -651,6 +651,18 @@
           },
           "code": 258749,
           "why": "0.2.0's three additions: no sound output answered by name, NoOutput, and its messages (AUD-56); a buffer's samples held as a context's slots or as a program's own array, for AudioBuffer.fromSamples; and a decode in one call, decodeSamples. Smaller all the same: of the loop's isolated build's 554 B less, 87 B are AUD-56's and 467 B how a buffer holds its samples."
+        },
+        {
+          "date": "2026-12-29",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182216,
+            "sfx.js": 13940,
+            "sfx-worklet.js": 62556
+          },
+          "code": 258712,
+          "why": "an error of its own for a page handed no worklet instance, NoWorkletInstance, whose message names what to build (AUD-58)"
         }
       ]
     },
@@ -1250,6 +1262,17 @@
           },
           "code": 197291,
           "why": "0.2.0's three additions: no sound output answered by name, NoOutput, and its messages (AUD-56); a buffer's samples held as a context's slots or as a program's own array, for AudioBuffer.fromSamples; and a decode in one call, decodeSamples. Smaller all the same: of the loop's isolated build's 554 B less, 87 B are AUD-56's and 467 B how a buffer holds its samples."
+        },
+        {
+          "date": "2026-12-29",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 183088,
+            "sfx.js": 14037
+          },
+          "code": 197125,
+          "why": "an error of its own for a page handed no worklet instance, NoWorkletInstance, whose message names what to build (AUD-58)"
         }
       ]
     }

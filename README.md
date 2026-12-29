@@ -60,7 +60,8 @@ unsafe fn void frame(ref Mixer<AudioContext> mixer, ref Sound shot, bool fired) 
 - **isolated,** one build whose memory is shared with the audio thread, with `"WASM_WORKERS": 1` and
   `"AUDIO_WORKLET": 1` in its `emSettings`;
 - **any other page,** the program's build and a second one for the audio thread, `--target AUDIO_WORKLET_INSTANCE`,
-  which its manifest adopts with `"AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" }`.
+  which its manifest adopts with `"AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" }`. The second may be a small
+  project of its own. A program handed none is told so by name, `NoWorkletInstance`.
 
 Both examples build both ways, and [SPEC.md](SPEC.md) says what each needs.
 

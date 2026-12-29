@@ -14,7 +14,7 @@
 > **`AUD-<n>` is a permanent id, not a position.** It is assigned once, from the counter below, which the same edit
 > bumps. It is never reused or renumbered, and a shipped row's id retires with it.
 
-**Next id: AUD-58**
+**Next id: AUD-60**
 
 **The order is by example** (decision 28, 2026-11-15: "sounds good to me so far", so it may change). Each slice is what one of the library's examples needs, built depth-first on
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice
@@ -65,6 +65,7 @@ off and comes back where its clock says (2026-12-23).
 | AUD-47 | **A change heard from where it lands**: a ramp, a target or a hold from the quantum its command lands in, replacing later events, as decision 107's fade; a smoothing time each parameter keeps for its sets; each flush's landing frame reported back. Before AUD-30's buses | [decision 108](AGENTS.audio.md#decided) · [detail](ROADMAP_DETAIL.md#landing) |
 | AUD-46 | **Two threads' times on the web**: the page's and the worker's `emscripten_get_now()`, each `timeOrigin + performance.now()`, agree only to float64's 256 ns at epoch scale and the browser's timer, so the errors case once saw an event a step before its window. Decide the bound such times are held to, or one clock for both | [the gate, 2026-12-16](AGENTS.audio.md#where-things-stand) |
 | AUD-57 | **A record's settings checked with no mixer**: `SoundRecord` and `BusRecord` answer what `fromRecord` would refuse of their own values, naming the field, so a build tool refuses a negative level or a fade that is no number where the record is written, and a program can say which setting it was | [decision 127](AGENTS.audio.md#decided) |
+| AUD-59 | **A page that leaves out the mixer it never runs**: on the page route the engine runs in the worklet, yet the page's build links it too, so a player downloads it twice. Measured first: what `examples/loop`'s page wasm, 106,737 B of its 183,203 B, saves without it, and what a page that also renders offline keeps | [decisions 71 to 75](AGENTS.audio.md#decided) |
 
 <a id="the-parts"></a>
 ## The parts: what areas 2 to 4 decided, by the slice that first builds each

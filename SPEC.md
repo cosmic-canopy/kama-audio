@@ -4861,8 +4861,9 @@ hand. Built before the context, which is its first user, so the context's own lo
   package, and kama backends later, each one more implementation. A program hands one to its context.
 - **`open(request:, render:, user:)`** answers `Result<DeviceFormat, DeviceError>`: the device opened for a
   `DeviceRequest`, its callback `render` handed `user` on every call, once. `NotSupported` for a request it cannot
-  play, `NoOutput` for one it could if the machine gave it an output, and `InvalidState` once it has been opened or
-  closed. It is `unsafe`, as its user pointer is raw.
+  play, `NoOutput` for one it could if the machine gave it an output, `NoWorkletInstance` for one it could on a page if
+  the program had handed it one, and `InvalidState` once it has been opened or closed. It is `unsafe`, as its user
+  pointer is raw.
 - **`start()` and `stop()`** answer `Result<Unit, DeviceError>`, `InvalidState` before the open or after the close; a
   start while running and a stop while stopped are taken and change nothing.
 - **`close()`** stops it for good: every call after it is `InvalidState`, and a second close changes nothing.
@@ -4910,14 +4911,18 @@ hand. Built before the context, which is its first user, so the context's own lo
 
   **`eventsDropped()`** counts those it had no room to keep, since the open; one past the capacity is dropped, and
   never waits. An interruption is not an event: it shows in `state()`.
-- **`DeviceError`** is `NotSupported`, `InvalidState`, `OutOfMemory` or `NoOutput`; **`DeviceState`** is `Unopened`,
-  `Stopped`, `Running` or `Closed`.
+- **`DeviceError`** is `NotSupported`, `InvalidState`, `OutOfMemory`, `NoOutput` or `NoWorkletInstance`;
+  **`DeviceState`** is `Unopened`, `Stopped`, `Running` or `Closed`.
 - **`NoOutput` is the machine's, never the request's** (AUD-56): it has no sound output, or its default would not open. A
   program tells it from a wrong option, and may go on without sound. A context's make answers it as
   `AudioError::NoOutput`. The name is the package's own: Web Audio gives a missing output none, and says it by an `error`
   event with no reason. On a page it is a browser's that gives no context at all, or one whose destination's
   `maxChannelCount` is 0, as Firefox 160's is with no audio backend. Chrome with its output turned off gives one of two
   channels, and plays it to nothing (RESEARCH.md § 20.3), so a page there is never told.
+- **`NoWorkletInstance` is the program's, never the request's** (AUD-58): the page shares no memory with its audio
+  thread, and `WebAudioDevice` was handed no worklet instance to mix there. A program built only for an isolated page
+  tells by it that the page it was served to is not one. A context's make answers it as `AudioError::NoWorkletInstance`. The web's
+  alone.
 
 ### `audio::ManualDevice`
 
@@ -5221,7 +5226,8 @@ hand. Built before the context, which is its first user, so the context's own lo
 - **`WebAudioDevice.make(options:, module:)`** from **`WebAudioDeviceOptions.make()`**, whose fields are
   `renderReserve`, the bytes of the worklet's stack kept for the render, 64 KiB by default (decision 68), and `memory`,
   the global heap by default; and `module`, the page route's worklet instance's URL (decision 75), which the shared
-  route never reads: "" for a program never served to a page that cannot be isolated. A parameter of the make, not a
+  route never reads: "" for a program never served to a page that cannot be isolated, whose open on one is
+  `NoWorkletInstance`. A parameter of the make, not a
   field of the options, since a `string` would make the options own memory. A negative reserve is `NotSupported`.
   Nothing is drawn at the make.
 - **It implements `AudioDevice`, and its order is the contract's.** A context is handed it boxed (`boxDevice`).
@@ -6066,6 +6072,12 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 - **The instance carries none of the program's page code:** every file that imports `std::app`, whose HTML5 library
   names `document` as it loads, is gated `!AUDIO_WORKLET_INSTANCE`, the adopted target's name, and so is `main`, beside
   a stub `main` the instance never runs. A program's own processors (decision 13) stay in it.
+- **It may be a project of its own instead** (AUD-58), for a program whose tool builds it: one that depends on
+  `@kama/audio`, adopts the target the same way, and holds a `main` that does nothing beside an import of one of the
+  package's names, `import { audio::AudioDevice };`. The package's mixer is then all it holds, the same for every
+  program, with nothing of the program's to gate out. Adopting a target brings the package's C and not its kama, so
+  without that import the build succeeds and holds no far side, and its page hears nothing. A program with a processor of
+  its own (decision 13) builds the instance from itself, since the processor has to be in it.
 - **The instance is built first,** and the page gives its URL to `WebAudioDevice.make(module:)`: a file served beside the
   page, or, as the tests do, a Blob URL of a copy packed as an asset of the page's build. Only the `.js` is copied where
   the page finds it; kama writes a header and caches beside it.
@@ -6092,7 +6104,7 @@ lost, and that clock, so a red says whose clock stopped, the browser's render or
 `NotSupported`, and the error case against the device that kept no event; the others, and the sharpened ones, were
 proved by mutation (§ Proved by mutation). Each case shows:
 - the build runs unisolated, its device opens on the page route with a page port, and a device with no module is
-  `NotSupported` there;
+  `NoWorkletInstance` there, or `NotSupported` for a request it cannot play;
 - a module the page cannot load, an instance that makes no far side, and one not built for the package's target,
   which has none, leave the device `Closed`, the last two counted lost as their far side not made and as having none;
 - a far side whose processor throws, a crafted instance's render throwing at its first quantum, loses the device, which

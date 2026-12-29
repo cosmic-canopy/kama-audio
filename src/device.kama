@@ -40,7 +40,7 @@ comptime uint32 POISON = 4294967295;   // every bit set: a float32 NaN
 
 // Why a device was not made, opened, started or stopped.
 type enum DeviceError implements Error {
-    NotSupported, InvalidState, OutOfMemory, NoOutput;
+    NotSupported, InvalidState, OutOfMemory, NoOutput, NoWorkletInstance;
 
     public const fn string message() {
         return match (this) {
@@ -48,6 +48,7 @@ type enum DeviceError implements Error {
             case InvalidState: "the device is not in a state for the call: it is opened once, started and stopped only while open, and every call after close() is refused";
             case OutOfMemory: "the program's memory had no room for the device's frames";
             case NoOutput: "the machine gave no output to play on: it has none, or its default output would not open";
+            case NoWorkletInstance: "the page shares no memory with its audio thread, and the program handed no worklet instance to mix there: build one for the package's target, AUDIO_WORKLET_INSTANCE, and hand WebAudioDevice.make its URL";
         };
     }
 }
@@ -125,8 +126,9 @@ type value DeviceEvent {
 
 type contract AudioDevice for resource {
     // Opens the device for `request`, its callback `render` handed `user` on every call, and answers what it gave.
-    // `NotSupported` for a request it cannot play, `NoOutput` for one it could if the machine gave it an output, and
-    // `InvalidState` once it has been opened or closed.
+    // `NotSupported` for a request it cannot play, `NoOutput` for one it could if the machine gave it an output,
+    // `NoWorkletInstance` for one it could on a page if the program had handed it one, and `InvalidState` once it has
+    // been opened or closed.
     fn Result<DeviceFormat, DeviceError> open(DeviceRequest request, DeviceRender render, UnsafePtr user);
 
     // Runs the callback from now on, `InvalidState` before the open or after the close; taken while it runs.

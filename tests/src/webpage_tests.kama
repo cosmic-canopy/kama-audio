@@ -397,7 +397,7 @@ type resource WebPageCases implements App {
 
     // ---- 0: the route ----
     unsafe fn void routed() {
-        string name = "web page: a build without shared memory runs unisolated, its device opening on the page route with a page port, and NotSupported with no worklet module";
+        string name = "web page: a build without shared memory runs unisolated, its device opening on the page route with a page port, and with no worklet module NoWorkletInstance, or NotSupported for a request it cannot play";
         if (this.stage == 0) {
             if (audiotests_isolated() != 0) { this.fault = "the page is cross-origin isolated, so this build shares its memory"; }
             string path = instancePath();
@@ -419,8 +419,15 @@ type resource WebPageCases implements App {
                 case Some(value: b): {
                     Result<DeviceFormat, DeviceError> none = b.open(request: q, render: unused, user: null);
                     string said = openedAs(r: none);
-                    if (this.fault.isEmpty() && said != "NotSupported") {
-                        this.fault = "a device with no worklet module opened on the page route, not NotSupported";
+                    if (this.fault.isEmpty() && said != "NoWorkletInstance") {
+                        this.fault = "with no worklet module its open answered '${said}', not NoWorkletInstance";
+                    }
+                    DeviceRequest wrong = q;
+                    wrong.channels = 0;
+                    Result<DeviceFormat, DeviceError> refused = b.open(request: wrong, render: unused, user: null);
+                    string first = openedAs(r: refused);
+                    if (this.fault.isEmpty() && first != "NotSupported") {
+                        this.fault = "a request of no channel with no worklet module answered '${first}', not NotSupported";
                     }
                 }
                 case None: { if (this.fault.isEmpty()) { this.fault = "no device with no module"; } }

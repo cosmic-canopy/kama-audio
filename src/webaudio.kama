@@ -14,7 +14,7 @@ file @compileFor(ARCH_WASM32);
 //   appended (js/kama_audio_page.js), and the device's block is its control block alone: the context's audio side is the
 //   far side in that instance, reached by the port `pagePort()` answers. Its open, start, stop, close, state, timestamp
 //   and underruns are the shared route's, the far side's first rendered frame placing the timestamp. With no module the
-//   open is `NotSupported`.
+//   open is `NoWorkletInstance`.
 // - **The open makes the page's context, suspended,** at the rate asked (0 for the page's own), the request's
 //   `latencyHint` (decision 67) and its period as `renderSizeHint` (decision 15), with the channels asked on its
 //   destination. It answers the context's rate, the channels, and its quantum. The worklet's thread, its processor and
@@ -213,7 +213,7 @@ type resource WebAudioDevice implements AudioDevice {
     // `module` the URL of the program's worklet instance for the page route (decisions 74 and 75): the page fetches it
     // and appends the package's processor to it. A player's page names a file beside it, which the program built for
     // the worklet; "" for a program never served to a page that cannot be isolated, whose page-route open is then
-    // `NotSupported`. The shared route never reads it. `NotSupported` for a negative render reserve. Nothing is drawn
+    // `NoWorkletInstance`. The shared route never reads it. `NotSupported` for a negative render reserve. Nothing is drawn
     // here.
     public unsafe ctor Result<WebAudioDevice, DeviceError> make(WebAudioDeviceOptions options, const ref string module) {
         if (options.renderReserve < 0) { return Result::Err(error: DeviceError::NotSupported); }
@@ -226,9 +226,10 @@ type resource WebAudioDevice implements AudioDevice {
         int32 route = kama_audio_web_supported();
         if (request.channels < 1 || request.channels > MOST_CHANNELS || request.period < 1 || request.eventCapacity < 1
             || (request.sampleRate != 0 && (request.sampleRate < LOWEST || request.sampleRate > HIGHEST))
-            || seconds - seconds != 0.0 || route == 0 || (route == PAGED && this.module.isEmpty())) {
+            || seconds - seconds != 0.0 || route == 0) {
             return Result::Err(error: DeviceError::NotSupported);
         }
+        if (route == PAGED && this.module.isEmpty()) { return Result::Err(error: DeviceError::NoWorkletInstance); }
         InlineArray<int64>#(3) got = [0; (3)];
         int32 made = kama_audio_web_make(rate: request.sampleRate, hint: hintKind(hint: request.latencyHint),
                                          seconds: seconds, period: request.period, channels: request.channels,

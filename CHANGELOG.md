@@ -21,6 +21,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   make's or the open's, and on the web a page's that gives no context, or one whose destination takes no channel, as Firefox's does with no
   audio backend. A match over either enum that names every case names one more.
 
+- A page that shares no memory, on which the program handed `WebAudioDevice` no worklet instance, is answered by name,
+  `DeviceError::NoWorkletInstance` and a context's `AudioError::NoWorkletInstance`, where it was `NotSupported`, a wrong
+  option's (AUD-58, 2026-12-29). A match over either enum that names every case names one more.
+  - SPEC.md says how the worklet instance is built as a project of its own, for a program whose tool builds it.
+
 ## [0.1.0] — 2026-12-28
 
 The first release: Web Audio's graph under Web Audio's names, offline and in real time, and on it a mixer of a game's

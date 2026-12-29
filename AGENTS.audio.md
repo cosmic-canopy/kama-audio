@@ -1897,6 +1897,19 @@ natively. What it built is SPEC.md; how, session by session, follows.
            is asked for, as a sound's is.
          - *27 mutations of the three, all caught,* one only once a case was sharpened: a write's copy of a playing buffer
            that copied its first channel alone passed every case, each of whose buffers had one channel.
+       - **At the session of 2026-12-29** (the owner: "lets start the next session"; the plan approved): what a kyoten
+         game's web page asks of the package, KYR-15's web half.
+         - *AUD-58, a missing worklet instance has its own error,* `NoWorkletInstance` in `DeviceError` and in
+           `AudioError`, where a page-route open with no module was `NotSupported`, a wrong option's: an engine tells its
+           developer what to build, not that their request was wrong. The name is ours. A request the device could not
+           play is `NotSupported` first. The page case was red on both browsers' build before the open answered it, and
+           `fromDevice`'s arm is held by the scripted refusals.
+         - *The instance as a project of its own,* recorded in SPEC.md § The template: kyoten's tool writes one, so its games
+           state nothing. All 18 page cases passed on such an instance in both pinned browsers in place of the tests' own.
+           Adopting a target brings the package's C and not its kama, so the project imports one name of the package's, or
+           the build succeeds at 1,819 B with no far side in it.
+         - *AUD-59 is filed:* a page of the page route links the mixer that only its worklet instance runs. Found by what one
+           sound adds to kyoten's hello cube, 174,636 B after brotli in the page and 62,631 for the instance.
        - **Next:**
          0. **KYR-15's kyoten half comes first** (the owner, 2026-12-28): kyoten's FIRST-SLICE.md § Where it stands says
             where it is. Step 7 below waits for it.

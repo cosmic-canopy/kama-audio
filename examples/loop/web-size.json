@@ -723,6 +723,18 @@
           },
           "code": 184807,
           "why": "an error of its own for a page handed no worklet instance, NoWorkletInstance, whose message names what to build (AUD-58)"
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 108411,
+            "loop.js": 13862,
+            "loop-worklet.js": 62668
+          },
+          "code": 184941,
+          "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes."
         }
       ]
     },
@@ -1388,6 +1400,17 @@
           },
           "code": 122395,
           "why": "an error of its own for a page handed no worklet instance, NoWorkletInstance, whose message names what to build (AUD-58)"
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 108567,
+            "loop.js": 13944
+          },
+          "code": 122511,
+          "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes."
         }
       ]
     },
@@ -2101,6 +2124,18 @@
           },
           "code": 183203,
           "why": "an error of its own for a page handed no worklet instance, NoWorkletInstance, whose message names what to build (AUD-58)"
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107069,
+            "loop.js": 13860,
+            "loop-worklet.js": 62668
+          },
+          "code": 183597,
+          "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes."
         }
       ]
     }

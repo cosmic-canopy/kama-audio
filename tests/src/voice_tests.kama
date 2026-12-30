@@ -14,7 +14,7 @@
 //   play out the fade. A stop on a voice that ended, was stopped, or names none is `VoiceGone`; one refused with no
 //   room for its command changes nothing.
 
-import { Tally, named, countedIn, bufferOf, roomFor, roomOn, holds, fades, framed, unframed, placed, unplaced, routedOf, contextOn, optionsAt, playOn,
+import { Tally, named, countedIn, bufferOf, roomFor, roomOn, makeCommands, holds, fades, framed, unframed, placed, unplaced, routedOf, contextOn, optionsAt, playOn,
          realtimeRowsHeldIn, audio::AudioContext, audio::AudioContextOptions, audio::ManualDevice, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::RenderStatus, audio::AudioMemory, audio::ConstantSourceNode,
          audio::ConstantSourceOptions,
@@ -44,7 +44,7 @@ fn Optional<Mixer<OfflineAudioContext>> voicedIn(isize voices, isize sounds, isi
 }
 
 // A mixer of `voices` voices, and one voice node more for one fading out, over an offline context of 64 rows past its
-// voice nodes' and `length` frames at 48 kHz, 128 an update, holding `backlog` commands waiting, which its make's, nine
+// voice nodes' and `length` frames at 48 kHz, 128 an update, holding `backlog` commands waiting, which its make's, ten
 // a voice node and the master's four, and the one its master's chain holds back (decision 129) must fit; or none. It keeps no voice past them, so a play past them steals
 // (decisions 103 and 116).
 fn Optional<Mixer<OfflineAudioContext>> voicedWith(isize voices, isize backlog, int64 length) {
@@ -686,6 +686,8 @@ unsafe fn string startsOfStopped() {
     few.fadeCapacity = 2;
     AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
     roomOn(o: o, mixer: few);
+    o.ringCapacity = o.ringCapacity + makeCommands(mixer: few);
+    o.backlogCapacity = o.backlogCapacity + makeCommands(mixer: few);   // its make in one flush
     Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
     AudioContext context = match (give made) {
         case Ok(value: c): give c;

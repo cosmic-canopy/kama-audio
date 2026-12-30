@@ -10,7 +10,7 @@
 // - Levels are linear gains (decision 104): `gainOf(decibels:)` and `decibelsOf(gain:)` convert, 0 dB a gain of 1, a
 //   gain of 0 minus infinity dB.
 
-import { Tally, named, takes, holds, routedOf, contextOn, optionsAt, playOn, roomFor, roomOn,
+import { Tally, named, takes, holds, routedOf, contextOn, optionsAt, playOn, roomFor, roomOn, makeCommands,
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::RenderRequest,
          audio::RenderStatus, audio::AudioBuffer, audio::GainNode, audio::ConstantSourceNode, audio::ConstantSourceOptions,
          audio::AudioContext, audio::AudioContextOptions, audio::AudioMemory, audio::ManualDevice,
@@ -224,6 +224,7 @@ unsafe fn string runsRealtime() {
     few.voiceCapacity = 4;
     few.fadeCapacity = 2;
     roomOn(o: o, mixer: few);
+    o.backlogCapacity = o.backlogCapacity + makeCommands(mixer: few);
     Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
     AudioContext context = match (give made) {
         case Ok(value: c): give c;

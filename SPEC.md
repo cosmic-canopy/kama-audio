@@ -417,9 +417,9 @@ made:
     its audio side (decisions 44 and 51): 200 bytes each on a 64-bit target, 176 on wasm32, and their index's places,
     8 bytes each, a power of two at least twice the capacity (decision 123): 16 bytes a buffer at the default, and
     under 32 at any;
-  - `parameterCapacity`, 1,280 by default, the parameters past a node's own two that its nodes hold at once, an even
-    count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 106): a panner's nine
-    for each of 128 panners;
+  - `parameterCapacity`, 1,440 by default, the parameters past a node's own two that its nodes hold at once, an even
+    count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105, 106 and 134): the 1,280 a
+    default mixer's voice nodes take, and 160 for a program's own nodes, sixteen panners' or ten voices';
   - `memory`, `AudioMemory.global()` by default.
 - **What a make takes:** forty-eight parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections, and a list head and a
@@ -462,19 +462,19 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,869 | 1,825 | 1,913,856 | 1,868,800 | 65.3 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.1 % |
+  | `nodeCapacity` | 1,024 | 1,869 | 1,825 | 1,913,856 | 1,868,800 | 64.9 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.0 % |
   | `bufferCapacity` | 1,024 | 216 | 192 | 221,184 | 196,608 | 7.5 % |
   | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.6 % |
-  | `parameterCapacity` | 1,280 | 122 | 122 | 156,160 | 156,160 | 5.3 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.5 % |
+  | `parameterCapacity` | 1,440 | 122 | 122 | 175,680 | 175,680 | 6.0 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.4 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
   | the rest | | | | 7,628 | 6,752 | 0.3 % |
-  | **the context** | | | | **2,930,124** | **2,859,616** | |
+  | **the context** | | | | **2,949,644** | **2,879,136** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.8 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.5 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on with the count of its starts sent, 16 (decisions 111 and 115), its snapshot's three copies, 96 bytes with
     a buffer source's playhead and the start it belongs to (decisions 113 and 115),
@@ -1658,9 +1658,8 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   (`LISTENER_CHUNKS`), so it takes nothing from `parameterCapacity`. Its row is the one past the destination's, and its
   id the one past the destination's, which no node holds.
 - **An attribute is a parameter no `AudioParam` answers** (decision 106): a panner's `panningModel`, `distanceModel`,
-  `refDistance`, `maxDistance` and `rolloffFactor` are its parameters 6 to 10, and a voice's its 10 to 14, from the
-  pool, set by an `Assign`
-  command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
+  `refDistance`, `maxDistance` and `rolloffFactor` are its parameters 6 to 10, and a voice's its 10 to 14, with its two
+  spreads its 15 and 16 (decision 134), from the pool, set by an `Assign` command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
   as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
   finite float32, which the setters' ranges leave nothing to reach.
 - **Its cost:** 244 bytes a chunk, 122 a parameter, on each side its two parameters' list heads and their states or
@@ -1668,8 +1667,8 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
   time (decision 108), and its link in its chain, its owner on the audio side, 4 bytes (240 until the work followed
   what changed, decision 120), and its snapshot's row, 96 bytes in three copies since a row holds a
   playhead and the start it belongs to (decisions 113 and 115), which a chunk's holds none of
-  (§ `audio::OfflineAudioContext`, What each declared row costs). At the default 1,280, a panner's nine for each of
-  128 panners, 156,160 bytes. A voice takes seven chunks, fourteen places, so the default holds 91 voices.
+  (§ `audio::OfflineAudioContext`, What each declared row costs). At the default 1,440, 175,680 bytes. A panner takes
+  five chunks, ten places, so the default holds 144 panners; a voice takes eight, sixteen places, so it holds 90 voices.
 
 ### The curve
 
@@ -2344,6 +2343,8 @@ Web Audio's § Spatialization/Panning, in `audio::graph`'s `spatial.kama` and th
   source and the listener moves, as Chromium computes once while none has sample-accurate values, and at every frame
   otherwise. The attributes, which only a setter changes, hold through a quantum. Each sample is computed in float64
   and rounded once to a float32.
+- **A panner's azimuth is never narrowed.** How near its source is and how high change only its gain and the azimuth
+  above, as Web Audio's; a voice's narrowing (§ A voice in one node, How near and height narrow it) is no panner's.
 - **The orientation changes nothing yet:** the cones' gain is 1 at their defaults, 360 degrees inside and out, until
   their row.
 - **A panner nothing feeds sounds nothing,** and one whose chain is shorter than its parameters, which no make
@@ -2989,17 +2990,19 @@ three nodes stay, for a program that builds its own graph.
   - a buffer source's options, `source` (`AudioBufferSourceOptions`, without its buffer);
   - its level, `gain`, 1;
   - its `spatialBlend`, 0;
-  - a panner's options, `panner` (`PannerOptions`).
+  - a panner's options, `panner` (`PannerOptions`);
+  - its `nearSpread` and its `heightSpread`, each 0, off (How near and height narrow it, below).
 
-  Each is at Web Audio's defaults, so a voice of the defaults is heard as a buffer source into a gain of 1.
-- **Its make sends its kind, with its playback's rate and detune, then its seven chunks, then each value that is not
-  its default:** as text, `made voice 0:1 at rate 1 detune 0`, seven `chain …`, then its level's, its blend's and its
-  panner's values as `assign`s, in that order. It has fifteen parameters: its own two, then twelve in six chunks, then
-  one of a seventh chunk's two.
+  Each of Web Audio's is at its default, so a voice of the defaults is heard as a buffer source into a gain of 1.
+- **Its make sends its kind, with its playback's rate and detune, then its eight chunks, then each value that is not
+  its default:** as text, `made voice 0:1 at rate 1 detune 0`, eight `chain …`, then its level's, its blend's, its
+  panner's and its two spreads' values as `assign`s, in that order. It has seventeen parameters: its own two, then
+  fourteen in seven chunks, then one of an eighth chunk's two.
   - Parameters 0 and 1 are `playbackRate` and `detune`, in its own row, as a buffer source's are.
   - 2 is `gain`, and 3 is `spatialBlend`.
   - 4 to 14 are a panner's eleven, each at the panner's index plus 4 (`VOICE_PLACE`), so the panner's law reads them as
     its own.
+  - 15 is `nearSpread`, and 16 is `heightSpread`, right after them.
 - **Its playback is a buffer source's, whole** (§ The buffer player). Each of these answers as the buffer source's
   does, through the hold both share:
   - `setBuffer(buffer:)` and `buffer()`;
@@ -3018,15 +3021,20 @@ three nodes stay, for a program that builds its own graph.
   It has the panner's five attributes, `panningModel()` to `rolloffFactor()`, with their setters and the panner's
   refusals. The checks, the make's values and the attributes are in `audio::graph`'s placing, which the panner shares,
   so each is written once.
+- **`nearSpread()` and `heightSpread()` say how it narrows toward the middle** near the listener and above or below it
+  (decision 134; How near and height narrow it, below), with `setNearSpread(nearSpread:)` and
+  `setHeightSpread(heightSpread:)`. They are attributes, as the panner's five are: set by a command and never automated,
+  each getter answering the exact value set. `nearSpread` is finite and at least 0, `heightSpread` from 0 to 1, and any
+  other is `Range`, changing nothing.
 - **`spatialBlend()` blends it from unpanned to placed** (decision 118), as Unity's `spatialBlend` and FMOD's 3D level
   do. It is a-rate, 0 by default, with a `minValue()` of 0 and a `maxValue()` of 1. A value outside them is taken, as
   Web Audio takes any value, and the render clamps the value it uses.
 - **A make's refusals change nothing.** In order:
   1. `Range` for a loop point, a `playbackRate`, a `detune`, a `gain` or a `spatialBlend` that is not finite, Web
-     Audio's IDL `TypeError`, checked as a buffer source's;
+     Audio's IDL `TypeError`, checked as a buffer source's, and for a spread out of its range;
   2. the panner's `Range` and `NotSupported`;
-  3. `TooManyCommands` with no room in the backlog for its make, its seven chunks and the values it sets;
-  4. `TooManyParameters` with the pool short of seven chunks;
+  3. `TooManyCommands` with no room in the backlog for its make, its eight chunks and the values it sets;
+  4. `TooManyParameters` with the pool short of eight chunks;
   5. `TooManyNodes`.
 
   The first two come before anything is taken. Each later call answers as the buffer source's or the panner's does.
@@ -3043,7 +3051,8 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
 - **Then its place, by its `spatialBlend`,** clamped to [0, 1]:
   - **held at 0 through the quantum,** its block is left as it is, and it is heard as a buffer source into a gain. Its
     channels are its buffer's, the destination's up-mix places it, and its place and distance are unheard and unread;
-  - **held at 1,** it is placed as a panner places its input (§ The panner's render). A wider block is first
+  - **held at 1,** it is placed as a panner places its input (§ The panner's render), its azimuth narrowed by its two
+    spreads where they are set (below). A wider block is first
     down-mixed to stereo, by the same float32 steps that mix a panner's input. Its output is stereo, or in nodes of one
     channel its down-mix;
   - **otherwise, it is heard as the speakers hear it.** At each frame, each of the destination's channels is the
@@ -3053,8 +3062,8 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
   (decision 118), and FMOD's and Unity's pan matrices blend in the output speakers' layout. The voice's own layout
   would be wrong under Web Audio's speaker rules wherever a buffer is wider than the destination: a quad's fronts are
   halved when it is mixed into stereo, where stereo's are kept.
-- **Held sample for sample:** at a blend of 0 a voice renders what a buffer source into a gain renders, and at 1 what
-  that gain into a panner renders. Each takes the same float32 steps in the same order, so the two are the same to the
+- **Held sample for sample:** at a blend of 0 a voice renders what a buffer source into a gain renders, and at 1, with
+  both spreads 0, what that gain into a panner renders. Each takes the same float32 steps in the same order, so the two are the same to the
   bit. Its end, its playhead and its context's counts are the same too, the quanta down-mixed among them.
 - **What it saves:** two nodes' blocks and the hops between them, the gain's copy of its input, the panner's mix of
   its own, and two node rows. Counted under cachegrind, the release build on the pin, aarch64 Linux, for 64 voices each
@@ -3067,6 +3076,35 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
 
   Until the work followed what changed (decision 120) they were 2,016,713 against 2,297,801, 1,440,523 against
   1,532,427, and 3,095,625.
+
+### How near and height narrow it
+
+**A sound nearly at the listener, or right above or below it, is heard in both ears** (AUD-60, decision 134;
+RESEARCH.md § 24.12). Web Audio pans by the azimuth alone, the angle on the listener's horizontal plane, however short
+the way to the source or steep: a footstep of the listener's own, 1.6 m below and 0.2 m to the right, has an azimuth of
+90° and plays in the right ear alone. So a voice keeps only part of its azimuth, its *width*, from all of it, 1, to
+none, 0, which is the middle:
+- **by nearness:** within `nearSpread` times its `refDistance` of the listener, its distance over that, as FMOD
+  Studio's own rule at its default; past it, 1. At a `nearSpread` of 2 and a `refDistance` of 1, a source 1 m off keeps
+  half of its azimuth, and one at the listener none.
+- **by height:** 1 less `heightSpread` times the square of the sine of its elevation above or below the listener's
+  horizontal plane, as Wwise's least spread by elevation. At a `heightSpread` of 1, a source level with the ears keeps
+  all of its azimuth, one 45° up or down half, and one straight above or below none.
+- **The two multiply,** and what they leave times the azimuth, folded in front, is what the equal-power law pans by,
+  mono or stereo, so a sound's power does not change with it. A stereo voice in the middle is its two channels as they
+  are.
+- **Its distance's gain is not changed,** so a mixer weighs a voice in a steal and in going virtual as it is.
+- **With both at 0 a voice is a panner,** to the bit; and so is one with either set, wherever it is past its
+  `nearSpread` and level with the ears.
+- **Each frame's width is its own** while any of the twelve values that place the source and the listener moves, as its
+  pan is, so a source passing close crosses from ear to ear where an unnarrowed one flips: passing 0.05 ahead of the
+  listener at 18 a second, no channel moves in a frame a tenth of what it does with both off.
+- **A `VoiceNode` has both off, and a mixer's sound both on,** at 2 and 1 (§ `audio::sound::Sound`): the lower tier
+  starts as Web Audio's, and the upper as a game expects. The footstep above, by a mixer's defaults, is 0.2 dB louder in
+  the right ear than in the left.
+- **What it costs:** a voice's two places more in the pool, its eighth chunk, 244 bytes, and its width,
+  worked with its bearing, once a quantum at rest: `examples/sfx`'s scene 60,965,164 instructions a second of audio,
+  where it was 60,826,832, counted in a container on aarch64 Linux on the pin.
 
 ### Tested
 
@@ -3090,9 +3128,32 @@ of its make and calls, green on their first run, and the sharpenings the mutatio
 - `voice-node`: its options arrive, a buffer source's, a gain's and a panner's, Web Audio's defaults when not set, and
   its setters refuse as the panner's;
 - `voice-node`: a make refuses a loop point, a playback rate, a detune, a level or a blend not finite, the panner's
-  settings out of range, HRTF, and a pool short of seven chunks, changing nothing, and a pool of seven chunks takes it;
-- `voice-node`: a make needs room in the backlog for its make, its seven chunks and each value it sets;
+  settings out of range, HRTF, and a pool short of eight chunks, changing nothing, and a pool of eight chunks takes it;
+- `voice-node`: a make needs room in the backlog for its make, its eight chunks and each value it sets;
 - `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit.
+
+`tests/src/near_tests.kama`, the `near` cases, 11 of them, each render held to a reference the test works in float64 from
+the rule above, on the spec's own bearing and panning, within 10^−6. Eight were seen red against a voice whose spreads
+were kept and changed nothing; the three green there, the bits past a `nearSpread`, the make's room and a sound's
+refusals, were proved by mutation (§ Proved by mutation, How near and height narrow a voice):
+- by nearness alone, sources from 0 to 3 refDistances off on either side keep 0, a quarter, a half, three quarters and
+  all of their bearing, and one half a reach off by a `nearSpread` of 3 and a `refDistance` of 0.5 a half;
+- by height alone, a source 45° up or down keeps a half, and three quarters by a `heightSpread` of 0.5; one straight
+  above and one straight below are in the middle; one at the ears' height keeps all;
+- 256 places at random, around listeners turned and tilted at random, by spreads at random, a fifth of each 0, mono and
+  then stereo;
+- past two refDistances and level with the ears, a voice of 2 and 1 renders as one of 0 and 0, to the bit; and with a
+  `refDistance` of 0 a `nearSpread` of 1,000 narrows nothing;
+- the pass above, each frame checked as due, going from the left to the right;
+- half blended from unpanned, the placed half alone is narrowed, still and at every frame of a move;
+- a voice's spreads are 0 by default or its options', read back exactly from any copy; a set lands on the voice playing
+  at the next update; and below 0, infinite and NaN, and for `heightSpread` above 1, are `Range` at the setters and at a
+  make, changing nothing;
+- a make sends each spread that is not 0: with both, eleven commands, refused whole with room for ten;
+- on a mixer of one voice node, a footstep 0.2 to the listener's right and 1.6 below, played four times over: by the
+  defaults within 1 dB in each ear; with both off, in the right ear alone; by nearness alone 16.3 dB to the right; and by
+  the defaults again as at first, so a voice node keeps nothing of the plays between;
+- a sound's spreads out of range are `Range` at its make.
 
 ## The upper tier: `audio::sound`
 
@@ -3141,9 +3202,9 @@ public API alone (decision 2), so a program could build it itself.
   frees none, the graph's order is never searched for one, and no play is refused for a row, a connection or a
   parameter of the context's. What they take of the context, which its options must declare beside the program's own:
   - a node row and a connection each, and the master's two: 82 rows and 82 connections at the defaults;
-  - seven chunks of the parameter pool each, fourteen parameters: 1,120 of the default 1,280 at the defaults;
-  - nine commands each at the make, its make's eight and its connection, the master's four, its two nodes' makes and
-    their connects, and the one its chain holds back, all of which must fit the backlog: 725 at the defaults, of the
+  - eight chunks of the parameter pool each, sixteen parameters: 1,280 of the default 1,440 at the defaults;
+  - ten commands each at the make, its make's nine and its connection, the master's four, its two nodes' makes and
+    their connects, and the one its chain holds back, all of which must fit the backlog: 805 at the defaults, of the
     default 4,096. A ring smaller than that hands them over across more than
     one update, and a play waits behind them.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it renders at once, real,
@@ -3202,7 +3263,7 @@ public API alone (decision 2), so a program could build it itself.
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
   `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
-  `maxDistance()`, `rolloffFactor()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
+  `maxDistance()`, `rolloffFactor()`, `nearSpread()`, `heightSpread()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
   them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
@@ -3221,6 +3282,9 @@ public API alone (decision 2), so a program could build it itself.
     default, as FMOD's, Unreal's, Unity's and Wwise's sounds are unplaced until made 3D; and its panner's distance
     settings, Web Audio's names and defaults (§ `audio::PannerNode`): `distanceModel`, `DistanceModelType::Inverse`,
     and `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1, each a `float64`;
+  - `nearSpread`, 2 by default, and `heightSpread`, 1 by default, how a play heard at a place narrows toward the middle
+    near the listener and above or below it (§ A voice in one node, How near and height narrow it; decision 134), each a
+    `float64`, and 0 for a sound panned by its bearing alone, as Web Audio's;
   - `loop`, `loopStart` and `loopEnd`, `AudioBufferSourceNode`'s names and defaults (decision 126): whether each play
     loops, false by default, and the seconds into its buffer its loop goes back to and ends at, each a `float64` from 0
     by default, a `loopEnd` of 0 the buffer's end. Each play's voice node is set to them where they differ from what it
@@ -3234,8 +3298,8 @@ public API alone (decision 2), so a program could build it itself.
   - a weight, the gain, the fade, the cooldown, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
     to 256, or a voice limit below 0, is `Range`; so is a random volume whose loudest play, the gain times
     10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
-    `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, placed or not, and a
-    `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
+    `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, a `nearSpread` below 0 or
+    not finite, and a `heightSpread` outside 0 to 1, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
@@ -3304,8 +3368,8 @@ public API alone (decision 2), so a program could build it itself.
   `PickRule`, `VirtualReturn` and the lower tier's `DistanceModelType`. `voiceLimit` crosses as an `int64`, as kama
   gives an `isize` no wire form.
 - **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
-  `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`, `loop`,
-  `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
+  `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`,
+  `nearSpread`, `heightSpread`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
   `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label`, `to` and
   `bend`. A record read from `{}` holds the defaults and writes them all.
 - **A bus's definition is a record too, `BusRecord`:** `BusOptions`' `gain` and `smoothingTime`, under their names and
@@ -3371,8 +3435,8 @@ public API alone (decision 2), so a program could build it itself.
   - its buffer, always, which sends nothing until its start;
   - its level, its pitch and its 2D-to-3D level, 1 placed and 0 unplaced (decision 118), a command each where it
     differs;
-  - placed, its sound's distance model, `refDistance`, `maxDistance` and `rolloffFactor`, a command each where it
-    differs, and its place, three commands, each coordinate a change from now with no glide (decision 108), which
+  - placed, its sound's distance model, `refDistance`, `maxDistance`, `rolloffFactor`, `nearSpread` and
+    `heightSpread`, a command each where it differs, and its place, three commands, each coordinate a change from now with no glide (decision 108), which
     ends whatever the emitter of the node's last voice left it doing.
 
   So the same sound played again on a node costs its start alone: three commands once its buffer's last playback was
@@ -4672,12 +4736,12 @@ bit where it had been held within a rounding, were then seen red against the poo
 in the render's order (§ The render's order): "held 1.0000001 at frame 384 where 1 was due", and the random case's
 frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 - a default mixer, of 64 voices and 16 voice nodes more, holds 82 rows, and its first update reads 82 rows, 82
-  connections and 1,120 parameters of the pool held at most; forty plays later, twenty unplaced into the master and
+  connections and 1,280 parameters of the pool held at most; forty plays later, twenty unplaced into the master and
   twenty placed into a bus, each started on time and ended, it holds those and the bus's two rows and two connections alone, the
   audio side has run no whole search of its order since the bus was made, and a node beside them is `TooManyNodes`;
 - a `fadeCapacity` below 0 is `NotSupported`; a context a chunk of parameters short of its voice nodes' is
   `TooManyParameters`, a row short `TooManyNodes`, a connection short `TooManyConnections`, and with a backlog one
-  command short of its make's, nine a voice node, the master's four and the one its chain holds back, `TooManyCommands`, for a mixer of one voice
+  command short of its make's, ten a voice node, the master's four and the one its chain holds back, `TooManyCommands`, for a mixer of one voice
   node and for one of five, each made in a context of exactly its own and each handing the context back with nothing
   of the mixer's left in it; 2^31 − 1 voices and one voice node more is `OutOfMemory` with nothing drawn;
 - a mixer of one voice node, in a context of its master's, a bus's and that node's rows alone, plays a placed sound
@@ -6465,9 +6529,9 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   - first, the steal rule on its crafted plays;
   - each play reported started on its cue's frame;
   - each shot held to the steal rule, and the first two shots stolen by the fourth and the fifth, and no other play;
-  - the render heard, its loudest sample above 0.05 and at most 1 (0.58443344), so a silent or clipped render cannot be
+  - the render heard, its loudest sample above 0.05 and at most 1 (0.5927302), so a silent or clipped render cannot be
     written as its golden;
-  - the render to its golden, `288460cf…5d8a`, on all four legs;
+  - the render to its golden, `7852ac8b…0e0a`, on all four legs;
   - each of its six uses heard (`usesHeard`): the scene is rendered without it, and the two are the same to the bit up
     to the landing of the first cue it changes and apart before the next one lands, and the scene is louder for it, or
     quieter, by 0.1 dB or more over the cue where it is heard clearest. The key's 2.09 dB quieter over cue 6, a step

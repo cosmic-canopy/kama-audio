@@ -850,7 +850,8 @@ unsafe fn string channelBytes() {
 // padding after the index's shift (decision 129). The count of the compressors whose kernel the last quantum ran took
 // 8 more, a count the tests read (decision 131), and the count of the meters whose ballistics it ran 8 more (decision
 // 132). The count of the rows given back, by which a mixer learns that a node its curves set may be gone, took 8 more
-// (decision 133). So at the defaults it draws 2,930,636 bytes (2,860,128 on wasm32), the table SPEC.md keeps, and
+// (decision 133). The pool's default grew by 160 parameters, 19,520
+// bytes, with a voice's eighth chunk (decision 134). So at the defaults it draws 2,950,172 bytes (2,879,656 on wasm32), the table SPEC.md keeps, and
 // nothing grows with two capacities at once but the channels with the node rows.
 unsafe fn string defaultsAddUp() {
     OfflineAudioContextOptions d = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
@@ -879,7 +880,7 @@ unsafe fn string defaultsAddUp() {
         int64 off = defaults - rows - rest;
         return "the defaults drew ${defaults} bytes, ${off} more than their rows and the rest";
     }
-    int64 due = pointer == 8 ? 2930652 : 2860136;
+    int64 due = pointer == 8 ? 2950172 : 2879656;
     return defaults == due ? "" : "the defaults drew ${defaults} bytes where ${due} were due";
 }
 
@@ -909,6 +910,6 @@ fn void nodesTests(ref Tally t) {
               why: chunkBytes());
     t.verdict(name: "capacities: a channel more takes 512 bytes in every node slot, the destination's among them",
               why: channelBytes());
-    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,156 bytes besides (7,272 on wasm32), 2,930,652 at the defaults (2,860,136)",
+    t.verdict(name: "capacities: a context draws each row's cost times its capacity, its buffers' index and 8,156 bytes besides (7,272 on wasm32), 2,950,172 at the defaults (2,879,656)",
               why: defaultsAddUp());
 }

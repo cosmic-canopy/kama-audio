@@ -164,6 +164,13 @@
           "context": 2930140,
           "buffer": 384216,
           "why": "A buffer's shared block holds its samples as a context's slots or as a program's own array, for AudioBuffer.fromSamples (0.2.0), 16 bytes more a buffer natively and 8 on wasm32"
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2949660,
+          "buffer": 384216,
+          "why": "near sounds (AUD-60, decision 134): the default parameterCapacity is 1,440, where it was 1,280, 160 parameters of 122 B: a voice takes eight chunks of the pool for its two spreads, so a default mixer's 80 voice nodes take 1,280, and a program's own nodes keep the 160 they had."
         }
       ]
     },
@@ -323,6 +330,13 @@
           "context": 2859624,
           "buffer": 384132,
           "why": "A buffer's shared block holds its samples as a context's slots or as a program's own array, for AudioBuffer.fromSamples (0.2.0), 16 bytes more a buffer natively and 8 on wasm32"
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2879144,
+          "buffer": 384132,
+          "why": "near sounds (AUD-60, decision 134): the default parameterCapacity is 1,440, where it was 1,280, 160 parameters of 122 B: a voice takes eight chunks of the pool for its two spreads, so a default mixer's 80 voice nodes take 1,280, and a program's own nodes keep the 160 they had."
         }
       ]
     }

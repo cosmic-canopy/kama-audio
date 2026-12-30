@@ -2,7 +2,7 @@
 // panned in one pass into its one output, where Web Audio takes a buffer source into a gain into a panner.
 //
 // - **Made like every node** (decisions 4, 34, 35 and 105): `VoiceNode.make(context:, options:)` takes a row, and from
-//   the context's pool seven chunks, its parameters past its own two, with `VoiceOptions`' values: a buffer source's,
+//   the context's pool eight chunks, its parameters past its own two, with `VoiceOptions`' values: a buffer source's,
 //   its level and its blend, and a panner's, Web Audio's defaults when not set.
 // - **Its playback is a buffer source's,** whole (decisions 46, 49, 50, 107, 111, 113 and 115): its buffer, set with
 //   `setBuffer(buffer:)` whenever it is not playing; its loop; `playbackRate` and `detune`, k-rate; a start, a stop, a
@@ -11,13 +11,17 @@
 // - **Its level is `gain()`,** a gain node's `gain`: a-rate, 1 by default, unbounded.
 // - **Its place is a panner's** (decisions 105 and 106): its position and orientation, six a-rate parameters, and its
 //   five attributes, each with the panner's refusals, written once in `audio::graph`'s placing.
+// - **Placed, it may narrow toward the middle** (decision 134), past Web Audio's: by `nearSpread()`, its nearness, from
+//   none at that many `refDistance`s from the listener to the middle at it, and by `heightSpread()`, as much of the
+//   square of its elevation's sine, so all of it one straight above or below is in the middle. Both are 0 by default, off,
+//   and its distance's gain is unchanged by either.
 // - **`spatialBlend()` blends it from unpanned to placed** (decision 118): a-rate, 0 by default, its nominal range
 //   [0, 1], to which the render clamps it. At 0 the voice is heard as a buffer source into a gain, its channels as its
 //   buffer's, and its place and distance unheard; at 1 as that gain into a panner, stereo; and between, each output
 //   channel the two in gain, `(1 - blend)` times the unpanned, mixed up to the voice's channels by the speaker rules,
 //   plus `blend` times the placed, worked in float64 and rounded once.
-// - **Its render is held sample for sample** to the buffer source into the gain at 0, and into the gain into the panner
-//   at 1, every frame and every channel, the same float32 steps in the same order.
+// - **Its render is held sample for sample** to the buffer source into the gain at a blend of 0, and into the gain into
+//   the panner at 1 with no spread, every frame and every channel, the same float32 steps in the same order.
 // - **A voice has no input and one output.**
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
@@ -26,7 +30,9 @@ import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink,
          audio::graph::placeRefusal, audio::graph::placeAssigns, audio::graph::assignPlace, audio::graph::panningModelOf,
          audio::graph::setPanningModelOf, audio::graph::distanceModelOf, audio::graph::setDistanceModelOf,
          audio::graph::refDistanceOf, audio::graph::setRefDistanceOf, audio::graph::maxDistanceOf,
-         audio::graph::setMaxDistanceOf, audio::graph::rolloffFactorOf, audio::graph::setRolloffFactorOf, AudioNode,
+         audio::graph::setMaxDistanceOf, audio::graph::rolloffFactorOf, audio::graph::setRolloffFactorOf,
+         audio::graph::NEAR_SPREAD, audio::graph::HEIGHT_SPREAD, audio::graph::spreadsInRange, audio::graph::nearSpreadOf,
+         audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, AudioNode,
          BaseAudioContext, AudioError, AudioParam, AudioBuffer, AudioBufferSourceOptions, PannerOptions, PanningModelType,
          DistanceModelType };
 
@@ -35,19 +41,23 @@ export { VoiceNode, VoiceOptions };
 // Where the voice's panner parameters begin, as a panner's attributes' calls take it.
 comptime int32 PLACE = cast<int32>(VOICE_PLACE);
 
-// A voice's options: a buffer source's, but its buffer, which a value cannot hold; its level; its blend; and a
-// panner's.
+// A voice's options: a buffer source's, but its buffer, which a value cannot hold; its level; its blend; a panner's;
+// and its two spreads, off by default.
 type value VoiceOptions {
     public AudioBufferSourceOptions source = AudioBufferSourceOptions.make();
     public float32 gain = 1;
     public float32 spatialBlend = 0;
     public PannerOptions panner = PannerOptions.make();
+    public float64 nearSpread = 0;
+    public float64 heightSpread = 0;
 
     public ctor make() {
         this.source = AudioBufferSourceOptions.make();
         this.gain = 1;
         this.spatialBlend = 0;
         this.panner = PannerOptions.make();
+        this.nearSpread = 0;
+        this.heightSpread = 0;
     }
 }
 
@@ -56,14 +66,15 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
 
     private ctor adopt(NodeHold hold) { this.hold = give hold; }
 
-    // A voice in `context`, its make sent with its playback's values, then each of its level's, its blend's and its
-    // panner's that is not its default. `Range` for a loop point, a playback rate, a detune, a level or a blend not
-    // finite (Web Audio's IDL's `TypeError`) or a panner's value out of its range, then
+    // A voice in `context`, its make sent with its playback's values, then each of its level's, its blend's, its panner's
+    // and its spreads' that is not its default. `Range` for a loop point, a playback rate, a detune, a level or a blend not
+    // finite (Web Audio's IDL's `TypeError`) or a spread or a panner's value out of its range, then
     // `NotSupported` for "HRTF", before anything is taken; then the make's own (`NodeHold.take`), `TooManyParameters`
-    // among them when the pool has fewer than its seven chunks free; and a refusal changes nothing.
+    // among them when the pool has fewer than its eight chunks free; and a refusal changes nothing.
     public ctor Result<VoiceNode, AudioError> make(BaseAudioContext context, VoiceOptions options) {
         AudioBufferSourceOptions so = options.source;
-        if (!playbackFinite(options: so) || !finite(value: options.gain) || !finite(value: options.spatialBlend)) {
+        if (!playbackFinite(options: so) || !finite(value: options.gain) || !finite(value: options.spatialBlend)
+            || !spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread)) {
             return Result::Err(error: AudioError::Range);
         }
         Optional<AudioError> refused = placeRefusal(options: options.panner);
@@ -74,6 +85,8 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         isize more = placeAssigns(options: options.panner);
         if (options.gain != 1) { more = more + 1; }
         if (options.spatialBlend != 0) { more = more + 1; }
+        if (options.nearSpread != 0) { more = more + 1; }
+        if (options.heightSpread != 0) { more = more + 1; }
         Result<NodeHold, AudioError> taken =
             NodeHold.take(context: context, kind: NodeKind::Voice(playbackRate: so.playbackRate, detune: so.detune),
                           more: more);
@@ -90,6 +103,12 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
             Result<Unit, AudioError> a = h.assign(index: cast<int32>(VOICE_BLEND), value: cast<float64>(options.spatialBlend));
         }
         assignPlace(h: h, options: options.panner, first: PLACE);
+        if (options.nearSpread != 0) {
+            Result<Unit, AudioError> a = h.assign(index: PLACE + cast<int32>(NEAR_SPREAD), value: options.nearSpread);
+        }
+        if (options.heightSpread != 0) {
+            Result<Unit, AudioError> a = h.assign(index: PLACE + cast<int32>(HEIGHT_SPREAD), value: options.heightSpread);
+        }
         return Result::Ok(value: VoiceNode.adopt(hold: give h));
     }
 
@@ -213,6 +232,22 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> setRolloffFactor(float64 rolloffFactor) {
         return setRolloffFactorOf(h: this.hold, first: PLACE, rolloffFactor: rolloffFactor);
+    }
+
+    // How many `refDistance`s from the listener it begins to narrow toward the middle, which it reaches at the listener
+    // (decision 134): 0 by default, off, and `Range` below 0 or not finite.
+    public const fn float64 nearSpread() { return nearSpreadOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setNearSpread(float64 nearSpread) {
+        return setNearSpreadOf(h: this.hold, first: PLACE, nearSpread: nearSpread);
+    }
+
+    // How far its height narrows it toward the middle, times the square of its elevation's sine (decision 134): 0 by
+    // default, off, 1 the middle straight above or below, and `Range` outside them.
+    public const fn float64 heightSpread() { return heightSpreadOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setHeightSpread(float64 heightSpread) {
+        return setHeightSpreadOf(h: this.hold, first: PLACE, heightSpread: heightSpread);
     }
 
     // ---- its connections ---------------------------------------------------------------------------------------------

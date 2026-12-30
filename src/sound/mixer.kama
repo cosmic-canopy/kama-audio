@@ -244,7 +244,7 @@ fn float64 framesAt(float64 time, float64 rate) {
 }
 
 // What a voice node is set to for a play: its level, its pitch in cents, its sound's loop, whether it is heard from a
-// place and where, its sound's distance settings, and its bus's serial.
+// place and where, its sound's distance settings and spreads, and its bus's serial.
 type value Setting {
     public float32 level = 1;
     public float32 detune = 0;
@@ -259,6 +259,8 @@ type value Setting {
     public float64 refDistance = 1;
     public float64 maxDistance = 10000;
     public float64 rolloffFactor = 1;
+    public float64 nearSpread = 0;
+    public float64 heightSpread = 0;
     public int64 bus = 0;
 
     public ctor make() {}
@@ -284,6 +286,8 @@ type resource Seat {
     float64 refDistance = 1;
     float64 maxDistance = 10000;
     float64 rolloffFactor = 1;
+    float64 nearSpread = 0;        // its spreads as last set, off as a voice node's make leaves them
+    float64 heightSpread = 0;
 
     // `node`, as its make left it, wired into `into`.
     public ctor of(VoiceNode node, Optional<GainNode> into) {
@@ -353,7 +357,7 @@ type resource Seat {
     // Sets it to a play (decisions 118, 119 and 126): `buffer`, and of `ask` its level, its pitch, its loop and its
     // 2D-to-3D level, 1 placed and 0 not, each set where it differs from what the node was last set to, a loop kept on
     // the program's side until the start sends it; and placed, its distance
-    // settings where they differ, and its place, each coordinate a change from now with no glide (decision 108), which
+    // settings and its spreads where they differ, and its place, each coordinate a change from now with no glide (decision 108), which
     // cuts whatever its last voice's emitter left it doing, so the voice is heard there from its first frame. With a
     // `fadeIn` above 0, a voice coming back (decision 126), its level is set to 0 and ramped from now to its own over
     // `fadeIn` seconds, landing with its start. The graph's refusal, with no room for a command or an event: what was
@@ -412,6 +416,14 @@ type resource Seat {
         if (why.isNone() && ask.rolloffFactor != this.rolloffFactor) {
             why = failed(r: this.node.setRolloffFactor(rolloffFactor: ask.rolloffFactor));
             if (why.isNone()) { this.rolloffFactor = ask.rolloffFactor; }
+        }
+        if (why.isNone() && ask.nearSpread != this.nearSpread) {
+            why = failed(r: this.node.setNearSpread(nearSpread: ask.nearSpread));
+            if (why.isNone()) { this.nearSpread = ask.nearSpread; }
+        }
+        if (why.isNone() && ask.heightSpread != this.heightSpread) {
+            why = failed(r: this.node.setHeightSpread(heightSpread: ask.heightSpread));
+            if (why.isNone()) { this.heightSpread = ask.heightSpread; }
         }
         if (why.isNone()) {
             AudioParam px = this.node.positionX();
@@ -523,6 +535,8 @@ type resource VoiceRow {
         set.refDistance = sound.refDistance();
         set.maxDistance = sound.maxDistance();
         set.rolloffFactor = sound.rolloffFactor();
+        set.nearSpread = sound.nearSpread();
+        set.heightSpread = sound.heightSpread();
         set.bus = bus.serialFor(key: MixerKey.mint());
         this.ask = set;
         this.rate = cast<float64>(buffer.sampleRate());

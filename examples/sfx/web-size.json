@@ -663,6 +663,18 @@
           },
           "code": 258712,
           "why": "an error of its own for a page handed no worklet instance, NoWorkletInstance, whose message names what to build (AUD-58)"
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182472,
+            "sfx.js": 13959,
+            "sfx-worklet.js": 62812
+          },
+          "code": 259243,
+          "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes. A sound's two options and its record's two fields besides."
         }
       ]
     },
@@ -1273,6 +1285,17 @@
           },
           "code": 197125,
           "why": "an error of its own for a page handed no worklet instance, NoWorkletInstance, whose message names what to build (AUD-58)"
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 183632,
+            "sfx.js": 14036
+          },
+          "code": 197668,
+          "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes. A sound's two options and its record's two fields besides."
         }
       ]
     }

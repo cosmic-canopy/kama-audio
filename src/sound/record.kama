@@ -215,6 +215,8 @@ type resource SoundRecord {
     @field(default) float64 refDistance = 1;
     @field(default) float64 maxDistance = 10000;
     @field(default) float64 rolloffFactor = 1;
+    @field(default) float64 nearSpread = 2;
+    @field(default) float64 heightSpread = 1;
     @field(default) bool loop = false;
     @field(default) float64 loopStart = 0;
     @field(default) float64 loopEnd = 0;
@@ -243,6 +245,8 @@ type resource SoundRecord {
         this.refDistance = options.refDistance;
         this.maxDistance = options.maxDistance;
         this.rolloffFactor = options.rolloffFactor;
+        this.nearSpread = options.nearSpread;
+        this.heightSpread = options.heightSpread;
         this.loop = options.loop;
         this.loopStart = options.loopStart;
         this.loopEnd = options.loopEnd;
@@ -283,6 +287,8 @@ type resource SoundRecord {
         o.refDistance = this.refDistance;
         o.maxDistance = this.maxDistance;
         o.rolloffFactor = this.rolloffFactor;
+        o.nearSpread = this.nearSpread;
+        o.heightSpread = this.heightSpread;
         o.loop = this.loop;
         o.loopStart = this.loopStart;
         o.loopEnd = this.loopEnd;

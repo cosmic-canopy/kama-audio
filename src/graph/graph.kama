@@ -32,7 +32,7 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, RowBuffer, HeldBuffer, Looping,
          SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
-         LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
+         NEAR_SPREAD, HEIGHT_SPREAD, PLACE_PARAMETERS, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
 // source's and a voice's `playbackRate` and `detune`, a stereo panner's `pan`, and a compressor's `makeupGain` at its
@@ -93,7 +93,7 @@ type enum NodeKind {
     }
 
     // How many parameters the node has (a gain's `gain` and its change, decision 133, a constant's `offset`, a buffer
-    // source's `playbackRate` and `detune`, a panner's six and its five attributes, decision 106, a voice's fifteen,
+    // source's `playbackRate` and `detune`, a panner's six and its five attributes, decision 106, a voice's seventeen,
     // `VOICE_PARAMETERS`, a stereo panner's `pan`, and a meter's four attributes and its readings, two a channel it
     // carries, `meterParameters`), and parameter `index`'s value at its make: 1 for both of a gain's, the options'
     // values for the sources and a stereo panner, and a panner's defaults.
@@ -187,6 +187,12 @@ comptime int64 REF_DISTANCE = 8;
 comptime int64 MAX_DISTANCE = 9;
 comptime int64 ROLLOFF_FACTOR = 10;
 
+// A voice's two past a panner's eleven (decision 134), each an attribute at its index from where its place begins, and
+// off at 0: how far it narrows by nearness, `nearSpread`, and by height, `heightSpread`; and how many it is placed by.
+comptime int64 NEAR_SPREAD = 11;
+comptime int64 HEIGHT_SPREAD = 12;
+comptime int64 PLACE_PARAMETERS = 13;
+
 @noheap fn float32 pannerInitial(int64 index) {
     if (index == 3) { return 1; }               // orientationX
     if (index == DISTANCE_MODEL) { return 1; }  // inverse
@@ -198,8 +204,9 @@ comptime int64 ROLLOFF_FACTOR = 10;
 
 // A voice's parameters (decisions 118 and 119): a buffer source's `playbackRate` and `detune`, 0 and 1, in its own row,
 // where the render reads a buffer source's; its level, `gain`, 2; its `spatialBlend`, 3, from 0 heard unpanned to 1
-// placed; then a panner's eleven from `VOICE_PLACE`, each at its index there, so a panner's law reads them as its own.
-comptime int64 VOICE_PARAMETERS = 15;
+// placed; then a panner's eleven from `VOICE_PLACE`, each at its index there, so a panner's law reads them as its own,
+// and its two spreads after them.
+comptime int64 VOICE_PARAMETERS = 17;
 comptime int64 VOICE_GAIN = 2;
 comptime int64 VOICE_BLEND = 3;
 comptime int64 VOICE_PLACE = 4;

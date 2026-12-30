@@ -77,7 +77,9 @@ mixer's update cost what they change at any capacity declared (AUD-53, 2026-12-2
 index of its samples' address (decision 123), the lifetime walk runs only for a released node and over the released
 nodes, and an update visits only the voices and voice nodes with work. Its steps 3 to 6 are built since: virtual voices,
 a cooldown and sounds as data, the lower tier's effects, and the mix, its sends, keys, snapshots and game parameters
-(decisions 126 to 133, 2026-12-22 to 28), which sfx's scene uses. AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
+(decisions 126 to 133, 2026-12-22 to 28), which sfx's scene uses. Its step 7, the rest of spatial sound, was laid out
+in eight parts on 2026-12-30 (decision 134), and its first is built: a placed sound narrowed near the listener and above
+or below it. AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
 kyoten's pin again since 2026-12-28,** 0.9.1232, KAMA_GAPS.md's KAUD-22 worked around. 0.1.0 is on the registry (AUD-39,
 2026-12-28); 0.2.0 is on `main`, not published, with what kyoten's audio module asked for (AUD-56, `decodeSamples` and
 `BusRecord`). **That module plays through the package since 2026-12-28** (kyoten's KYR-15), so an API it uses moves with a
@@ -9016,6 +9018,23 @@ Those questions stay in kyoten's `audio.md`.
      - **The bench comes next,** a small first form: a page with the listener seen from above, a few sources dragged as they
        sound, and these two settings. Each later part of step 7 adds its own, so a default taken from a peer or a formula
        is heard before goldens are built on it. Turned down: at the step's end, and later than it.
+     - **Built 2026-12-30, the first of the two** (SPEC.md § A voice in one node, How near and height narrow it):
+       - *the names* are `nearSpread`, in `refDistance`s, 2 for a sound, and `heightSpread`, 0 to 1, 1 for a sound: what
+         each narrows by, 0 off. They are a `VoiceNode`'s, a `SoundOptions`' and a `SoundRecord`'s, open to the owner;
+       - *how the two meet:* what each leaves of the bearing is multiplied, so neither hides the other. No peer read says
+         how it combines them;
+       - *where they are kept:* in the pool, as a panner's attributes, so a voice takes eight chunks, where it took seven,
+         and one place of them is spare. A default mixer's 80 voice nodes then fill the 1,280 the pool had by default, so
+         the default is 1,440, which leaves a program's own nodes the 160 they had, for 19,520 B. Turned down: the two kept
+         outside the pool, in fields every node row would carry, 8 B for each of the 1,024 whether it is a voice or not
+         and a command of their own; and an attribute kept in half a place. Steps 7d to 7f add to a voice again, and
+         measure this again;
+       - *what it costs:* sfx's scene 60,965,164 instructions a second of audio, where it was 60,826,832, 0.2 % more, in a
+         container on aarch64; the loop, with no voice, the same to the instruction. A placed voice works out its width
+         with its bearing, once a quantum at rest;
+       - *sfx's golden* is recorded again, for its last step: the others are played 2 m or more from the listener, past
+         the nearness's reach, and level with it, and that one is 1.47 m off once the listener has moved. With both
+         spreads at 0 the scene renders its golden of before, to the bit.
 
 ## Where the truth is
 

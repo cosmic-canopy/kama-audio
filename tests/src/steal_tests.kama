@@ -486,10 +486,10 @@ unsafe fn string limitKept() {
     };
 }
 
-// What a play answers with `room` commands left in a backlog of 32, a voice of 200 playing: in a mixer of `voices`
+// What a play answers with `room` commands left in a backlog of 36, a voice of 200 playing: in a mixer of `voices`
 // voices, "taken"; otherwise the error, and whether the voice plays on ("TooManyCommands, playing").
 unsafe fn string playWithRoom(isize voices, isize room) {
-    Optional<Mixer<OfflineAudioContext>> rm = voicedWith(voices: voices, backlog: 32, length: 4096);
+    Optional<Mixer<OfflineAudioContext>> rm = voicedWith(voices: voices, backlog: 36, length: 4096);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     Result<RenderRequest, AudioError> started = m.context().startRendering();
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };

@@ -72,10 +72,13 @@ fn Optional<Mixer<OfflineAudioContext>> placedMixer(OfflineAudioContextOptions o
     return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
 }
 
-// A placed sound's options, Web Audio's distance settings.
+// A placed sound's options, Web Audio's distance settings and no spread, so a `PannerNode` made by hand is heard as it is
+// (decision 134).
 fn SoundOptions placedOptions() {
     SoundOptions o = SoundOptions.make();
     o.placed = true;
+    o.nearSpread = 0;
+    o.heightSpread = 0;
     return o;
 }
 

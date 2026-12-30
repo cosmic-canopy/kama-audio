@@ -382,9 +382,10 @@ kyoten's fps example (KYR-65).
      transmission, Doppler, Head-relative sounds, Listener. The 2D-to-3D blend is step 2's (decision 118).
      Laid out on 2026-12-30 (decision 134; RESEARCH.md § 24.12), in eight parts, each test-first and proved by mutation;
      what is the owner's to choose is asked as each part comes:
-     - **7a. a near sound's width** (AUD-60): a voice's pan narrowed toward the middle by its nearness, from twice its
+     - **7a. a near sound's width:** a voice's pan narrowed toward the middle by its nearness, from twice its
        `refDistance`, and by its height, by the sine of its elevation squared, both on by default for a mixer's placed
-       sounds, `PannerNode` unchanged. FEATURES: Spread and size, its first rungs.
+       sounds, `PannerNode` unchanged. FEATURES: Spread and size, its first rungs. *Built 2026-12-30 (SPEC.md § A voice in
+       one node, How near and height narrow it).*
      - **7b. the listening bench** (AUD-61): `examples/bench`, a page with the listener from above and a few sources dragged
        as they sound, 7a's settings beside them and what each does read back, held by scripted drags on fake outputs. Each
        part after it adds its own setting.

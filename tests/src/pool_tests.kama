@@ -1,7 +1,7 @@
 // pool: the mixer's voice nodes, made once (AUD-30's second part, step 2's part 3b; AGENTS.audio.md decisions 119 and
 // 121).
 // - A mixer's make makes `voiceCapacity + fadeCapacity` voice nodes, each into the master: a row, a connection and
-//   fourteen parameters of the context's pool each, and nine commands, which wait in the backlog. A context short of
+//   sixteen parameters of the context's pool each, and ten commands, which wait in the backlog. A context short of
 //   any refuses the make as the graph does and is handed back, the rows of what was made for it free again.
 // - A play makes no node and sends nothing. The next update gives it a voice node at rest, sets the node to it and
 //   starts it: its buffer, and its level, its pitch, its 2D-to-3D level, its distance settings and its bus where each
@@ -36,8 +36,8 @@ import { Tally, named, takes, holds, fades, filledOf, readyIn, rowsHeldIn, backl
 
 export { poolTests, roomFor, roomOn, makeCommands, VOICE_PARAMETERS, MASTER_INPUT };
 
-// The parameters of the context's pool a voice node takes: its sixteen, past a node's own two.
-comptime isize VOICE_PARAMETERS = 14;
+// The parameters of the context's pool a voice node takes: its fifteen past a node's own two, in eight chunks of two.
+comptime isize VOICE_PARAMETERS = 16;
 
 // The room a mixer made with `mixer` takes of an offline context at its make, added to `o` (decisions 119, 121 and
 // 129): for each of its voice nodes, `voiceCapacity + fadeCapacity` of them, a row, a connection and its parameters of
@@ -55,10 +55,10 @@ fn void roomFor(ref OfflineAudioContextOptions o, MixerOptions mixer) {
 comptime isize MASTER_INPUT = 1;
 
 // The commands a mixer made with `mixer` sends at its make, which wait in the backlog until an update, and the room it
-// holds back after: nine a voice node, its row's, its seven chunks of parameters' and its connect's; the master's four,
+// holds back after: ten a voice node, its row's, its eight chunks of parameters' and its connect's; the master's four,
 // its two nodes' makes and their connects; and the one its chain holds back for its cut (decision 129) for as long as
 // the mixer lives.
-fn isize makeCommands(MixerOptions mixer) { return 5 + 9 * (mixer.voiceCapacity + mixer.fadeCapacity); }
+fn isize makeCommands(MixerOptions mixer) { return 5 + 10 * (mixer.voiceCapacity + mixer.fadeCapacity); }
 
 // The same of a real-time context.
 fn void roomOn(ref AudioContextOptions o, MixerOptions mixer) {
@@ -130,7 +130,8 @@ fn SoundOptions ranked(float32 gain, int32 priority) {
     return o;
 }
 
-// A placed sound's options with the distance settings given.
+// A placed sound's options with the distance settings given, and no spread, so a `PannerNode` made by hand is heard as it
+// is (decision 134).
 fn SoundOptions placedAs(DistanceModelType model, float64 refDistance, float64 maxDistance, float64 rolloffFactor) {
     SoundOptions o = SoundOptions.make();
     o.placed = true;
@@ -138,6 +139,8 @@ fn SoundOptions placedAs(DistanceModelType model, float64 refDistance, float64 m
     o.refDistance = refDistance;
     o.maxDistance = maxDistance;
     o.rolloffFactor = rolloffFactor;
+    o.nearSpread = 0;
+    o.heightSpread = 0;
     return o;
 }
 
@@ -279,7 +282,7 @@ unsafe fn Optional<AudioBuffer> pannedAlone(int64 frames, float32 value, PannerO
 
 // The mixer's make draws its voice nodes, and a play makes none (decisions 119, 121 and 129): a default mixer, of 64
 // voices and 16 voice nodes more, holds 82 rows, its master's input and level among them, and its first update reads 82
-// rows, 82 connections and 1,120 parameters of the pool held at most. Forty plays later, twenty unplaced into the master
+// rows, 82 connections and 1,280 parameters of the pool held at most. Forty plays later, twenty unplaced into the master
 // and twenty placed into a bus, each started on time and ended, it holds those and the bus's two rows and two
 // connections alone, the audio side has run no whole search of its order since the bus was made, and a node beside them
 // is `TooManyNodes`.
@@ -295,8 +298,8 @@ unsafe fn string makeDrawsThePool() {
     RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
     m.update();
     AudioEngineStats s = m.context().engineStats();
-    if (s.maximumNodes != 82 || s.maximumConnections != 82 || s.maximumParameters != 1120) {
-        return "after its make the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 82, 82 and 1120 were due";
+    if (s.maximumNodes != 82 || s.maximumConnections != 82 || s.maximumParameters != 1280) {
+        return "after its make the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 82, 82 and 1280 were due";
     }
     Bus master = m.master();
     Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: BusOptions.make());
@@ -328,8 +331,8 @@ unsafe fn string makeDrawsThePool() {
     rows = rowsHeldIn(context: m.context());
     if (rows != 84) { return "after forty plays the context held ${rows} rows, where 84 were due: the mixer's and the bus's"; }
     s = m.context().engineStats();
-    if (s.maximumNodes != 84 || s.maximumConnections != 84 || s.maximumParameters != 1120) {
-        return "after forty plays the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 84, 84 and 1120 were due";
+    if (s.maximumNodes != 84 || s.maximumConnections != 84 || s.maximumParameters != 1280) {
+        return "after forty plays the context had held ${s.maximumNodes} rows, ${s.maximumConnections} connections and ${s.maximumParameters} parameters, where 84, 84 and 1280 were due";
     }
     Optional<int64> after = searchedIn(context: m.context());
     int64 since = match (after) { case Some(value: n): n; case None: -1; };
@@ -380,7 +383,7 @@ fn string takenMake(OfflineAudioContextOptions options, MixerOptions mixer, cons
 // The make's refusals (decision 121), each handing the context back with nothing of the mixer's left in it: a
 // `fadeCapacity` below 0 is `NotSupported`; a context a chunk of parameters short of its voice nodes' is
 // `TooManyParameters`, a row short `TooManyNodes`, a connection short `TooManyConnections`, and with a backlog one
-// command short of its make's and what its master's chain holds back, nine a voice node, the master's four and that
+// command short of its make's and what its master's chain holds back, ten a voice node, the master's four and that
 // one (decision 129), `TooManyCommands`, for a mixer of one voice node
 // and for one of five; each made in a context of exactly its own. More voice nodes than a context can name, 2^31 − 1
 // voices and one more, is `OutOfMemory` with nothing drawn.
@@ -1300,7 +1303,7 @@ fn float32 coordinate(ref Rng dice) { return cast<float32>(dice.nextFloat() * 10
 
 // Three hundred and twenty updates of plays and stops at random on a mixer of three voices and three voice nodes more,
 // held to a graph of the lower tier made by hand in a second context, a voice node made for each play and never played
-// again: six sounds, unplaced and placed by each distance model, at levels and pitches drawn at each play, into the
+// again: six sounds, unplaced and placed by each distance model and its own spreads, at levels and pitches drawn at each play, into the
 // master and two buses, each play at a place drawn for it, and a stop now and then. The two renders are one, every
 // frame of both channels to the bit: a voice node played again carries nothing of the voice before, and takes its
 // place in the order as the node made for the play does, so each bus and the master sum their voices as the graph made
@@ -1351,6 +1354,8 @@ unsafe fn string heldToTheLowerTier() {
     InlineArray<float64>#(6) refDistance = [1, 1, 1, 2, 1.5, 1];
     InlineArray<float64>#(6) maxDistance = [10000, 10000, 10000, 20, 10000, 10000];
     InlineArray<float64>#(6) rolloff = [1, 1, 1, 0.5, 2, 1];
+    InlineArray<float64>#(6) nearSpread = [2, 2, 2, 0, 3.5, 2];
+    InlineArray<float64>#(6) heightSpread = [1, 1, 1, 0, 0.5, 1];
     InlineArray<isize>#(6) into = [0, 1, 2, 0, 1, 2];
     InlineArray<int64>#(6) frames = [150, 420, 900, 333, 640, 211];
     DynamicArray<AudioBuffer> buffers = DynamicArray::<AudioBuffer>.empty();
@@ -1368,6 +1373,8 @@ unsafe fn string heldToTheLowerTier() {
         so.refDistance = refDistance[k];
         so.maxDistance = maxDistance[k];
         so.rolloffFactor = rolloff[k];
+        so.nearSpread = nearSpread[k];
+        so.heightSpread = heightSpread[k];
         Result<Sound, AudioError> rs = soundOn(mixer: m, buffer: buffer, options: so);
         Sound s = match (give rs) { case Ok(value: q): give q; case Err(error: e): { string n = named(e: e); return "sound ${k} was ${n}"; } };
         if (into[k] == 1) { why = takes(r: s.setBus(bus: x), what: "sound ${k}'s bus"); }
@@ -1441,6 +1448,8 @@ unsafe fn string heldToTheLowerTier() {
                 vo.panner.refDistance = refDistance[which];
                 vo.panner.maxDistance = maxDistance[which];
                 vo.panner.rolloffFactor = rolloff[which];
+                vo.nearSpread = nearSpread[which];
+                vo.heightSpread = heightSpread[which];
             }
             Result<VoiceNode, AudioError> rn = VoiceNode.make(context: c, options: vo);
             VoiceNode node = match (give rn) { case Ok(value: n): give n; case Err(error: e): { string n = named(e: e); return "the voice node made by hand for play ${plays} was ${n}"; } };
@@ -1474,7 +1483,7 @@ unsafe fn string heldToTheLowerTier() {
 }
 
 unsafe fn void poolTests(ref Tally t) {
-    t.verdict(name: "pool: a mixer's make draws its voice nodes, a row, a connection and fourteen parameters each, and a play makes none and searches no order",
+    t.verdict(name: "pool: a mixer's make draws its voice nodes, a row, a connection and sixteen parameters each, and a play makes none and searches no order",
               why: makeDrawsThePool());
     t.verdict(name: "pool: a make with a fadeCapacity below 0, or in a context short of a row, a connection, a chunk of parameters or a command, is refused, the context handed back with nothing left in it",
               why: makeRefusals());

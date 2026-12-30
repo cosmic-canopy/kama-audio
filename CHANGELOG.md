@@ -7,6 +7,17 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A placed sound is heard in both ears near the listener and above or below it (AUD-60, decision 134, 2026-12-30). It was
+  panned by its bearing alone, so a footstep 20 cm to the right and 1.6 m below played in the right ear only.
+  - **Changed: every placed sound narrows by default,** toward the middle within two of its `refDistance`s, and by the
+    square of its elevation's sine. Its level by distance is as it was. `SoundOptions` and `SoundRecord` say how far, by
+    `nearSpread`, 2, and `heightSpread`, 1; 0 for each is the pan as it was.
+  - A `VoiceNode` has the two as well, 0 unless its options or `setNearSpread` and `setHeightSpread` say others.
+    `PannerNode` is Web Audio's, unchanged.
+  - A voice node takes eight chunks of its context's parameter pool, where it took seven, so a default mixer's take 1,280
+    parameters and `parameterCapacity` is 1,440 by default, where it was 1,280. A program that sets its own needs 2 more
+    a voice node.
+
 - A bus's definition as data, as a sound's is (2026-12-28): `BusRecord`, its level, its smoothing time, its meter and the
   name of the bus it goes into, read and written by any std backend, and `Bus.fromRecord(mixer:, record:, assets:)`, which
   makes it. A program's `SoundAssets` resolves its parent's name.

@@ -19,7 +19,8 @@ import { Tally, takes, timeOf, rendered, golden, idAt, refusedIn, downMixedIn, f
          audio::AudioListener, audio::AudioParam, std::collections::ConstView, std::math::cos, std::math::sin,
          std::math::acos, std::math::sqrt, std::math::pow };
 
-export { spatialTests, heldOf, sampleIn, holdsNear, waveOf, waveAt, rampThrough, rampedAt };
+export { spatialTests, heldOf, sampleIn, holdsNear, waveOf, waveAt, rampThrough, rampedAt, Vec, azimuthOf, panFrame,
+         distanceGainOf };
 
 // ---- the reference, from the spec's formulas in float64 ---------------------------------------------------------------
 

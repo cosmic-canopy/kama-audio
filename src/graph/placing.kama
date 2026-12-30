@@ -9,13 +9,15 @@
 //   the node's `Made`, which counted the room for them at its take.
 // - **An attribute's setter refuses as the make does,** then `TooManyCommands` with the backlog full, changing nothing;
 //   its getter answers the exact value set, which every copy of the node sees (decision 106).
+// - **A voice's two spreads** (decision 134) are attributes of the same kind past a panner's, which no `PannerNode` has:
+//   `nearSpread` finite and at least 0, and `heightSpread` from 0 to 1.
 
 import { audio::PannerOptions, audio::PanningModelType, audio::DistanceModelType, audio::AudioError, NodeHold,
-         PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, finite };
+         PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, NEAR_SPREAD, HEIGHT_SPREAD, finite };
 
 export { placeRefusal, placeAssigns, assignPlace, modelValue, panningModelOf, setPanningModelOf, distanceModelOf,
          setDistanceModelOf, refDistanceOf, setRefDistanceOf, maxDistanceOf, setMaxDistanceOf, rolloffFactorOf,
-         setRolloffFactorOf };
+         setRolloffFactorOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf };
 
 // A distance model's value as a parameter holds it (decision 106), and back.
 fn float64 modelValue(DistanceModelType model) {
@@ -138,4 +140,29 @@ fn float64 rolloffFactorOf(const ref NodeHold h, int32 first) {
 fn Result<Unit, AudioError> setRolloffFactorOf(ref NodeHold h, int32 first, float64 rolloffFactor) {
     if (!rolloffInRange(value: rolloffFactor)) { return Result::Err(error: AudioError::Range); }
     return h.assign(index: first + cast<int32>(ROLLOFF_FACTOR), value: rolloffFactor);
+}
+
+// Whether a voice's two spreads are each in range.
+fn bool nearInRange(float64 value) { return value >= 0 && value - value == 0; }
+
+fn bool heightInRange(float64 value) { return value >= 0 && value <= 1; }
+
+fn bool spreadsInRange(float64 nearSpread, float64 heightSpread) {
+    return nearInRange(value: nearSpread) && heightInRange(value: heightSpread);
+}
+
+// A voice's `nearSpread`, 0 by default: `Range` below 0 or not finite.
+fn float64 nearSpreadOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(NEAR_SPREAD)); }
+
+fn Result<Unit, AudioError> setNearSpreadOf(ref NodeHold h, int32 first, float64 nearSpread) {
+    if (!nearInRange(value: nearSpread)) { return Result::Err(error: AudioError::Range); }
+    return h.assign(index: first + cast<int32>(NEAR_SPREAD), value: nearSpread);
+}
+
+// A voice's `heightSpread`, 0 by default: `Range` outside 0 to 1.
+fn float64 heightSpreadOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(HEIGHT_SPREAD)); }
+
+fn Result<Unit, AudioError> setHeightSpreadOf(ref NodeHold h, int32 first, float64 heightSpread) {
+    if (!heightInRange(value: heightSpread)) { return Result::Err(error: AudioError::Range); }
+    return h.assign(index: first + cast<int32>(HEIGHT_SPREAD), value: heightSpread);
 }

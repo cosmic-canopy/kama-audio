@@ -13,7 +13,8 @@
 //   play picks among its variations, `PickRule`, at random by weight and never the last twice running by default;
 //   and where its voices come back once virtual, `VirtualReturn`, where they would be by default (decision 126);
 //   and a play's random pitch, in cents either way, and random volume, in dB either way, none by default (0); and
-//   whether it is placed, unplaced by default, with its panner's distance settings, Web Audio's and at its defaults.
+//   whether it is placed, unplaced by default, with its panner's distance settings, Web Audio's and at its defaults,
+//   and how far it narrows toward the middle near the listener and above or below it, both by default (decision 134).
 // - **A placed sound played at an emitter or a position is heard there** (decision 104), through a panner of its voice's
 //   own; played with no place, and an unplaced sound wherever it is played, is heard unplaced, as a play of no place is.
 // - **Its plays go to its bus** (decision 104): the master until `setBus(bus:)` names another of its mixer's, which every
@@ -27,12 +28,12 @@
 // - **A refusal changes nothing:** no variations, or weights all 0, is `NotSupported`; a weight, the gain or the fade
 //   below 0 or not finite, a priority outside 0 to 256, a voice limit below 0, a random pitch or volume below 0 or not
 //   finite, or a random volume whose loudest play, its gain at the top of the spread, passes a float32, or a distance
-//   setting a panner refuses, `Range`; every
+//   setting or a spread a voice node refuses, `Range`; every
 //   sound the mixer declared held, `TooManySounds`; and no room in the mixer's memory, `OutOfMemory`. A bus of another
 //   mixer set is `InvalidAccess`.
 
 import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::MeterNode, audio::MeterOptions,
-         audio::DistanceModelType, audio::mix::MixerState, audio::mix::SnapshotState,
+         audio::DistanceModelType, audio::graph::spreadsInRange, audio::mix::MixerState, audio::mix::SnapshotState,
          audio::mix::Curve, audio::mix::Curves, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Vantage, GameParameter, CurvePoint, audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
          std::collections::ConstView, std::collections::View, std::collections::FixedArray, std::memory::AllocError,
@@ -118,6 +119,8 @@ type value SoundOptions {
     public float64 refDistance = 1;       // the distance it is heard at its own level within, from 0
     public float64 maxDistance = 10000;   // past which it is no quieter, "linear"'s alone, above 0
     public float64 rolloffFactor = 1;     // how fast it falls off, from 0
+    public float64 nearSpread = 2;        // the refDistances off within which it narrows to the middle at the listener, 0 off (decision 134)
+    public float64 heightSpread = 1;      // how far its height narrows it, times its elevation's sine squared, 0 off to 1
     public bool loop = false;             // whether each play loops until it is stopped or stolen (decision 126)
     public float64 loopStart = 0;         // the seconds into its buffer a loop goes back to, Web Audio's
     public float64 loopEnd = 0;           // the seconds into its buffer a loop ends at, 0 for its end, Web Audio's
@@ -342,10 +345,11 @@ fn Optional<AudioError> refusalOf(float64 total, SoundOptions options) {
         if (!(options.loopStart - options.loopStart == 0) || !(options.loopEnd - options.loopEnd == 0)) {
             return Optional::Some(value: AudioError::Range);
         }
-        // A panner's own ranges (decision 106), so a placed voice's panner refuses none of them.
+        // A voice node's own ranges (decisions 106 and 134), so a placed voice's refuses none of them.
         if (!(options.refDistance >= 0 && options.refDistance - options.refDistance == 0)
             || !(options.maxDistance > 0 && options.maxDistance - options.maxDistance == 0)
-            || !(options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0)) {
+            || !(options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0)
+            || !spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread)) {
             return Optional::Some(value: AudioError::Range);
         }
     return Optional::None;
@@ -670,5 +674,15 @@ type resource Sound implements Copyable<This>(bare: give) {
     public const fn float64 rolloffFactor() {
         SoundOptions o = this.state.options();
         return o.rolloffFactor;
+    }
+
+    public const fn float64 nearSpread() {
+        SoundOptions o = this.state.options();
+        return o.nearSpread;
+    }
+
+    public const fn float64 heightSpread() {
+        SoundOptions o = this.state.options();
+        return o.heightSpread;
     }
 }

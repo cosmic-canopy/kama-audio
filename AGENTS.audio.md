@@ -9089,13 +9089,31 @@ Those questions stay in kyoten's `audio.md`.
        | a voice's place in the pool, with cones | 18 | 8 |
        | the default `parameterCapacity` | 1,600 | 800 |
        | a default context | 2,969,692 B | 2,872,092 B |
-       | a default mixer's 80 voice nodes, beside it | 0 | 80 blocks, 112 B each before the cones |
+       | a default mixer's 80 voice nodes, beside it | 0 | 80 blocks, 168 B each with the cones |
 
        The node's own block is built: a voice's and a panner's attributes are first in the state decision 128 gave a node,
        the program side's exact and the audio side's rounded, 8 B a side of the nodes that have it. It also ends the
        quantum end of the seven a voice had: sfx's scene is 60,596,225 instructions a second of audio where it was
        60,973,525, 0.6 % fewer, and the loop, with no voice, 1,236,900 where it was 1,234,650, 0.2 % more, in a container
        on aarch64. A filter's `type` and a meter's times stay in the pool, in places their chunks have spare.
+     - **The cones, 7d, built** as Web Audio's three on `PannerNode`, on a voice and on a sound, with four choices where the
+       spec or the peers leave one:
+       - *An emitter faces no way until it is told,* where Web Audio's panner faces 1, 0, 0. A sound given a cone whose
+         emitter nobody turned is then heard whole, by the spec's own rule for an orientation of 0, 0, 0, and not by a way
+         nobody chose; and so is one played at a bare position.
+       - *A voice's cone never steps:* its gain goes at most from 1 to 0 in 10 ms. Web Audio's steps, so a sprite turned
+         about in one frame, a cone set as it plays, or a glide of its orientation through 0, 0, 0, which a half turn's is,
+         clicks. Turned down: gliding the orientation alone, which still steps where the listener or the setting does.
+         `PannerNode` is Web Audio's, and steps.
+       - *At the listener's own place the angle is 90°,* Chromium's, where the spec's normalizing is undefined.
+       - *FMOD's `Listener Orientation` is measured from −Z,* forward in Web Audio's right-handed space, where FMOD measures it
+         from +Z, forward in its left-handed one.
+       A voice's node is turned only where its sound has a cone, so one with none sends nothing more. Turned down: a cone
+       that cuts a voice's highs too, as Godot's does, off by default there, and Web Audio's, FMOD's and miniaudio's do not
+       (RESEARCH.md § 24.12); a level alone is what the three share.
+
+       What they cost a scene with none: sfx's 60,702,941 instructions a second of audio where it was 60,596,225, 0.2 % more,
+       and the loop's the same; 31,064 B of a default mixer, 48 of them each of its 512 voices'; and 2.4 KB of sfx's web code.
 
 ## Where the truth is
 

@@ -3,14 +3,18 @@
 //
 // - **`Sense`** is which of them one is, `None` for one the game sets.
 // - **`Vantage`** is the listener as its mixer was last told it, and a voice's place and velocity, the listener's own
-//   until it is given its own, so a voice played nowhere is at it and goes with it. The angles are the panner's own
-//   (`azimuthOf`), so a sound's curve by one and its pan never differ.
+//   until it is given its own, so a voice played nowhere is at it and goes with it, facing no way. The angles are
+//   the panner's own (`azimuthOf`, `coneAngle`), so a sound's curve by one and its pan or its cone never differ.
+// - **Which way each faces** (decision 135), FMOD's three: how far the listener is off the way the voice faces, 0 to 180
+//   degrees; how far round to the right of the listener's forward the voice faces, on the listener's plane, −180 to 180;
+//   and how far round to the right of −Z the listener faces, on the plane of X and Z. FMOD's third is from its +Z, forward
+//   in its left-handed space as −Z is here. One facing no way reads 0 for the first two.
 
-import { audio::graph::Vec3, audio::graph::distanceTo, audio::graph::azimuthOf, audio::graph::elevationOf, MOST_FLOAT };
+import { audio::graph::Vec3, audio::graph::distanceTo, audio::graph::azimuthOf, audio::graph::elevationOf, audio::graph::coneAngle, MOST_FLOAT };
 
 export { Sense, senses, Vantage };
 
-type enum Sense { None, Distance, Direction, Elevation, Speed, SpeedAbsolute; }
+type enum Sense { None, Distance, Direction, Elevation, Speed, SpeedAbsolute, ConeAngle, Orientation, ListenerOrientation; }
 
 // Whether `sense` is one its mixer works out itself.
 fn bool senses(Sense sense) {
@@ -21,6 +25,9 @@ fn bool senses(Sense sense) {
         case Elevation: true;
         case Speed: true;
         case SpeedAbsolute: true;
+        case ConeAngle: true;
+        case Orientation: true;
+        case ListenerOrientation: true;
     };
 }
 
@@ -29,6 +36,7 @@ fn float64 held(float64 length) { return length > cast<float64>(MOST_FLOAT) ? ca
 
 type value Vantage {
     Vec3 voice;
+    Vec3 voiceFaces;
     Vec3 voiceGoes;
     Vec3 ear;
     Vec3 earGoes;
@@ -43,6 +51,7 @@ type value Vantage {
         this.up = Vec3.of(x: cast<float64>(listener[6]), y: cast<float64>(listener[7]), z: cast<float64>(listener[8]));
         this.earGoes = Vec3.of(x: cast<float64>(listener[9]), y: cast<float64>(listener[10]), z: cast<float64>(listener[11]));
         this.voice = this.ear;
+        this.voiceFaces = Vec3.of(x: 0, y: 0, z: 0);
         this.voiceGoes = this.earGoes;
         this.moves = moves;
     }
@@ -51,6 +60,11 @@ type value Vantage {
     public fn void place(float32 x, float32 y, float32 z) {
         this.voice = Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z));
         this.go(x: 0, y: 0, z: 0);
+    }
+
+    // The voice faces `x`, `y`, `z`.
+    public fn void face(float32 x, float32 y, float32 z) {
+        this.voiceFaces = Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z));
     }
 
     // The voice goes at `x`, `y`, `z`.
@@ -67,6 +81,10 @@ type value Vantage {
             case Elevation: elevationOf(source: this.voice, listener: this.ear, forward: this.forward, up: this.up);
             case Speed: held(length: distanceTo(source: this.voiceGoes, listener: this.earGoes));
             case SpeedAbsolute: held(length: distanceTo(source: this.voiceGoes, listener: Vec3.of(x: 0, y: 0, z: 0)));
+            case ConeAngle: coneAngle(source: this.voice, faces: this.voiceFaces, listener: this.ear);
+            case Orientation: azimuthOf(source: this.voiceFaces, listener: Vec3.of(x: 0, y: 0, z: 0), forward: this.forward, up: this.up);
+            case ListenerOrientation: azimuthOf(source: this.forward, listener: Vec3.of(x: 0, y: 0, z: 0),
+                                                forward: Vec3.of(x: 0, y: 0, z: -1), up: Vec3.of(x: 0, y: 1, z: 0));
         };
     }
 }

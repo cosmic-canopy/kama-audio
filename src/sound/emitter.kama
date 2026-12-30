@@ -11,13 +11,17 @@
 //   `update()` moves each of its voices there, gliding over its smoothing time (decision 110): 10 ms by default, as a
 //   bus's level does (decision 109), so an emitter moved each frame never steps its voices' pan or distance. A
 //   smoothing time of 0 steps, for a jump; one set applies from its next move.
+// - **It faces a way, or none** (decision 135), Web Audio's `orientationX`, `orientationY` and `orientationZ`, 0, 0, 0,
+//   none, until set: `setOrientation(x:, y:, z:)`, a direction of any length, turns each of its voices at the mixer's next
+//   update, gliding as a move does. A sound with a cone (`SoundOptions.coneInnerAngle`) is heard by it, and so do the
+//   curves by `ParameterType::ConeAngle` and `Orientation` read it.
 // - **It has a velocity, the program's to set** (decision 133), `setVelocity(x:, y:, z:)` in the program's units a
 //   second, 0 until set: what a curve by its voices' speed reads (`audio::sound::ParameterType`). It moves nothing.
 // - **It may hold a game parameter's value of its own** (decision 133, `audio::sound::GameParameter`), which the curves
 //   of every voice playing at it read in place of the mixer's: `setParameter(parameter:, value:)`, an enemy's own
 //   speed. The first set is there at once and one after it moves there at the parameter's speeds;
 //   `clearParameter(parameter:)` has its voices read the mixer's again.
-// - **A refusal changes nothing:** a position or a velocity not finite, or a smoothing time below 0, not finite, or
+// - **A refusal changes nothing:** a position, an orientation or a velocity not finite, or a smoothing time below 0, not finite, or
 //   past what the graph counts in frames, `Range`; every emitter the mixer declared held, `TooManyEmitters`; and no
 //   room in the mixer's memory, `OutOfMemory`.
 
@@ -31,6 +35,9 @@ type value EmitterOptions {
     public float32 positionX = 0;
     public float32 positionY = 0;
     public float32 positionZ = 0;
+    public float32 orientationX = 0;       // which way it faces, 0, 0, 0 for no way (decision 135)
+    public float32 orientationY = 0;
+    public float32 orientationZ = 0;
     public float32 smoothingTime = 0.01;   // the seconds a move of its voices glides over, 0 a step (decision 110)
 
     public ctor make() {}
@@ -57,6 +64,12 @@ type resource EmitterState {
 
     public const fn float32 z() { return this.place.z(); }
 
+    public const fn float32 facesX() { return this.place.facesX(); }
+
+    public const fn float32 facesY() { return this.place.facesY(); }
+
+    public const fn float32 facesZ() { return this.place.facesZ(); }
+
     public const fn float32 goesX() { return this.place.goesX(); }
 
     public const fn float32 goesY() { return this.place.goesY(); }
@@ -72,6 +85,8 @@ type resource EmitterState {
     public fn Shared<EmitterPlace, AudioMemory> shared() { return copy this.place; }
 
     public fn void moveTo(float32 x, float32 y, float32 z) { this.place.moveTo(x: x, y: y, z: z); }
+
+    public fn void turnTo(float32 x, float32 y, float32 z) { this.place.turnTo(x: x, y: y, z: z); }
 
     public fn void goAt(float32 x, float32 y, float32 z) { this.place.goAt(x: x, y: y, z: z); }
 
@@ -98,13 +113,14 @@ type resource Emitter implements Copyable<This>(bare: give) {
 
     private ctor adopt(Shared<EmitterState, AudioMemory> state) { this.state = give state; }
 
-    // An emitter in `mixer` at `options`' position, its moves gliding over `options`' smoothing time. `Range` for a
-    // position not finite, or a smoothing time below 0, not finite or past what the graph counts in frames;
+    // An emitter in `mixer` at `options`' position, facing its orientation, its moves gliding over its smoothing time.
+    // `Range` for a position or an orientation not finite, or a smoothing time below 0, not finite or past what the graph counts in frames;
     // `TooManyEmitters` with every emitter the mixer declared held; `OutOfMemory` with no room in the mixer's memory for
     // its place or its state; and then nothing changes.
     public ctor Result<Emitter, AudioError> make(SoundMixer mixer, EmitterOptions options) {
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
         if (!finite(value: options.positionX) || !finite(value: options.positionY) || !finite(value: options.positionZ)
+            || !finite(value: options.orientationX) || !finite(value: options.orientationY) || !finite(value: options.orientationZ)
             || !countable(seconds: options.smoothingTime, rate: shared.sampleRate())) {
             return Result::Err(error: AudioError::Range);
         }
@@ -112,7 +128,8 @@ type resource Emitter implements Copyable<This>(bare: give) {
         AudioMemory memory = shared.memory();
         Optional<Shared<EmitterPlace, AudioMemory>> placed =
             try new(allocator: memory) EmitterPlace.make(x: options.positionX, y: options.positionY, z: options.positionZ,
-                                                         smoothingTime: options.smoothingTime, memory: memory);
+                                                         facesX: options.orientationX, facesY: options.orientationY,
+                                                         facesZ: options.orientationZ, smoothingTime: options.smoothingTime, memory: memory);
         Shared<EmitterPlace, AudioMemory> place = match (give placed) {
             case Some(value: p): give p;
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
@@ -140,6 +157,22 @@ type resource Emitter implements Copyable<This>(bare: give) {
     public fn Result<Unit, AudioError> setPosition(float32 x, float32 y, float32 z) {
         if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
         this.state.moveTo(x: x, y: y, z: z);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // Which way it was last set to face, Web Audio's `orientationX`, `orientationY` and `orientationZ`: 0, 0, 0 for no way.
+    public const fn float32 orientationX() { return this.state.facesX(); }
+
+    public const fn float32 orientationY() { return this.state.facesY(); }
+
+    public const fn float32 orientationZ() { return this.state.facesZ(); }
+
+    // Sets which way it faces, a direction of any length, 0, 0, 0 for no way, by which a sound with a cone is heard
+    // (decision 135): the mixer's next update turns each of its voices there, gliding over its smoothing time. `Range`
+    // for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setOrientation(float32 x, float32 y, float32 z) {
+        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
+        this.state.turnTo(x: x, y: y, z: z);
         return Result::Ok(value: Unit::Unit);
     }
 

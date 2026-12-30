@@ -27,11 +27,12 @@ import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::m
 export { GameParameter, GameParameterOptions, ParameterType, CurvePoint };
 
 // What sets a game parameter (decision 133), FMOD's parameter types: the game, or the mixer, which works each voice's
-// own from where it and the listener are, `Distance`, `Direction` and `Elevation`, or from the velocities the program
-// gives them, `Speed` how fast they pass one another and `SpeedAbsolute` the voice's own. A parameter's record carries
+// own from where it and the listener are, `Distance`, `Direction` and `Elevation`; from which way its emitter and the
+// listener face, `ConeAngle`, `Orientation` and `ListenerOrientation`; or from the velocities the program gives them,
+// `Speed` how fast they pass one another and `SpeedAbsolute` the voice's own. A parameter's record carries
 // it by its name.
 @generate(Serializable, Deserializable)
-type enum ParameterType { GameControlled, Distance, Direction, Elevation, Speed, SpeedAbsolute; }
+type enum ParameterType { GameControlled, Distance, Direction, Elevation, Speed, SpeedAbsolute, ConeAngle, Orientation, ListenerOrientation; }
 
 // How a game parameter is made (decision 133).
 type value GameParameterOptions {
@@ -75,6 +76,9 @@ fn Sense senseOf(ParameterType type) {
         case Elevation: Sense::Elevation;
         case Speed: Sense::Speed;
         case SpeedAbsolute: Sense::SpeedAbsolute;
+        case ConeAngle: Sense::ConeAngle;
+        case Orientation: Sense::Orientation;
+        case ListenerOrientation: Sense::ListenerOrientation;
     };
 }
 
@@ -93,6 +97,9 @@ fn float32 leastOf(GameParameterOptions options) {
         case Elevation: -90;
         case Speed: 0;
         case SpeedAbsolute: 0;
+        case ConeAngle: 0;
+        case Orientation: -180;
+        case ListenerOrientation: -180;
     };
 }
 
@@ -104,6 +111,9 @@ fn float32 mostOf(GameParameterOptions options) {
         case Elevation: 90;
         case Speed: MOST_FLOAT;
         case SpeedAbsolute: MOST_FLOAT;
+        case ConeAngle: 180;
+        case Orientation: 180;
+        case ListenerOrientation: 180;
     };
 }
 
@@ -209,6 +219,9 @@ type resource GameParameter implements Copyable<This>(bare: give) {
             case Elevation: ParameterType::Elevation;
             case Speed: ParameterType::Speed;
             case SpeedAbsolute: ParameterType::SpeedAbsolute;
+            case ConeAngle: ParameterType::ConeAngle;
+            case Orientation: ParameterType::Orientation;
+            case ListenerOrientation: ParameterType::ListenerOrientation;
         };
     }
 

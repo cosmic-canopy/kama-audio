@@ -1,0 +1,670 @@
+// cone: a source heard by which way it faces, a panner's and a voice's sound cone (AUD-30's second part, step 7d;
+// AGENTS.audio.md decision 135).
+// - Within half its `coneInnerAngle` of where it faces a source is at its own level, past half its `coneOuterAngle` at
+//   `coneOuterGain` of it, and between them in a straight line by the angle, Web Audio's rule; one facing no way, or with
+//   both angles 360, has no cone.
+// - A panner's cone steps where what makes it steps, as Web Audio's does. A voice's goes no faster than from 1 to 0 in 10
+//   ms, so no turn, move or set makes it click, and where a panner's goes slower the two are the same to the bit.
+// - Each is held to a reference written here from the rule in float64, the angle by its arc tangent where the package
+//   takes the arc cosine.
+
+import { Tally, takes, refuses, named, timeOf, readyIn, flushSends, sampleIn, holdsNear, Vec, azimuthOf, panFrame, voiceIn,
+         placedWhole, constantIn,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioDestinationNode, audio::AudioListener, audio::AudioParam, audio::ConstantSourceNode,
+         audio::RenderRequest, audio::VoiceNode, audio::VoiceOptions, audio::PannerNode, audio::PannerOptions,
+         std::collections::DynamicArray, std::math::sqrt, std::math::atan2, std::random::Rng };
+
+export { coneTests, Spot, spotOf, offOf, leftOf };
+
+comptime float64 HALF = 0.7071067811865476;   // each side of a source straight ahead or behind
+comptime float64 DEGREES = 57.29577951308232;
+
+// ---- the reference ------------------------------------------------------------------------------------------------------
+
+// Where a source and its listener are, which way the source faces, and its cone. The listener faces -Z.
+type value Spot {
+    public float32 x = 0;
+    public float32 y = 0;
+    public float32 z = -1;
+    public float32 ox = 0;
+    public float32 oy = 0;
+    public float32 oz = 1;
+    public float32 lx = 0;
+    public float32 ly = 0;
+    public float32 lz = 0;
+    public float64 inner = 60;
+    public float64 outer = 180;
+    public float64 outerGain = 0.25;
+
+    public ctor make() { }
+}
+
+// A source 1 ahead of the listener, facing `ox`, `oy`, `oz`: 0, 0, 1 is at the listener.
+fn Spot spotOf(float32 ox, float32 oy, float32 oz) {
+    Spot p = Spot.make();
+    p.ox = ox;
+    p.oy = oy;
+    p.oz = oz;
+    return p;
+}
+
+// How far, in degrees, the listener is off the way the source at `p` faces: 90 at the source itself, which is in no
+// direction from it.
+fn float64 offOf(Spot p) {
+    float64 dx = cast<float64>(p.lx) - cast<float64>(p.x);
+    float64 dy = cast<float64>(p.ly) - cast<float64>(p.y);
+    float64 dz = cast<float64>(p.lz) - cast<float64>(p.z);
+    if (dx == 0 && dy == 0 && dz == 0) { return 90; }
+    float64 ox = cast<float64>(p.ox);
+    float64 oy = cast<float64>(p.oy);
+    float64 oz = cast<float64>(p.oz);
+    float64 cx = oy * dz - oz * dy;
+    float64 cy = oz * dx - ox * dz;
+    float64 cz = ox * dy - oy * dx;
+    return atan2(y: sqrt(x: cx * cx + cy * cy + cz * cz), x: ox * dx + oy * dy + oz * dz) * DEGREES;
+}
+
+fn float64 halfOf(float64 angle) { return angle < 0 ? angle * -0.5 : angle * 0.5; }
+
+// What its cone leaves of its level, by the rule.
+fn float64 leftOf(Spot p) {
+    if (p.ox == 0 && p.oy == 0 && p.oz == 0) { return 1; }
+    if (p.inner == 360 && p.outer == 360) { return 1; }
+    float64 off = offOf(p: p);
+    float64 inner = halfOf(angle: p.inner);
+    float64 outer = halfOf(angle: p.outer);
+    if (off <= inner) { return 1; }
+    if (off >= outer) { return p.outerGain; }
+    return 1 + (p.outerGain - 1) * (off - inner) / (outer - inner);
+}
+
+// A mono 1 from `p` as it is due in each channel: its bearing folded in front, panned as the spec pans it, times the
+// inverse model's gain and `left`.
+fn void dueAt(Spot p, float64 left, ref InlineArray<float64>#(2) out) {
+    Vec source = Vec.of(x: cast<float64>(p.x), y: cast<float64>(p.y), z: cast<float64>(p.z));
+    Vec listener = Vec.of(x: cast<float64>(p.lx), y: cast<float64>(p.ly), z: cast<float64>(p.lz));
+    float64 a = azimuthOf(source: source, listener: listener, forward: Vec.of(x: 0, y: 0, z: -1), up: Vec.of(x: 0, y: 1, z: 0));
+    if (a < -90) { a = -180 - a; } else if (a > 90) { a = 180 - a; }
+    panFrame(azimuth: a, stereo: false, l: 1, r: 0, out: out);
+    float64 dx = source.x - listener.x;
+    float64 dy = source.y - listener.y;
+    float64 dz = source.z - listener.z;
+    float64 far = sqrt(x: dx * dx + dy * dy + dz * dz);
+    float64 g = far < 1 ? 1 : 1 / far;
+    out[0] = out[0] * g * left;
+    out[1] = out[1] * g * left;
+}
+
+unsafe fn string dueIn(ref AudioBuffer b, int64 frame, Spot p, const ref string what) {
+    InlineArray<float64>#(2) due = [0.0; (2)];
+    dueAt(p: p, left: leftOf(p: p), out: due);
+    string why = holdsNear(b: b, channel: 0, frame: frame, want: due[0], what: what);
+    if (!why.isEmpty()) { return why; }
+    return holdsNear(b: b, channel: 1, frame: frame, want: due[1], what: what);
+}
+
+// ---- helpers ------------------------------------------------------------------------------------------------------------
+
+// A stereo context of `quanta` quanta at `rate`, one an update.
+fn Optional<OfflineAudioContext> roomOf(int64 quanta, float32 rate) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: rate);
+    o.numberOfChannels = 2;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 256;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 48;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
+}
+
+fn PannerOptions optionsOf(Spot p) {
+    PannerOptions o = PannerOptions.make();
+    o.positionX = p.x;
+    o.positionY = p.y;
+    o.positionZ = p.z;
+    o.orientationX = p.ox;
+    o.orientationY = p.oy;
+    o.orientationZ = p.oz;
+    o.coneInnerAngle = p.inner;
+    o.coneOuterAngle = p.outer;
+    o.coneOuterGain = p.outerGain;
+    return o;
+}
+
+// One source of a mono 1 with a cone, a panner fed a constant or a voice looping one, so each case is written once.
+type resource Source {
+    Optional<PannerNode> panner;
+    Optional<ConstantSourceNode> feed;
+    Optional<VoiceNode> voice;
+
+    public ctor of(Optional<PannerNode> panner, Optional<ConstantSourceNode> feed, Optional<VoiceNode> voice) {
+        this.panner = give panner;
+        this.feed = give feed;
+        this.voice = give voice;
+    }
+
+    // Puts it at `p` and turns it there from `frame`, and gives it its cone, which lands at the next update.
+    public fn void placeAt(Spot p, int64 frame, ref string why) {
+        match (this.panner) {
+            case Some(value: n): {
+                spot(why: why, x: n.positionX(), y: n.positionY(), z: n.positionZ(), ox: n.orientationX(), oy: n.orientationY(),
+                     oz: n.orientationZ(), p: p, frame: frame);
+                if (why.isEmpty()) { why = takes(r: n.setConeInnerAngle(coneInnerAngle: p.inner), what: "a panner's setConeInnerAngle"); }
+                if (why.isEmpty()) { why = takes(r: n.setConeOuterAngle(coneOuterAngle: p.outer), what: "a panner's setConeOuterAngle"); }
+                if (why.isEmpty()) { why = takes(r: n.setConeOuterGain(coneOuterGain: p.outerGain), what: "a panner's setConeOuterGain"); }
+            }
+            case None: {}
+        };
+        match (this.voice) {
+            case Some(value: n): {
+                spot(why: why, x: n.positionX(), y: n.positionY(), z: n.positionZ(), ox: n.orientationX(), oy: n.orientationY(),
+                     oz: n.orientationZ(), p: p, frame: frame);
+                if (why.isEmpty()) { why = takes(r: n.setConeInnerAngle(coneInnerAngle: p.inner), what: "a voice's setConeInnerAngle"); }
+                if (why.isEmpty()) { why = takes(r: n.setConeOuterAngle(coneOuterAngle: p.outer), what: "a voice's setConeOuterAngle"); }
+                if (why.isEmpty()) { why = takes(r: n.setConeOuterGain(coneOuterGain: p.outerGain), what: "a voice's setConeOuterGain"); }
+            }
+            case None: {}
+        };
+    }
+
+    // Turns it from `from` to `to` along X in a straight line over [0, `until`).
+    public fn void turnAlong(float32 from, float32 to, int64 until, ref string why) {
+        match (this.panner) { case Some(value: n): { along(why: why, x: n.orientationX(), from: from, to: to, until: until); } case None: {} };
+        match (this.voice) { case Some(value: n): { along(why: why, x: n.orientationX(), from: from, to: to, until: until); } case None: {} };
+    }
+}
+
+fn void along(ref string why, AudioParam x, float32 from, float32 to, int64 until) {
+    if (why.isEmpty()) { why = takes(r: x.setValueAtTime(value: from, startTime: 0), what: "the turn's start"); }
+    if (why.isEmpty()) { why = takes(r: x.linearRampToValueAtTime(value: to, endTime: timeOf(frame: until)), what: "the turn"); }
+}
+
+fn void spot(ref string why, AudioParam x, AudioParam y, AudioParam z, AudioParam ox, AudioParam oy, AudioParam oz, Spot p, int64 frame) {
+    set(why: why, p: x, value: p.x, frame: frame);
+    set(why: why, p: y, value: p.y, frame: frame);
+    set(why: why, p: z, value: p.z, frame: frame);
+    set(why: why, p: ox, value: p.ox, frame: frame);
+    set(why: why, p: oy, value: p.oy, frame: frame);
+    set(why: why, p: oz, value: p.oz, frame: frame);
+}
+
+fn void set(ref string why, AudioParam p, float32 value, int64 frame) {
+    if (why.isEmpty()) { why = takes(r: p.setValueAtTime(value: value, startTime: timeOf(frame: frame)), what: "a place"); }
+}
+
+// The listener at `p`'s from `frame`.
+fn void listenAt(ref OfflineAudioContext context, Spot p, int64 frame, ref string why) {
+    AudioListener l = context.listener();
+    set(why: why, p: l.positionX(), value: p.lx, frame: frame);
+    set(why: why, p: l.positionY(), value: p.ly, frame: frame);
+    set(why: why, p: l.positionZ(), value: p.lz, frame: frame);
+}
+
+// A source in `context` as `p` says, into the destination: a voice, blended from unpanned by `blend`, or a panner.
+unsafe fn Optional<Source> sourceIn(ref OfflineAudioContext context, Spot p, bool voice, float32 blend, ref string why) {
+    if (voice) {
+        VoiceOptions vo = placedWhole();
+        vo.spatialBlend = blend;
+        vo.panner = optionsOf(p: p);
+        Optional<VoiceNode> rv = voiceIn(context: context, options: vo, stereo: false, l: 1, r: 0);
+        if (rv.isNone()) { why = "the voice was refused"; return Optional::None; }
+        return Optional::Some(value: Source.of(panner: Optional::None, feed: Optional::None, voice: give rv));
+    }
+    Result<PannerNode, AudioError> made = PannerNode.make(context: context, options: optionsOf(p: p));
+    PannerNode n = match (give made) { case Ok(value: x): give x; case Err(error: e): { string s = named(e: e); why = "the panner was ${s}"; return Optional::None; } };
+    Optional<ConstantSourceNode> rc = constantIn(context: context, offset: 1);
+    ConstantSourceNode c = match (give rc) { case Some(value: x): give x; case None: { why = "the constant was refused"; return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: c.connect(destination: n), what: "the constant's connection");
+    if (why.isEmpty()) { why = takes(r: n.connect(destination: d), what: "the panner's connection"); }
+    if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the constant's start"); }
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: Source.of(panner: Optional::Some(value: give n), feed: Optional::Some(value: give c), voice: Optional::None));
+}
+
+// `context` rendering, updated `quanta` times, `at` placed at `then` before update `change`, its listener too, and the
+// render; or none with why.
+unsafe fn Optional<AudioBuffer> heardThrough(Spot first, Spot then, int64 change, int64 quanta, float32 rate, bool voice, float32 blend,
+                                             ref string why) {
+    Optional<OfflineAudioContext> got = roomOf(quanta: quanta, rate: rate);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { why = "the context was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Optional<Source> rs = sourceIn(context: context, p: first, voice: voice, blend: blend, why: why);
+    Source s = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    listenAt(context: context, p: first, frame: 0, why: why);
+    int64 k = 0;
+    while (k < quanta) {
+        if (k == change) {
+            s.placeAt(p: then, frame: 0, why: why);
+            listenAt(context: context, p: then, frame: 0, why: why);
+        }
+        if (!why.isEmpty()) { return Optional::None; }
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> b = readyIn(r: r);
+    if (b.isNone()) { why = "the render was not ready"; }
+    return b;
+}
+
+// `spots` heard one after another by one source, `each` quanta each: the render, or none with why.
+unsafe fn Optional<AudioBuffer> heardFrom(const ref DynamicArray<Spot> spots, bool voice, int64 each, ref string why) {
+    int64 n = cast<int64>(spots.length());
+    Optional<OfflineAudioContext> got = roomOf(quanta: n * each, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { why = "the context was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Optional<Source> rs = sourceIn(context: context, p: spots[0], voice: voice, blend: 1, why: why);
+    Source s = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    int64 k = 0;
+    while (k < n * each) {
+        if (k % each == 0) {
+            Spot p = spots[cast<isize>(k / each)];
+            s.placeAt(p: p, frame: k * 128, why: why);
+            listenAt(context: context, p: p, frame: k * 128, why: why);
+        }
+        if (!why.isEmpty()) { return Optional::None; }
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> b = readyIn(r: r);
+    if (b.isNone()) { why = "the render was not ready"; }
+    return b;
+}
+
+// Each of `spots` heard as it is due at the end of its `each` quanta, by a panner from its first frame as well, where it
+// steps.
+unsafe fn string eachDue(const ref DynamicArray<Spot> spots, bool voice, int64 each) {
+    string why = "";
+    Optional<AudioBuffer> rb = heardFrom(spots: spots, voice: voice, each: each, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    isize k = 0;
+    while (k < spots.length()) {
+        Spot p = spots[k];
+        float64 off = offOf(p: p);
+        string name = "spot ${k}, ${off} degrees off, by ${p.inner}, ${p.outer} and ${p.outerGain}";
+        int64 first = cast<int64>(k) * each * 128;
+        why = dueIn(b: b, frame: first + each * 128 - 1, p: p, what: name);
+        if (why.isEmpty() && !voice) { why = dueIn(b: b, frame: first, p: p, what: name); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+fn float32 drawn(ref Rng rng, float64 lo, float64 hi) { return cast<float32>(lo + (hi - lo) * rng.nextFloat()); }
+
+// ---- the rule -----------------------------------------------------------------------------------------------------------
+
+// A cone's spot and what it leaves, said outright, so the reference is not held to itself alone.
+type value Said {
+    public Spot at;
+    public float64 left = 1;
+
+    public ctor of(Spot at, float64 left) { this.at = at; this.left = left; }
+}
+
+fn Said coned(float32 ox, float32 oy, float32 oz, float64 inner, float64 outer, float64 outerGain, float64 left) {
+    Spot p = spotOf(ox: ox, oy: oy, oz: oz);
+    p.inner = inner;
+    p.outer = outer;
+    p.outerGain = outerGain;
+    return Said.of(at: p, left: left);
+}
+
+// By an inner angle of 60 and an outer of 180 at a quarter outside: whole facing the listener and 20 degrees off, 5/8 at
+// 60 degrees off, half way, a quarter behind and just past 90, the way it faces of any length; level whichever side it
+// turns, up or round; by angles below 0 as by their sizes; facing no way, and with both angles 360, whole whatever the outer
+// gain; an inner past the outer, no slope; an inner of 0 whole straight on alone; past 360, never reached; and at the
+// listener itself, 90 degrees off whichever way it faces.
+unsafe fn string bySetAngles(bool voice) {
+    DynamicArray<Said> said = DynamicArray::<Said>.empty();
+    said.add(item: coned(ox: 0, oy: 0, oz: 1, inner: 60, outer: 180, outerGain: 0.25, left: 1));
+    said.add(item: coned(ox: 0.36397024, oy: 0, oz: 1, inner: 60, outer: 180, outerGain: 0.25, left: 1));
+    said.add(item: coned(ox: 1.7320508, oy: 0, oz: 1, inner: 60, outer: 180, outerGain: 0.25, left: 0.625));
+    said.add(item: coned(ox: 0, oy: 173.20508, oz: 100, inner: 60, outer: 180, outerGain: 0.25, left: 0.625));
+    said.add(item: coned(ox: -0.0017320508, oy: 0, oz: 0.001, inner: 60, outer: 180, outerGain: 0.25, left: 0.625));
+    said.add(item: coned(ox: 0, oy: 0, oz: -1, inner: 60, outer: 180, outerGain: 0.25, left: 0.25));
+    said.add(item: coned(ox: 1, oy: 0, oz: -0.02, inner: 60, outer: 180, outerGain: 0.25, left: 0.25));
+    said.add(item: coned(ox: 1.7320508, oy: 0, oz: 1, inner: -60, outer: -180, outerGain: 0.25, left: 0.625));
+    said.add(item: coned(ox: 0, oy: 0, oz: 0, inner: 60, outer: 180, outerGain: 0.25, left: 1));
+    said.add(item: coned(ox: 0, oy: 0, oz: -1, inner: 360, outer: 360, outerGain: 0.25, left: 1));
+    said.add(item: coned(ox: 1.7320508, oy: 0, oz: 1, inner: 100, outer: 60, outerGain: 0.25, left: 0.25));
+    said.add(item: coned(ox: 0.8390996, oy: 0, oz: 1, inner: 100, outer: 60, outerGain: 0.25, left: 1));
+    said.add(item: coned(ox: 0, oy: 0, oz: 1, inner: 0, outer: 0, outerGain: 0, left: 1));
+    said.add(item: coned(ox: 0, oy: 1, oz: 1, inner: 0, outer: 0, outerGain: 0, left: 0));
+    said.add(item: coned(ox: 0, oy: 0, oz: -1, inner: 0, outer: 720, outerGain: 0, left: 0.5));
+    said.add(item: coned(ox: 0, oy: 0, oz: -1, inner: 360, outer: 180, outerGain: 0.25, left: 1));
+    said.add(item: coned(ox: 0, oy: 0, oz: -1, inner: 90, outer: 360, outerGain: 0.5, left: 0.5));
+    Said here = coned(ox: 0, oy: 0, oz: 1, inner: 60, outer: 300, outerGain: 0.25, left: 0.625);
+    here.at.lz = -1;
+    said.add(item: here);
+    DynamicArray<Spot> spots = DynamicArray::<Spot>.empty();
+    isize k = 0;
+    while (k < said.length()) {
+        Said s = said[k];
+        spots.add(item: s.at);
+        float64 off = leftOf(p: s.at) - s.left;
+        if (off > 0.0000001 || off < -0.0000001) { return "spot ${k} was ${off} off the ${s.left} of its level due by the reference"; }
+        k = k + 1;
+    }
+    return eachDue(spots: spots, voice: voice, each: voice ? 5 : 1);
+}
+
+// 256 spots at random: the source and the listener anywhere within 3 of the middle, the source turned any way and one in
+// eight facing none, by cones at random, one in eight none.
+unsafe fn string anywhere(bool voice) {
+    Rng rng = Rng.fromSeed(seed: 135);
+    DynamicArray<Spot> list = DynamicArray::<Spot>.empty();
+    isize between = 0;
+    isize k = 0;
+    while (k < 256) {
+        Spot p = spotOf(ox: drawn(rng: rng, lo: -1, hi: 1), oy: drawn(rng: rng, lo: -1, hi: 1), oz: drawn(rng: rng, lo: -1, hi: 1));
+        p.x = drawn(rng: rng, lo: -3, hi: 3);
+        p.y = drawn(rng: rng, lo: -3, hi: 3);
+        p.z = drawn(rng: rng, lo: -3, hi: 3);
+        p.lx = drawn(rng: rng, lo: -3, hi: 3);
+        p.ly = drawn(rng: rng, lo: -3, hi: 3);
+        p.lz = drawn(rng: rng, lo: -3, hi: 3);
+        p.inner = 300 * rng.nextFloat();
+        p.outer = p.inner + (360 - p.inner) * rng.nextFloat();
+        p.outerGain = rng.nextFloat();
+        if (k % 8 == 3) { p.ox = 0; p.oy = 0; p.oz = 0; }
+        if (k % 8 == 5) { p.inner = 360; p.outer = 360; }
+        float64 left = leftOf(p: p);
+        if (left != 1 && left != p.outerGain) { between = between + 1; }
+        list.add(item: p);
+        k = k + 1;
+    }
+    if (between < 32) { return "${between} of the 256 spots were between their two angles, where at least 32 were due"; }
+    return eachDue(spots: list, voice: voice, each: voice ? 5 : 1);
+}
+
+// ---- turning -------------------------------------------------------------------------------------------------------------
+
+// A source turning past the listener from 63 degrees on one side to 63 on the other in 4,800 frames, by a panner or a
+// voice: its render, or none with why.
+unsafe fn Optional<AudioBuffer> turning(bool voice, float32 blend, ref string why) {
+    Optional<OfflineAudioContext> got = roomOf(quanta: 38, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { why = "the context was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Optional<Source> rs = sourceIn(context: context, p: turned(x: -1), voice: voice, blend: blend, why: why);
+    Source s = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    s.turnAlong(from: -1, to: 1, until: 4800, why: why);
+    if (!why.isEmpty()) { return Optional::None; }
+    isize k = 0;
+    while (k < 38) {
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> b = readyIn(r: r);
+    if (b.isNone()) { why = "the render was not ready"; }
+    return b;
+}
+
+fn Spot turned(float32 x) {
+    Spot p = spotOf(ox: x, oy: 0, oz: 0.5);
+    p.inner = 60;
+    p.outer = 120;
+    p.outerGain = 0.2;
+    return p;
+}
+
+// Turning, a panner's cone is as it is due at every frame, and a voice's is a panner's to the bit, its rule slower here
+// than 1 in 10 ms; half blended, it is half as due.
+unsafe fn string eachFrameOfATurn() {
+    string why = "";
+    Optional<AudioBuffer> rp = turning(voice: false, blend: 1, why: why);
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rv = turning(voice: true, blend: 1, why: why);
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rh = turning(voice: true, blend: 0.5, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer p = match (give rp) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer v = match (give rv) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer half = match (give rh) { case Some(value: x): give x; case None: { return "no render"; } };
+    int64 f = 0;
+    while (f < 4800) {
+        Spot at = turned(x: cast<float32>(-1 + 2 * cast<float64>(f) / 4800));
+        why = dueIn(b: p, frame: f, p: at, what: "a panner turning");
+        if (!why.isEmpty()) { return why; }
+        why = holdsNear(b: half, channel: 0, frame: f, want: 0.5 + 0.5 * HALF * leftOf(p: at), what: "a voice turning, half blended");
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    f = 0;
+    while (f < 4864) {
+        float32 a = sampleIn(b: v, channel: 1, frame: f);
+        float32 b = sampleIn(b: p, channel: 1, frame: f);
+        if (a != b) { return "a voice turning held ${a} at frame ${f}, where a panner held ${b}"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// What changes at frame 512 of a source ahead of the listener whose cone is 60 and 120 degrees: 0, it turns about; 1, its
+// outer gain is set to 1, facing away; 2, its cone is taken away; 3, the way it faces is; 4, the listener goes round
+// behind it.
+fn void changed(int32 which, ref Spot first, ref Spot then) {
+    first = spotOf(ox: 0, oy: 0, oz: which == 0 || which == 4 ? 1 : -1);
+    first.inner = 60;
+    first.outer = 120;
+    first.outerGain = which == 1 ? 0.25 : 0;
+    then = first;
+    if (which == 0) { then.oz = -1; }
+    if (which == 1) { then.outerGain = 1; }
+    if (which == 2) { then.inner = 360; then.outer = 360; }
+    if (which == 3) { then.oz = 0; }
+    if (which == 4) { then.lz = -2; }
+}
+
+// A voice's cone never steps: at each of `changed`'s, each frame from 512 is one 10 ms's part nearer where its cone puts
+// it till it is there, and every frame before and after as due; and a panner's is there at 512.
+unsafe fn string neverSteps(int32 which, float32 rate, float32 blend) {
+    Spot first = Spot.make();
+    Spot then = Spot.make();
+    changed(which: which, first: first, then: then);
+    float64 from = leftOf(p: first);
+    float64 to = leftOf(p: then);
+    float64 step = 100 / cast<float64>(rate);
+    if (to < from) { step = -step; }
+    int64 over = cast<int64>((to - from) / step + 0.5);
+    string why = "";
+    Optional<AudioBuffer> rv = heardThrough(first: first, then: then, change: 4, quanta: 12, rate: rate, voice: true, blend: blend, why: why);
+    if (!why.isEmpty()) { return "change ${which}: ${why}"; }
+    Optional<AudioBuffer> rp = heardThrough(first: first, then: then, change: 4, quanta: 12, rate: rate, voice: false, blend: 1, why: why);
+    if (!why.isEmpty()) { return "change ${which}: ${why}"; }
+    AudioBuffer v = match (give rv) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer p = match (give rp) { case Some(value: x): give x; case None: { return "no render"; } };
+    float64 part = cast<float64>(blend);
+    int64 f = 0;
+    while (f < 1536) {
+        float64 left = f < 512 ? from : (f - 512 >= over ? to : from + step * cast<float64>(f - 511));
+        why = holdsNear(b: v, channel: 0, frame: f, want: 1 - part + part * HALF * left, what: "change ${which}, a voice at ${rate}");
+        if (!why.isEmpty()) { return why; }
+        why = holdsNear(b: p, channel: 0, frame: f, want: HALF * (f < 512 ? from : to), what: "change ${which}, a panner at ${rate}");
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+unsafe fn string noneSteps() {
+    int32 which = 0;
+    while (which < 5) {
+        string why = neverSteps(which: which, rate: 48000, blend: 1);
+        if (!why.isEmpty()) { return why; }
+        which = which + 1;
+    }
+    string why = neverSteps(which: 0, rate: 24000, blend: 1);
+    if (why.isEmpty()) { why = neverSteps(which: 0, rate: 48000, blend: 0.5); }
+    if (why.isEmpty()) { why = neverSteps(which: 2, rate: 48000, blend: 0.5); }
+    return why;
+}
+
+// ---- a voice started again -------------------------------------------------------------------------------------------------
+
+// A voice facing away till its end at frame 256, then turned to the listener and started again, is whole from its first
+// frame; and so is one started again with its cone taken away: neither glides from where its last playback left it.
+unsafe fn string startsWhereItIs(bool cone) {
+    Optional<OfflineAudioContext> got = roomOf(quanta: 12, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    VoiceOptions vo = placedWhole();
+    vo.panner = optionsOf(p: spotOf(ox: 0, oy: 0, oz: -1));
+    Optional<VoiceNode> rv = voiceIn(context: context, options: vo, stereo: false, l: 1, r: 0);
+    VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+    string why = takes(r: v.stop(when: timeOf(frame: 256)), what: "the stop");
+    int32 k = 0;
+    while (k < 4) {
+        context.update();
+        k = k + 1;
+    }
+    if (cone) {
+        AudioParam oz = v.orientationZ();
+        if (why.isEmpty()) { why = takes(r: oz.setValueAtTime(value: 1, startTime: 0), what: "the turn"); }
+    } else {
+        if (why.isEmpty()) { why = takes(r: v.setConeInnerAngle(coneInnerAngle: 360), what: "setConeInnerAngle"); }
+        if (why.isEmpty()) { why = takes(r: v.setConeOuterAngle(coneOuterAngle: 360), what: "setConeOuterAngle"); }
+    }
+    if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the start again"); }
+    if (!why.isEmpty()) { return why; }
+    while (k < 12) {
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    why = holdsNear(b: b, channel: 0, frame: 0, want: 0.25 * HALF, what: "facing away, its first frame");
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 0, frame: 300, want: 0, what: "stopped"); }
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 0, frame: 512, want: HALF, what: "started again, its first frame"); }
+    if (why.isEmpty()) { why = holdsNear(b: b, channel: 0, frame: 1000, want: HALF, what: "started again"); }
+    return why;
+}
+
+// ---- its options and setters ---------------------------------------------------------------------------------------------------
+
+// Web Audio's defaults, 360, 360 and 0; a make's options and a setter's values answered as given, a copy's the node's own;
+// `Range` for an angle or a gain not finite and `InvalidState` for a gain below 0 or past 1, at a make and at a setter,
+// changing nothing; and any finite angle taken. A panner's and a voice's.
+unsafe fn string asSet() {
+    Optional<OfflineAudioContext> got = roomOf(quanta: 1, rate: 48000);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    PannerOptions plain = PannerOptions.make();
+    if (plain.coneInnerAngle != 360 || plain.coneOuterAngle != 360 || plain.coneOuterGain != 0) { return "PannerOptions' cone was another than 360, 360 and 0"; }
+    Result<PannerNode, AudioError> r0 = PannerNode.make(context: context, options: plain);
+    PannerNode bare = match (give r0) { case Ok(value: n): give n; case Err(error: e): { return "a plain panner was refused"; } };
+    if (bare.coneInnerAngle() != 360 || bare.coneOuterAngle() != 360 || bare.coneOuterGain() != 0) { return "a plain panner's cone was another than 360, 360 and 0"; }
+    PannerOptions o = PannerOptions.make();
+    o.coneInnerAngle = 45.1;
+    o.coneOuterAngle = -400.3;
+    o.coneOuterGain = 0.3;
+    Result<PannerNode, AudioError> r1 = PannerNode.make(context: context, options: o);
+    PannerNode p = match (give r1) { case Ok(value: n): give n; case Err(error: e): { return "a panner with a cone was refused"; } };
+    VoiceOptions vo = VoiceOptions.make();
+    vo.panner = o;
+    Result<VoiceNode, AudioError> r2 = VoiceNode.make(context: context, options: vo);
+    VoiceNode v = match (give r2) { case Ok(value: n): give n; case Err(error: e): { return "a voice with a cone was refused"; } };
+    PannerNode p2 = copy p;
+    VoiceNode v2 = copy v;
+    if (p2.coneInnerAngle() != 45.1 || p2.coneOuterAngle() != -400.3 || p2.coneOuterGain() != 0.3) { return "a made panner's copy answered another cone than its options'"; }
+    if (v2.coneInnerAngle() != 45.1 || v2.coneOuterAngle() != -400.3 || v2.coneOuterGain() != 0.3) { return "a made voice's copy answered another cone than its options'"; }
+    string why = takes(r: p2.setConeInnerAngle(coneInnerAngle: 10.7), what: "a panner's setConeInnerAngle");
+    if (why.isEmpty()) { why = takes(r: p2.setConeOuterAngle(coneOuterAngle: 20.9), what: "a panner's setConeOuterAngle"); }
+    if (why.isEmpty()) { why = takes(r: p2.setConeOuterGain(coneOuterGain: 1), what: "a panner's setConeOuterGain"); }
+    if (why.isEmpty()) { why = takes(r: v2.setConeInnerAngle(coneInnerAngle: 10.7), what: "a voice's setConeInnerAngle"); }
+    if (why.isEmpty()) { why = takes(r: v2.setConeOuterAngle(coneOuterAngle: 20.9), what: "a voice's setConeOuterAngle"); }
+    if (why.isEmpty()) { why = takes(r: v2.setConeOuterGain(coneOuterGain: 1), what: "a voice's setConeOuterGain"); }
+    if (!why.isEmpty()) { return why; }
+    float64 zero = 0;
+    InlineArray<float64>#(3) bad = [1.0 / zero, -1.0 / zero, zero / zero];
+    InlineArray<float64>#(5) gains = [1.0 / zero, -1.0 / zero, zero / zero, -0.001, 1.001];
+    isize k = 0;
+    while (k < 5) {
+        string want = k < 3 ? "Range" : "InvalidState";
+        why = refuses(r: p.setConeOuterGain(coneOuterGain: gains[k]), want: want, what: "a panner's outer gain ${k}");
+        if (why.isEmpty()) { why = refuses(r: v.setConeOuterGain(coneOuterGain: gains[k]), want: want, what: "a voice's outer gain ${k}"); }
+        PannerOptions g = PannerOptions.make();
+        g.coneOuterGain = gains[k];
+        if (why.isEmpty()) { why = madeRefused(context: context, options: g, want: want, what: "a make's outer gain ${k}"); }
+        if (k < 3) {
+            if (why.isEmpty()) { why = refuses(r: p.setConeInnerAngle(coneInnerAngle: bad[k]), want: "Range", what: "a panner's inner angle ${k}"); }
+            if (why.isEmpty()) { why = refuses(r: p.setConeOuterAngle(coneOuterAngle: bad[k]), want: "Range", what: "a panner's outer angle ${k}"); }
+            if (why.isEmpty()) { why = refuses(r: v.setConeInnerAngle(coneInnerAngle: bad[k]), want: "Range", what: "a voice's inner angle ${k}"); }
+            if (why.isEmpty()) { why = refuses(r: v.setConeOuterAngle(coneOuterAngle: bad[k]), want: "Range", what: "a voice's outer angle ${k}"); }
+            PannerOptions a = PannerOptions.make();
+            a.coneInnerAngle = bad[k];
+            if (why.isEmpty()) { why = madeRefused(context: context, options: a, want: "Range", what: "a make's inner angle ${k}"); }
+            PannerOptions c = PannerOptions.make();
+            c.coneOuterAngle = bad[k];
+            if (why.isEmpty()) { why = madeRefused(context: context, options: c, want: "Range", what: "a make's outer angle ${k}"); }
+        }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    if (p.coneInnerAngle() != 10.7 || p.coneOuterAngle() != 20.9 || p.coneOuterGain() != 1) { return "a panner's cone was not as last set on its copy"; }
+    if (v.coneInnerAngle() != 10.7 || v.coneOuterAngle() != 20.9 || v.coneOuterGain() != 1) { return "a voice's cone was not as last set on its copy"; }
+    return "";
+}
+
+// "" when a panner and a voice made with `options` are both refused as `want`, or why not.
+fn string madeRefused(ref OfflineAudioContext context, PannerOptions options, const ref string want, const ref string what) {
+    Result<PannerNode, AudioError> rp = PannerNode.make(context: context, options: options);
+    string p = match (rp) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+    VoiceOptions vo = VoiceOptions.make();
+    vo.panner = options;
+    Result<VoiceNode, AudioError> rv = VoiceNode.make(context: context, options: vo);
+    string v = match (rv) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+    if (p == want && v == want) { return ""; }
+    return "${what} was ${p} for a panner and ${v} for a voice, where ${want} was due";
+}
+
+// A make sends each of a cone's three that is not its default, so a panner's six commands with all three, its make's, its two
+// chunks' and theirs, are taken with room for six and refused whole with room for five.
+unsafe fn string aMakesRoom() {
+    PannerOptions all = PannerOptions.make();
+    all.coneInnerAngle = 60;
+    all.coneOuterAngle = 180;
+    all.coneOuterGain = 0.25;
+    isize room = 6;
+    while (room > 4) {
+        OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+        co.nodeCapacity = 4;
+        co.ringCapacity = 64;
+        co.backlogCapacity = room;
+        co.parameterCapacity = 8;
+        Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+        OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+        Result<PannerNode, AudioError> r = PannerNode.make(context: context, options: all);
+        string n = match (r) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+        string want = room == 6 ? "taken" : "TooManyCommands";
+        if (n != want) { return "a make of six commands with room for ${room} was ${n}"; }
+        string why = flushSends(context: context, want: room == 6 ? 6 : 0);
+        if (!why.isEmpty()) { return why; }
+        room = room - 1;
+    }
+    return "";
+}
+
+unsafe fn void coneTests(ref Tally t) {
+    t.verdict(name: "cone: a panner is heard by its two angles and its outer gain at each angle set, whichever way it is turned, and whole with no cone",
+              why: bySetAngles(voice: false));
+    t.verdict(name: "cone: a voice is heard by its two angles and its outer gain at each angle set, whichever way it is turned, and whole with no cone",
+              why: bySetAngles(voice: true));
+    t.verdict(name: "cone: a panner anywhere, turned any way, by any cone, is heard as due from its first frame there", why: anywhere(voice: false));
+    t.verdict(name: "cone: a voice anywhere, turned any way, by any cone, is heard as due once there", why: anywhere(voice: true));
+    t.verdict(name: "cone: turning past the listener a panner is as due at each frame, a voice as it to the bit, and half blended half as due",
+              why: eachFrameOfATurn());
+    t.verdict(name: "cone: a voice's never steps, however it is turned, moved or set, going 1 in 10 ms at most, and a panner's steps", why: noneSteps());
+    t.verdict(name: "cone: a voice started again turned to the listener is whole from its first frame", why: startsWhereItIs(cone: true));
+    t.verdict(name: "cone: a voice started again with its cone taken away is whole from its first frame", why: startsWhereItIs(cone: false));
+    t.verdict(name: "cone: a panner's and a voice's are 360, 360 and 0 by default, answered as set, and refused as Web Audio refuses them", why: asSet());
+    t.verdict(name: "cone: a make sends each of its three that is not its default, and needs its room in the backlog", why: aMakesRoom());
+}

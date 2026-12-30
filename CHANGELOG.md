@@ -7,6 +7,15 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- Sound cones, a sound heard by which way it faces (decision 135, 2026-12-30): Web Audio's `coneInnerAngle`,
+  `coneOuterAngle` and `coneOuterGain`, 360, 360 and 0 by default, no cone.
+  - `PannerNode` has them as Web Audio's, by its orientation, which until now changed nothing.
+  - A `VoiceNode` has them, and its gain by them never steps: from 1 to 0 in 10 ms at the fastest.
+  - `SoundOptions`, `SoundRecord` and `Sound`'s setters have them, and **`Emitter.setOrientation(x:, y:, z:)`** says which
+    way an emitter faces, no way until it is set. A voice facing away is weighed as quieter in a steal.
+  - `ParameterType` has three more, FMOD's: `ConeAngle`, `Orientation` and `ListenerOrientation`. A match over it that
+    names every case names three more.
+
 - A panner's and a voice's attributes take nothing of a context's parameter pool (decision 135, 2026-12-30): its distance
   settings and a voice's two spreads are in the node's own block.
   - A voice node takes four chunks of the pool, where it took eight, and a panner two, where it took five. So a default

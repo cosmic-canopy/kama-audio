@@ -291,6 +291,14 @@
           "mixer": 444310,
           "buffers": 381672,
           "why": "A panner's and a voice's attributes are in the node's own block and take nothing of the parameter pool (decision 135): the pool's default is 800 places where it was 1,440, 78,080 B less, and each of the mixer's 80 voice nodes draws a block of 112 B at its make."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2871772,
+          "mixer": 475374,
+          "buffers": 381672,
+          "why": "A cone, and which way a sound faces (AUD-30's step 7d, decision 135). The mixer keeps 48 B more for each of its 512 voices, its sound's cone and which way its node was last turned, 24,576 B; 24 for each of its 80 voice nodes' last settings, 1,920; the cone's gain and its three attributes, exact and as the render reads them, in each of those nodes' own block, 56 a node, 4,480; and 88 in its sounds and its walker. The context and the buffers draw what they did."
         }
       ]
     },
@@ -584,6 +592,14 @@
           "mixer": 335134,
           "buffers": 381084,
           "why": "A panner's and a voice's attributes are in the node's own block and take nothing of the parameter pool (decision 135): the pool's default is 800 places where it was 1,440, 78,080 B less, and each of the mixer's 80 voice nodes draws a block of 112 B at its make."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2801256,
+          "mixer": 366198,
+          "buffers": 381084,
+          "why": "A cone, and which way a sound faces (AUD-30's step 7d, decision 135). The mixer keeps 48 B more for each of its 512 voices, its sound's cone and which way its node was last turned, 24,576 B; 24 for each of its 80 voice nodes' last settings, 1,920; the cone's gain and its three attributes, exact and as the render reads them, in each of those nodes' own block, 56 a node, 4,480; and 88 in its sounds and its walker. The context and the buffers draw what they did."
         }
       ]
     }

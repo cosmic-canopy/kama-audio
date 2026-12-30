@@ -6,23 +6,26 @@
 //   Audio's defaults when not set.
 // - **Its position and orientation are its six parameters,** `positionX()` to `orientationZ()`, a-rate, unbounded,
 //   0, 0, 0 and 1, 0, 0 by default: automated as any `AudioParam`, each its own.
-// - **Its attributes are its node's own,** beside its state and none of the pool's (decision 135): `panningModel`, `distanceModel`,
-//   `refDistance`, `maxDistance` and `rolloffFactor`, set by their setters, never automated. A getter answers the exact
+// - **Its attributes are its node's own,** none of the pool's (decision 135): `panningModel`, `distanceModel`,
+//   `refDistance`, `maxDistance`, `rolloffFactor`, `coneInnerAngle`, `coneOuterAngle` and `coneOuterGain`, set by their
+//   setters, never automated. A getter answers the exact
 //   value set, which every copy of the node sees, and the render computes with it rounded to a float32.
 // - **What it refuses, changing nothing,** at a setter and at the make: `refDistance` or `rolloffFactor` below 0,
-//   `maxDistance` not above 0, or any not finite, and a position or orientation not finite, are `Range` (Web Audio's
-//   `RangeError`, and its IDL's `TypeError` for a float not finite); "HRTF" is `NotSupported` until its rung (AUD-15 to
-//   AUD-18); then the make's own, as every node's, and `TooManyParameters` when the pool has too few free. The checks,
+//   `maxDistance` not above 0, or any not finite, and a position, an orientation or a cone's angle not finite, are `Range` (Web
+//   Audio's `RangeError`, and its IDL's `TypeError` for a float not finite); a `coneOuterGain` outside 0 to 1 is
+//   `InvalidState`; "HRTF" is `NotSupported` until its rung (AUD-15 to AUD-18); then the make's own, as every node's, and `TooManyParameters` when the pool has too few free. The checks,
 //   the make's assigns and the attributes are `audio::graph`'s placing, which a voice shares (decision 119).
 // - **Its distance's gain is a function too,** `distanceGain`, so a program can weigh a sound by how it will be heard
-//   before a panner renders it; a voice's is `heldDistanceGain`, held at its `maxDistance`. The cones come with their row.
+//   before a panner renders it; a voice's is `heldDistanceGain`, held at its `maxDistance`.
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
          audio::graph::distanceGain as modelGain, audio::graph::placeRefusal, audio::graph::placeAssigns,
          audio::graph::assignPlace, audio::graph::modelValue, audio::graph::panningModelOf, audio::graph::setPanningModelOf,
          audio::graph::distanceModelOf, audio::graph::setDistanceModelOf, audio::graph::refDistanceOf,
          audio::graph::setRefDistanceOf, audio::graph::maxDistanceOf, audio::graph::setMaxDistanceOf,
-         audio::graph::rolloffFactorOf, audio::graph::setRolloffFactorOf, AudioNode, BaseAudioContext, AudioError, AudioParam };
+         audio::graph::rolloffFactorOf, audio::graph::setRolloffFactorOf, audio::graph::coneInnerAngleOf,
+         audio::graph::setConeInnerAngleOf, audio::graph::coneOuterAngleOf, audio::graph::setConeOuterAngleOf,
+         audio::graph::coneOuterGainOf, audio::graph::setConeOuterGainOf, AudioNode, BaseAudioContext, AudioError, AudioParam };
 
 export { PannerNode, PannerOptions, PanningModelType, DistanceModelType, distanceGain };
 
@@ -45,7 +48,7 @@ fn float64 distanceGain(DistanceModelType model, float64 distance, float64 refDi
                      rolloff: rolloffFactor);
 }
 
-// Web Audio's `PannerOptions`, its cones to come with their row.
+// Web Audio's `PannerOptions`.
 type value PannerOptions {
     public PanningModelType panningModel = PanningModelType::EqualPower;
     public DistanceModelType distanceModel = DistanceModelType::Inverse;
@@ -58,6 +61,9 @@ type value PannerOptions {
     public float64 refDistance = 1;
     public float64 maxDistance = 10000;
     public float64 rolloffFactor = 1;
+    public float64 coneInnerAngle = 360;
+    public float64 coneOuterAngle = 360;
+    public float64 coneOuterGain = 0;
 
     public ctor make() { }
 }
@@ -139,6 +145,29 @@ type resource PannerNode implements AudioNode, Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> setRolloffFactor(float64 rolloffFactor) {
         return setRolloffFactorOf(h: this.hold, first: 0, rolloffFactor: rolloffFactor);
+    }
+
+    // Web Audio's `coneInnerAngle` and `coneOuterAngle`, in degrees, 360 by default, no cone: within half the first of
+    // where it faces it is at its own level, past half the second at `coneOuterGain` of it, and between them in a straight
+    // line by the angle. `Range` not finite, then `TooManyCommands` with the backlog full, changing nothing.
+    public const fn float64 coneInnerAngle() { return coneInnerAngleOf(h: this.hold, first: 0); }
+
+    public fn Result<Unit, AudioError> setConeInnerAngle(float64 coneInnerAngle) {
+        return setConeInnerAngleOf(h: this.hold, first: 0, coneInnerAngle: coneInnerAngle);
+    }
+
+    public const fn float64 coneOuterAngle() { return coneOuterAngleOf(h: this.hold, first: 0); }
+
+    public fn Result<Unit, AudioError> setConeOuterAngle(float64 coneOuterAngle) {
+        return setConeOuterAngleOf(h: this.hold, first: 0, coneOuterAngle: coneOuterAngle);
+    }
+
+    // Web Audio's `coneOuterGain`, a linear gain, 0 by default: `Range` not finite, `InvalidState` outside 0 to 1, then
+    // `TooManyCommands` with the backlog full, changing nothing.
+    public const fn float64 coneOuterGain() { return coneOuterGainOf(h: this.hold, first: 0); }
+
+    public fn Result<Unit, AudioError> setConeOuterGain(float64 coneOuterGain) {
+        return setConeOuterGainOf(h: this.hold, first: 0, coneOuterGain: coneOuterGain);
     }
 
     // Connects this node's output to `destination`'s input (`AudioNode`'s contract).

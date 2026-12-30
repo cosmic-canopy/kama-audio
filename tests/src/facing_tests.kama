@@ -1,0 +1,755 @@
+// facing: which way an emitter faces, and the sounds with a cone heard by it (AUD-30's second part, step 7d;
+// AGENTS.audio.md decision 135).
+// - An emitter faces no way until it is given one, a direction of any length, turned as it is moved: at the mixer's next
+//   update, gliding over its smoothing time. A sound with a cone, `coneInnerAngle`, `coneOuterAngle` and `coneOuterGain`,
+//   is heard by it, a voice of it turned as a voice node by hand is, to the bit; at a bare position, facing no way, it is
+//   whole.
+// - A sound's cone is set at its make, by its record or while it plays, landing with which way its emitter faces.
+// - A voice is weighed as its cone leaves it, in a steal and as it goes virtual.
+// - Three game parameters read it: how far the listener is off the way a voice faces, how far round the voice faces from the
+//   listener's forward, and which way the listener faces; worked here by an arc tangent.
+// - A sound with no cone is turned by none of it: nothing is sent.
+
+import { Tally, named, takes, refuses, noted, readyIn, countedIn, sampleIn, holdsNear, eventsHeldIn, placedOptions, placedMixer, stereoOf,
+         soundIn, voiceOf, voicedMixer, playsAs, letGoEmitter, playRefused, sameAs, updated, sceneMixer, underWay, playedFrom, FRAMES,
+         loopedSound, toneBuffer, Hand, handOf, between2, levelBy, pitchBy, driven, onLine, sameBits, emitterIn, Axis, Ear, turnedIn, listenAt,
+         put, anywhere, f32, builtIn, valueIn, refusedWith, madeFrom, drawnFrom, heldSound, steadyIn, voiceIn, placedWhole,
+         audio::OfflineAudioContext, audio::AudioError, audio::AudioBuffer, audio::AudioMemory, audio::AudioParam, audio::RenderRequest,
+         audio::VoiceNode, audio::VoiceOptions, audio::sound::Mixer, audio::sound::Sound, audio::sound::SoundOptions,
+         audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Voice, audio::sound::GameParameter,
+         audio::sound::ParameterType,
+         std::collections::DynamicArray, std::random::Rng, std::math::atan2, std::math::sqrt };
+
+export { facingTests };
+
+comptime float64 HALF = 0.7071067811865476;   // each side of a source straight ahead
+comptime float64 DEGREES = 57.29577951308232;
+
+// ---- parts ---------------------------------------------------------------------------------------------------------------
+
+// A placed sound's options with a cone of 60 and 180 degrees at `outerGain` outside, no spread.
+fn SoundOptions conedAt(float64 outerGain) {
+    SoundOptions o = placedOptions();
+    o.coneInnerAngle = 60;
+    o.coneOuterAngle = 180;
+    o.coneOuterGain = outerGain;
+    return o;
+}
+
+// An emitter's options at `x`, 0, `z`, facing `fx`, 0, `fz`, its moves and turns at once.
+fn EmitterOptions facingFrom(float32 x, float32 z, float32 fx, float32 fz) {
+    EmitterOptions o = EmitterOptions.make();
+    o.positionX = x;
+    o.positionZ = z;
+    o.orientationX = fx;
+    o.orientationZ = fz;
+    o.smoothingTime = 0;
+    return o;
+}
+
+fn Optional<Emitter> madeIn(ref Mixer<OfflineAudioContext> mixer, EmitterOptions options, ref string why) {
+    Result<Emitter, AudioError> r = Emitter.make(mixer: mixer, options: options);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string n = named(e: e); why = "the emitter was ${n}"; return Optional::None; }
+    };
+}
+
+unsafe fn Optional<Sound> toneIn(ref Mixer<OfflineAudioContext> mixer, int64 frames, SoundOptions options, ref string why) {
+    Result<Sound, AudioError> r = soundIn(mixer: mixer, frames: frames, value: 0.5, options: options);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string n = named(e: e); why = "the sound was ${n}"; return Optional::None; }
+    };
+}
+
+// "" when the left of `b` holds 0.5, a source ahead's half of it, times what is `left` of it, at `frame`.
+unsafe fn string aheadAs(ref AudioBuffer b, int64 frame, float64 left, const ref string what) {
+    return holdsNear(b: b, channel: 0, frame: frame, want: 0.5 * HALF * left, what: what);
+}
+
+// ---- heard by its emitter -----------------------------------------------------------------------------------------------------
+
+// A voice at an emitter 1 ahead, made facing away, is at its outer gain from its first frame; the emitter turned to the
+// listener before update 4, it is whole within 10 ms, each frame a part nearer; it goes on facing so with the emitter
+// dropped; and one at the same place with no emitter is whole.
+unsafe fn string heardByItsEmitter() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 2048), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Sound> rs = toneIn(mixer: m, frames: 1536, options: conedAt(outerGain: 0.25), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = madeIn(mixer: m, options: facingFrom(x: 0, z: -1, fx: 0, fz: -1), why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play at the emitter");
+    updated(mixer: m, n: 4);
+    if (why.isEmpty()) { why = takes(r: e.setOrientation(x: 0, y: 0, z: 3), what: "setOrientation"); }
+    updated(mixer: m, n: 4);
+    letGoEmitter(emitter: give e);
+    updated(mixer: m, n: 4);
+    Voice bare = voiceOf(r: m.playAtPosition(sound: s, x: 0, y: 0, z: -1), why: why, what: "the play at a position");
+    updated(mixer: m, n: 4);
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 2048) {
+        float64 left = f < 512 ? 0.25 : (f < 872 ? 0.25 + cast<float64>(f - 511) / 480 : 1);
+        why = aheadAs(b: b, frame: f, left: left, what: f < 1536 ? "at its emitter" : "at a position");
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A looping voice at an emitter that is moved and turned at random before 40 updates, at the default smoothing time or
+// `glide` seconds, its cone set at random before some, renders to the bit as a voice node by hand given the same at the
+// same updates.
+unsafe fn string asByHand(uint64 seed, float32 glide) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 5120), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions so = conedAt(outerGain: 0.25);
+    so.loop = true;
+    Optional<Sound> rs = toneIn(mixer: m, frames: 128, options: so, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    EmitterOptions eo = facingFrom(x: 1, z: -2, fx: 0.5, fz: 1);
+    eo.orientationY = -0.25;
+    eo.smoothingTime = glide;
+    Optional<Emitter> re = madeIn(mixer: m, options: eo, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    // By hand.
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: stereoOf(length: 5120));
+    OfflineAudioContext c = match (give made) { case Ok(value: x): give x; case Err(error: w): { return "the context by hand was refused"; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    RenderRequest hr = match (give hs) { case Ok(value: q): give q; case Err(error: w): { return "the render by hand was refused"; } };
+    VoiceOptions vo = placedWhole();
+    vo.panner.positionX = 1;
+    vo.panner.positionZ = -2;
+    vo.panner.orientationX = 0.5;
+    vo.panner.orientationY = -0.25;
+    vo.panner.orientationZ = 1;
+    vo.panner.coneInnerAngle = 60;
+    vo.panner.coneOuterAngle = 180;
+    vo.panner.coneOuterGain = 0.25;
+    Optional<VoiceNode> rv = voiceIn(context: c, options: vo, stereo: false, l: 0.5, r: 0);
+    VoiceNode hand = match (give rv) { case Some(value: x): give x; case None: { return "the voice by hand was refused"; } };
+    float64 over = cast<float64>(glide);
+    Axis at = Axis.of(x: 1, y: 0, z: -2);
+    Axis faces = Axis.of(x: 0.5, y: -0.25, z: 1);
+    int32 turns = 0;
+    int32 u = 0;
+    while (u < 40) {
+        if (u > 0 && rng.nextFloat() < 0.3) {
+            Axis to = anywhere(rng: rng);
+            if (rng.nextFloat() < 0.3) { to = Axis.of(x: 0, y: 0, z: 0); }
+            if (why.isEmpty()) { why = takes(r: e.setOrientation(x: f32(v: to.x), y: f32(v: to.y), z: f32(v: to.z)), what: "a turn"); }
+            AudioParam ox = hand.orientationX();
+            AudioParam oy = hand.orientationY();
+            AudioParam oz = hand.orientationZ();
+            if (to.x != faces.x) { noted(why: why, r: ox.linearRampToValue(value: f32(v: to.x), duration: over), what: "a turn by hand"); }
+            if (to.y != faces.y) { noted(why: why, r: oy.linearRampToValue(value: f32(v: to.y), duration: over), what: "a turn by hand"); }
+            if (to.z != faces.z) { noted(why: why, r: oz.linearRampToValue(value: f32(v: to.z), duration: over), what: "a turn by hand"); }
+            faces = to;
+            turns = turns + 1;
+        }
+        if (u > 0 && rng.nextFloat() < 0.2) {
+            // Within 9 of the listener, so by no cone here is it so quiet that the mixer makes it virtual.
+            Axis far = anywhere(rng: rng);
+            Axis to = Axis.of(x: far.x * 0.125, y: far.y * 0.125, z: far.z * 0.125);
+            put(emitter: e, at: to, why: why);
+            AudioParam px = hand.positionX();
+            AudioParam py = hand.positionY();
+            AudioParam pz = hand.positionZ();
+            if (to.x != at.x) { noted(why: why, r: px.linearRampToValue(value: f32(v: to.x), duration: over), what: "a move by hand"); }
+            if (to.y != at.y) { noted(why: why, r: py.linearRampToValue(value: f32(v: to.y), duration: over), what: "a move by hand"); }
+            if (to.z != at.z) { noted(why: why, r: pz.linearRampToValue(value: f32(v: to.z), duration: over), what: "a move by hand"); }
+            at = to;
+        }
+        if (u > 0 && rng.nextFloat() < 0.2) {
+            float64 inner = 200 * rng.nextFloat();
+            float64 outer = 360 * rng.nextFloat();
+            float64 outerGain = 0.1 + 0.9 * rng.nextFloat();
+            noted(why: why, r: s.setConeInnerAngle(coneInnerAngle: inner), what: "a sound's setConeInnerAngle");
+            noted(why: why, r: s.setConeOuterAngle(coneOuterAngle: outer), what: "a sound's setConeOuterAngle");
+            noted(why: why, r: s.setConeOuterGain(coneOuterGain: outerGain), what: "a sound's setConeOuterGain");
+            noted(why: why, r: hand.setConeInnerAngle(coneInnerAngle: inner), what: "setConeInnerAngle by hand");
+            noted(why: why, r: hand.setConeOuterAngle(coneOuterAngle: outer), what: "setConeOuterAngle by hand");
+            noted(why: why, r: hand.setConeOuterGain(coneOuterGain: outerGain), what: "setConeOuterGain by hand");
+        }
+        m.update();
+        c.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+    if (turns < 4) { return "seed ${seed} turned the emitter ${turns} times, where at least 4 were due"; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<AudioBuffer> rw = readyIn(r: hr);
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { return "the render by hand was not ready"; } };
+    why = sameAs(got: got, want: want, frames: 5120);
+    return why.isEmpty() ? "" : "seed ${seed}: ${why}";
+}
+
+unsafe fn string turnsAsByHand() {
+    uint64 seed = 1;
+    while (seed <= 16) {
+        string why = asByHand(seed: seed, glide: seed % 3 == 0 ? 0 : (seed % 3 == 1 ? 0.01 : 0.03));
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// A sound given its cone before update `at` of its voice at an emitter `x` to the side, facing `fx` along X: from that
+// update its voice goes to `left` of its level 1 in 10 ms at most, or is there from its first frame where it had not started;
+// which way it faces lands with the cone, not an update after it, when a node turned nowhere yet faces along X.
+unsafe fn string conedAsItPlays(int32 at, float32 x, float32 fx, float64 left, const ref string what) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 1536), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Sound> rs = toneIn(mixer: m, frames: 1536, options: placedOptions(), why: why);
+    Sound s = match (give rs) { case Some(value: v): give v; case None: { return why; } };
+    Optional<Emitter> re = madeIn(mixer: m, options: facingFrom(x: x, z: 0, fx: fx, fz: 0), why: why);
+    Emitter e = match (give re) { case Some(value: v): give v; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: v): give v; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    int32 u = 0;
+    while (u < 12) {
+        if (u == at) {
+            noted(why: why, r: s.setConeInnerAngle(coneInnerAngle: 60), what: "setConeInnerAngle");
+            noted(why: why, r: s.setConeOuterAngle(coneOuterAngle: 180), what: "setConeOuterAngle");
+            noted(why: why, r: s.setConeOuterGain(coneOuterGain: 0.25), what: "setConeOuterGain");
+        }
+        m.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: g): give g; case None: { return "the render was not ready"; } };
+    int64 from = cast<int64>(at) * 128;
+    int64 f = 0;
+    while (f < 1536) {
+        float64 due = 1;
+        if (f >= from) {
+            due = at == 0 ? left : 1 - cast<float64>(f - from + 1) / 480;
+            if (due < left) { due = left; }
+        }
+        why = holdsNear(b: b, channel: x > 0 ? 1 : 0, frame: f, want: 0.5 * due, what: what);
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+unsafe fn string conedLater() {
+    string why = conedAsItPlays(at: 4, x: -1, fx: -1, left: 0.25, what: "coned as it plays, facing away");
+    if (why.isEmpty()) { why = conedAsItPlays(at: 4, x: 1, fx: -1, left: 1, what: "coned as it plays, facing the listener"); }
+    if (why.isEmpty()) { why = conedAsItPlays(at: 0, x: -1, fx: -1, left: 0.25, what: "coned before it starts, facing away"); }
+    return why;
+}
+
+// Eight plays one after another on a mixer's one voice node, at an emitter 1 ahead facing away or the listener, or at that
+// position with none, of a sound with a cone or one without: each is at its own level from its first frame, its node keeping
+// nothing of the play before.
+unsafe fn string eachPlayItsOwn() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Sound> rs = toneIn(mixer: m, frames: 256, options: conedAt(outerGain: 0.25), why: why);
+    Sound coned = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rp = toneIn(mixer: m, frames: 256, options: placedOptions(), why: why);
+    Sound plain = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> ra = madeIn(mixer: m, options: facingFrom(x: 0, z: -1, fx: 0, fz: -1), why: why);
+    Emitter away = match (give ra) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> rt = madeIn(mixer: m, options: facingFrom(x: 0, z: -1, fx: 0, fz: 1), why: why);
+    Emitter toward = match (give rt) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    InlineArray<float64>#(8) left = [0.25, 1, 0.25, 1, 0.25, 1, 1, 0.25];
+    int32 k = 0;
+    while (k < 8) {
+        if (k == 0 || k == 2 || k == 4 || k == 7) { Voice v = voiceOf(r: m.playAt(sound: coned, emitter: away), why: why, what: "play ${k}"); }
+        if (k == 1) { Voice v = voiceOf(r: m.playAtPosition(sound: coned, x: 0, y: 0, z: -1), why: why, what: "play ${k}"); }
+        if (k == 3) { Voice v = voiceOf(r: m.playAt(sound: coned, emitter: toward), why: why, what: "play ${k}"); }
+        if (k == 5) { Voice v = voiceOf(r: m.playAt(sound: plain, emitter: away), why: why, what: "play ${k}"); }
+        if (k == 6) { Voice v = voiceOf(r: m.playAt(sound: coned, emitter: toward), why: why, what: "play ${k}"); }
+        updated(mixer: m, n: 4);
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    isize i = 0;
+    while (i < 8) {
+        int64 f = 0;
+        while (f < 256) {
+            why = aheadAs(b: b, frame: cast<int64>(i) * 512 + f, left: left[i], what: "play ${i}");
+            if (!why.isEmpty()) { return why; }
+            f = f + 51;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// ---- what is set --------------------------------------------------------------------------------------------------------------
+
+// An emitter faces 0, 0, 0 until made or set otherwise, answered as set; one not finite is Range at a make and a set, and
+// changes nothing. A sound's cone is 360, 360 and 0 by default, or its options', every copy's as last set; an angle outside 0
+// to 360 or a gain outside 0 to 1, or not finite, is Range at a make and a set, and changes nothing.
+unsafe fn string asSet() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 128), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Emitter> r0 = emitterIn(mixer: m, why: why);
+    Emitter plain = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    if (plain.orientationX() != 0 || plain.orientationY() != 0 || plain.orientationZ() != 0) { return "a plain emitter faced a way"; }
+    EmitterOptions eo = EmitterOptions.make();
+    eo.orientationX = 1.5;
+    eo.orientationY = -2;
+    eo.orientationZ = 0.1;
+    Optional<Emitter> r1 = madeIn(mixer: m, options: eo, why: why);
+    Emitter e = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    if (e.orientationX() != 1.5 || e.orientationY() != -2 || e.orientationZ() != 0.1) { return "an emitter faced another way than its options'"; }
+    why = takes(r: e.setOrientation(x: 7, y: 8, z: 9), what: "setOrientation");
+    if (!why.isEmpty()) { return why; }
+    float32 inf = 1.0 / 0.0;
+    InlineArray<float32>#(3) bad = [inf, -inf, inf - inf];
+    isize i = 0;
+    while (i < 9) {
+        float32 x = i % 3 == 0 ? bad[i / 3] : 1;
+        float32 y = i % 3 == 1 ? bad[i / 3] : 1;
+        float32 z = i % 3 == 2 ? bad[i / 3] : 1;
+        why = refuses(r: e.setOrientation(x: x, y: y, z: z), want: "Range", what: "orientation ${i}");
+        if (!why.isEmpty()) { return why; }
+        EmitterOptions o = EmitterOptions.make();
+        o.orientationX = x;
+        o.orientationY = y;
+        o.orientationZ = z;
+        Result<Emitter, AudioError> r = Emitter.make(mixer: m, options: o);
+        string n = match (give r) { case Ok(value: v): "taken"; case Err(error: w): named(e: w); };
+        if (n != "Range") { return "an emitter made with orientation ${i} was ${n}, where Range was due"; }
+        i = i + 1;
+    }
+    if (e.orientationX() != 7 || e.orientationY() != 8 || e.orientationZ() != 9) { return "a refusal turned the emitter"; }
+    SoundOptions given = SoundOptions.make();
+    if (given.coneInnerAngle != 360 || given.coneOuterAngle != 360 || given.coneOuterGain != 0) { return "SoundOptions' cone was another than 360, 360 and 0"; }
+    SoundOptions so = placedOptions();
+    so.coneInnerAngle = 45.1;
+    so.coneOuterAngle = 100.3;
+    so.coneOuterGain = 0.3;
+    Optional<Sound> rs = toneIn(mixer: m, frames: 128, options: so, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Sound other = copy s;
+    if (other.coneInnerAngle() != 45.1 || other.coneOuterAngle() != 100.3 || other.coneOuterGain() != 0.3) { return "a sound's cone was another than its options'"; }
+    why = takes(r: other.setConeInnerAngle(coneInnerAngle: 0), what: "setConeInnerAngle(0)");
+    if (why.isEmpty()) { why = takes(r: other.setConeOuterAngle(coneOuterAngle: 360), what: "setConeOuterAngle(360)"); }
+    if (why.isEmpty()) { why = takes(r: other.setConeOuterGain(coneOuterGain: 1), what: "setConeOuterGain(1)"); }
+    if (!why.isEmpty()) { return why; }
+    float64 zero = 0;
+    InlineArray<float64>#(5) angles = [-0.001, 360.001, 1.0 / zero, -1.0 / zero, zero / zero];
+    InlineArray<float64>#(5) gains = [-0.001, 1.001, 1.0 / zero, -1.0 / zero, zero / zero];
+    i = 0;
+    while (i < 5) {
+        why = refuses(r: s.setConeInnerAngle(coneInnerAngle: angles[i]), want: "Range", what: "inner angle ${i}");
+        if (why.isEmpty()) { why = refuses(r: s.setConeOuterAngle(coneOuterAngle: angles[i]), want: "Range", what: "outer angle ${i}"); }
+        if (why.isEmpty()) { why = refuses(r: s.setConeOuterGain(coneOuterGain: gains[i]), want: "Range", what: "outer gain ${i}"); }
+        if (!why.isEmpty()) { return why; }
+        int32 which = 0;
+        while (which < 3) {
+            SoundOptions o = placedOptions();
+            if (which == 0) { o.coneInnerAngle = angles[i]; }
+            if (which == 1) { o.coneOuterAngle = angles[i]; }
+            if (which == 2) { o.coneOuterGain = gains[i]; }
+            Result<Sound, AudioError> r = soundIn(mixer: m, frames: 128, value: 1, options: o);
+            string n = match (give r) { case Ok(value: v): "taken"; case Err(error: w): named(e: w); };
+            if (n != "Range") { return "a sound made with refusal ${i} of its ${which} was ${n}, where Range was due"; }
+            which = which + 1;
+        }
+        i = i + 1;
+    }
+    if (s.coneInnerAngle() != 0 || s.coneOuterAngle() != 360 || s.coneOuterGain() != 1) { return "a sound's cone was not as last set on its copy"; }
+    return "";
+}
+
+// The events a mixer's context holds after an update that followed a turn of its emitter, a voice there of a sound with
+// `cone`: none more for a sound with none, three more for one with; and none for one with a cone where it was set as it was.
+unsafe fn string turnedByACone(bool cone, bool turns) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 1024), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Sound> rs = toneIn(mixer: m, frames: 1024, options: cone ? conedAt(outerGain: 0.25) : placedOptions(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    EmitterOptions eo = facingFrom(x: 0, z: -1, fx: 1, fz: 1);
+    eo.smoothingTime = 0.05;
+    Optional<Emitter> re = madeIn(mixer: m, options: eo, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    updated(mixer: m, n: 3);
+    isize before = eventsHeldIn(context: m.context());
+    if (why.isEmpty()) { why = takes(r: turns ? e.setOrientation(x: 2, y: 3, z: 4) : e.setOrientation(x: 1, y: 0, z: 1), what: "setOrientation"); }
+    m.update();
+    if (!why.isEmpty()) { return why; }
+    isize more = eventsHeldIn(context: m.context()) - before;
+    bool due = cone && turns;
+    if (due != (more > 0)) { return "a turn left ${more} events more held"; }
+    return "";
+}
+
+unsafe fn string turnedOnlyByACone() {
+    string why = turnedByACone(cone: true, turns: true);
+    if (!why.isEmpty()) { return "with a cone: ${why}"; }
+    why = turnedByACone(cone: false, turns: true);
+    if (!why.isEmpty()) { return "with none: ${why}"; }
+    why = turnedByACone(cone: true, turns: false);
+    if (!why.isEmpty()) { return "with a cone, set as it was: ${why}"; }
+    return "";
+}
+
+// ---- weighed by its cone --------------------------------------------------------------------------------------------------------
+
+// In a full mixer of two voices of a sound a quarter outside its cone, both 1 off, the older facing the listener and the
+// newer away, a play at 0.5 takes the newer's place; and with each turned about since the last update, the older's. A play of
+// it facing away is TooManyVoices beside two at 0.5, and turned to the listener takes one's place.
+unsafe fn string weighedByItsCone(bool turned) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Sound> rs = toneIn(mixer: m, frames: 4096, options: conedAt(outerGain: 0.25), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    SoundOptions half = SoundOptions.make();
+    half.gain = 0.5;
+    Optional<Sound> rf = toneIn(mixer: m, frames: 4096, options: half, why: why);
+    Sound flat = match (give rf) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r1 = madeIn(mixer: m, options: facingFrom(x: 1, z: 0, fx: -1, fz: 0), why: why);
+    Emitter first = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r2 = madeIn(mixer: m, options: facingFrom(x: -1, z: 0, fx: -1, fz: 0), why: why);
+    Emitter second = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+    Voice a = voiceOf(r: m.playAt(sound: s, emitter: first), why: why, what: "the play facing the listener");
+    m.update();
+    Voice b = voiceOf(r: m.playAt(sound: s, emitter: second), why: why, what: "the play facing away");
+    m.update();
+    if (turned) {
+        noted(why: why, r: first.setOrientation(x: 1, y: 0, z: 0), what: "the first's turn");
+        noted(why: why, r: second.setOrientation(x: 1, y: 0, z: 0), what: "the second's turn");
+    }
+    Voice c = voiceOf(r: m.play(sound: flat), why: why, what: "a play at 0.5");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: !turned, what: "the older voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: turned, what: "the newer voice"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<Mixer<OfflineAudioContext>> ro = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> o = match (give ro) { case Some(value: x): give x; case None: { return "the second mixer was refused"; } };
+    Optional<Sound> ru = toneIn(mixer: o, frames: 4096, options: conedAt(outerGain: 0.25), why: why);
+    Sound u = match (give ru) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rg = toneIn(mixer: o, frames: 4096, options: half, why: why);
+    Sound g = match (give rg) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r3 = madeIn(mixer: o, options: facingFrom(x: 1, z: 0, fx: 1, fz: 0), why: why);
+    Emitter third = match (give r3) { case Some(value: x): give x; case None: { return why; } };
+    Voice d = voiceOf(r: o.play(sound: g), why: why, what: "a play at 0.5");
+    Voice e = voiceOf(r: o.play(sound: g), why: why, what: "a second play at 0.5");
+    o.update();
+    if (why.isEmpty()) { why = playRefused(r: o.playAt(sound: u, emitter: third), want: "TooManyVoices", what: "a play facing away"); }
+    if (why.isEmpty()) { why = takes(r: third.setOrientation(x: -2, y: 0, z: 0), what: "the third's turn"); }
+    Voice f = voiceOf(r: o.playAt(sound: u, emitter: third), why: why, what: "a play facing the listener");
+    if (why.isEmpty()) { why = playsAs(mixer: o, voice: d, want: false, what: "the older voice at 0.5"); }
+    return why;
+}
+
+// A looping voice silent outside its cone, facing away: virtual, silent; and heard once turned to the listener.
+unsafe fn string virtualFacingAway() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 4096), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions so = conedAt(outerGain: 0);
+    so.loop = true;
+    Optional<Sound> rs = toneIn(mixer: m, frames: 128, options: so, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = madeIn(mixer: m, options: facingFrom(x: 0, z: -1, fx: 0, fz: -1), why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    updated(mixer: m, n: 8);
+    if (!why.isEmpty()) { return why; }
+    if (!m.playing(voice: v) || !m.isVirtual(voice: v)) { return "facing away it was not virtual"; }
+    why = takes(r: e.setOrientation(x: 0, y: 0, z: 1), what: "setOrientation");
+    m.update();
+    if (m.isVirtual(voice: v)) { return "turned to the listener it was virtual still"; }
+    updated(mixer: m, n: 23);
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 1024) {
+        if (sampleIn(b: b, channel: 0, frame: f) != 0) { return "facing away it was heard at frame ${f}"; }
+        f = f + 1;
+    }
+    f = 3072;
+    while (f < 4096) {
+        why = aheadAs(b: b, frame: f, left: 1, what: "turned to the listener");
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// ---- the three parameters ------------------------------------------------------------------------------------------------------------
+
+// How far off `faces` the way from `at` to `ear` is, in degrees; 0 facing no way.
+fn float64 offOf(Axis at, Axis faces, Axis ear) {
+    if (faces.size() == 0) { return 0; }
+    Axis d = Axis.of(x: ear.x - at.x, y: ear.y - at.y, z: ear.z - at.z);
+    if (d.size() == 0) { return 90; }
+    Axis c = Axis.of(x: faces.y * d.z - faces.z * d.y, y: faces.z * d.x - faces.x * d.z, z: faces.x * d.y - faces.y * d.x);
+    return atan2(y: c.size(), x: faces.along(other: d)) * DEGREES;
+}
+
+// How far round to the right of the listener's forward `faces` is, on the listener's plane; 0 facing no way.
+fn float64 roundOf(Ear ear, Axis faces) {
+    if (faces.size() == 0) { return 0; }
+    return ear.to(p: Axis.of(x: ear.at.x + faces.x, y: ear.at.y + faces.y, z: ear.at.z + faces.z), what: 1);
+}
+
+// How far round to the right of -Z the listener's forward is, on the plane of X and Z.
+fn float64 headingOf(Ear ear) {
+    if (ear.forward.x == 0 && ear.forward.z == 0) { return 0; }
+    return atan2(y: ear.forward.x, x: -ear.forward.z) * DEGREES;
+}
+
+// Half a turn to the right as half a turn to the left, which it is, and which the mixer answers.
+fn float64 halfTurn(float64 v) { return v == 180 ? -180 : v; }
+
+// "" when `voice`'s three are `cone`, `round` and `heading`, half a turn one way being half a turn the other.
+fn string turnsAre(ref Mixer<OfflineAudioContext> mixer, Voice voice, ref DynamicArray<GameParameter> by, float64 cone, float64 round,
+                   float64 heading, const ref string what) {
+    InlineArray<float64>#(3) due = [cone, round, heading];
+    InlineArray<string>#(3) names = ["cone angle", "orientation", "listener orientation"];
+    isize i = 0;
+    while (i < 3) {
+        float32 got = valueIn(mixer: mixer, voice: voice, by: by[i]);
+        float64 off = cast<float64>(got) - due[i];
+        if (i > 0 && off > 359) { off = off - 360; }
+        if (i > 0 && off < -359) { off = off + 360; }
+        if (!(off <= 0.00002 && off >= -0.00002)) { return "${what}: its ${names[i]} was ${got}, where ${due[i]} was due"; }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn ParameterType turnAt(isize i) {
+    return i == 0 ? ParameterType::ConeAngle : (i == 1 ? ParameterType::Orientation : ParameterType::ListenerOrientation);
+}
+
+fn DynamicArray<GameParameter> threeIn(ref Mixer<OfflineAudioContext> mixer, ref string why) {
+    DynamicArray<GameParameter> list = DynamicArray::<GameParameter>.empty();
+    isize i = 0;
+    while (i < 3) {
+        Optional<GameParameter> r = builtIn(mixer: mixer, type: turnAt(i: i), why: why);
+        match (give r) { case Some(value: p): list.add(item: give p); case None: {} };
+        i = i + 1;
+    }
+    return give list;
+}
+
+// A voice at an emitter, one at a position and one played nowhere, the last two facing no way: the emitter facing the listener,
+// away, to its right as the listener faces, up, and none; the listener facing each way along the plane and straight up; then two
+// hundred places and turns at random of both; and the emitter dropped, its voice as it was. Each as last set, with no
+// update between.
+unsafe fn string eachAsLastSet() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 64, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    DynamicArray<GameParameter> by = threeIn(mixer: m, why: why);
+    if (!why.isEmpty()) { return why; }
+    Optional<Sound> rs = heldSound(mixer: m, frames: FRAMES, value: 0.5);
+    Sound tune = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Voice a = playedFrom(r: m.playAt(sound: tune, emitter: car), why: why);
+    Voice b = playedFrom(r: m.playAtPosition(sound: tune, x: 5, y: 0, z: 0), why: why);
+    Voice c = playedFrom(r: m.play(sound: tune), why: why);
+    // The emitter 5 ahead: which way it faces, the listener's forward, and the three due.
+    InlineArray<float64>#(72) set = [0, 0, 1,   0, 0, -1,   0, 180, 0,
+                                     0, 0, -1,  0, 0, -1,   180, 0, 0,
+                                     2, 0, 0,   0, 0, -1,   90, 90, 0,
+                                     -2, 0, 0,  0, 0, -3,   90, -90, 0,
+                                     0, 1, 0,   0, 0, -1,   90, 0, 0,
+                                     0, 0, 0,   1, 0, 0,    0, 0, 90,
+                                     1, 0, -1,  -1, 0, 0,   135, 135, -90,
+                                     1, 0, 0,   0, 0, 1,    90, -90, 180];
+    Rng rng = Rng.fromSeed(seed: 135);
+    Ear ear = Ear.facing();
+    Axis at = Axis.of(x: 0, y: 0, z: -5);
+    Axis faces = Axis.of(x: 0, y: 0, z: 0);
+    put(emitter: car, at: at, why: why);
+    if (why.isEmpty()) { why = turnsAre(mixer: m, voice: a, by: by, cone: 0, round: 0, heading: 0, what: "facing no way"); }
+    isize k = 0;
+    while (why.isEmpty() && k < 208) {
+        if (k < 8) {
+            faces = Axis.of(x: set[k * 9], y: set[k * 9 + 1], z: set[k * 9 + 2]);
+            ear.forward = Axis.of(x: set[k * 9 + 3], y: set[k * 9 + 4], z: set[k * 9 + 5]);
+        } else {
+            at = anywhere(rng: rng);
+            faces = anywhere(rng: rng);
+            ear = turnedIn(rng: rng, at: anywhere(rng: rng));
+        }
+        put(emitter: car, at: at, why: why);
+        noted(why: why, r: car.setOrientation(x: f32(v: faces.x), y: f32(v: faces.y), z: f32(v: faces.z)), what: "a turn");
+        listenAt(mixer: m, ear: ear, why: why);
+        float64 cone = offOf(at: at, faces: faces, ear: ear.at);
+        float64 round = roundOf(ear: ear, faces: faces);
+        float64 heading = headingOf(ear: ear);
+        if (k < 8) {
+            // Said outright, so the reference is not held to itself alone.
+            float64 o1 = cone - set[k * 9 + 6];
+            float64 o2 = round - set[k * 9 + 7];
+            float64 o3 = heading - set[k * 9 + 8];
+            if (o1 * o1 > 0.0000001 || o2 * o2 > 0.0000001 || o3 * o3 > 0.0000001) { why = "turn ${k} is ${cone}, ${round} and ${heading} by the reference"; }
+        }
+        if (why.isEmpty()) { why = turnsAre(mixer: m, voice: a, by: by, cone: cone, round: round, heading: heading, what: "turn ${k}, at the emitter"); }
+        if (why.isEmpty()) { why = turnsAre(mixer: m, voice: b, by: by, cone: 0, round: 0, heading: heading, what: "turn ${k}, at a position"); }
+        if (why.isEmpty()) { why = turnsAre(mixer: m, voice: c, by: by, cone: 0, round: 0, heading: heading, what: "turn ${k}, played nowhere"); }
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    letGoEmitter(emitter: give car);
+    why = turnsAre(mixer: m, voice: a, by: by, cone: offOf(at: at, faces: faces, ear: ear.at), round: roundOf(ear: ear, faces: faces),
+                   heading: headingOf(ear: ear), what: "its emitter dropped");
+    if (!why.isEmpty()) { return why; }
+    ear.forward = Axis.of(x: 0, y: 1, z: 0);
+    ear.up = Axis.of(x: 0, y: 0, z: 1);
+    listenAt(mixer: m, ear: ear, why: why);
+    float32 up = valueIn(mixer: m, voice: a, by: by[2]);
+    if (why.isEmpty() && up != 0) { return "facing straight up the listener's orientation was ${up}, where 0 was due"; }
+    return why;
+}
+
+// A looping voice at 0.8, its level by its cone angle and which way the listener faces and its pitch by its orientation, at an
+// emitter turned at random before 32 updates, as the listener is: to the bit the voice by hand, given each change where it is due.
+unsafe fn string curvedAtRandom(uint64 seed) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = sceneMixer(memory: AudioMemory.global(), events: 128, voices: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<AudioBuffer> rb = toneBuffer();
+    AudioBuffer tone = match (give rb) { case Some(value: x): give x; case None: { return "the tone was refused"; } };
+    Optional<Sound> rs = loopedSound(mixer: m, buffer: tone, gain: 0.8);
+    Sound guard = match (give rs) { case Some(value: x): give x; case None: { return "the sound was refused"; } };
+    DynamicArray<GameParameter> by = threeIn(mixer: m, why: why);
+    if (!why.isEmpty()) { return why; }
+    levelBy(why: why, sound: guard, by: by[0], points: between2(at: 0, to: 0, at2: 180, to2: -18));
+    pitchBy(why: why, sound: guard, by: by[1], points: between2(at: -180, to: -600, at2: 180, to2: 600));
+    levelBy(why: why, sound: guard, by: by[2], points: between2(at: -180, to: -3, at2: 180, to2: 3));
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Hand> rh = handOf(buffer: tone, why: why);
+    Hand hand = match (give rh) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.playAt(sound: guard, emitter: e), why: why);
+    Axis faces = Axis.of(x: 0, y: 0, z: 0);
+    Ear ear = Ear.facing();
+    float32 lastLevel = -1;
+    float32 lastDetune = 0;
+    int64 u = 0;
+    while (u < FRAMES / 128) {
+        if (rng.nextFloat() < 0.4) {
+            faces = anywhere(rng: rng);
+            noted(why: why, r: e.setOrientation(x: f32(v: faces.x), y: f32(v: faces.y), z: f32(v: faces.z)), what: "a turn");
+        }
+        if (rng.nextFloat() < 0.2) { ear = turnedIn(rng: rng, at: anywhere(rng: rng)); listenAt(mixer: m, ear: ear, why: why); }
+        float64 off = offOf(at: Axis.of(x: 0, y: 0, z: 0), faces: faces, ear: ear.at);
+        float64 round = halfTurn(v: roundOf(ear: ear, faces: faces));
+        float64 heading = halfTurn(v: headingOf(ear: ear));
+        float32 level = driven(own: 0.8, decibels: onLine(x0: 0, y0: 0, x1: 180, y1: -18, v: off) + onLine(x0: -180, y0: -3, x1: 180, y1: 3, v: heading));
+        float32 detune = f32(v: onLine(x0: -180, y0: -600, x1: 180, y1: 600, v: round));
+        if (u == 0) {
+            hand.start(level: level, detune: detune, why: why);
+        } else {
+            if (level != lastLevel) { hand.levelTo(level: level, over: 0.01, why: why); }
+            if (detune != lastDetune) { hand.detuneTo(detune: detune, why: why); }
+        }
+        lastLevel = level;
+        lastDetune = detune;
+        m.update();
+        hand.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<AudioBuffer> rw = hand.ready();
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { return "the render by hand was not ready"; } };
+    return sameBits(want: want, got: got, channels: 1, what: "seed ${seed}");
+}
+
+unsafe fn string curvedByThem() {
+    uint64 seed = 1;
+    while (seed <= 24) {
+        string why = curvedAtRandom(seed: seed);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// Each of the three has its range and its type, takes no value set, and crosses as data by its type alone.
+unsafe fn string eachItsRange() {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> cp = addr(of: cells[0]);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = drawnFrom(memory: countedIn(cells: cp), buses: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    DynamicArray<GameParameter> by = threeIn(mixer: m, why: why);
+    if (!why.isEmpty()) { return why; }
+    InlineArray<float32>#(3) least = [0, -180, -180];
+    isize k = 0;
+    while (k < 3) {
+        float32 lo = by[k].minimum();
+        float32 hi = by[k].maximum();
+        if (lo != least[k] || hi != 180) { return "turn ${k}'s range was ${lo} to ${hi}"; }
+        bool same = match (by[k].type()) {
+            case ConeAngle: k == 0;
+            case Orientation: k == 1;
+            case ListenerOrientation: k == 2;
+            case GameControlled: false;
+            case Distance: false;
+            case Direction: false;
+            case Elevation: false;
+            case Speed: false;
+            case SpeedAbsolute: false;
+        };
+        if (!same) { return "turn ${k} was answered as another type"; }
+        if (!refusedWith(r: by[k].setValue(value: 1), want: "InvalidState")) { return "turn ${k} was set"; }
+        k = k + 1;
+    }
+    why = madeFrom(mixer: m, cells: cp, src: "{\"type\":\"ConeAngle\"}", want: "cone angle");
+    if (why.isEmpty()) { why = madeFrom(mixer: m, cells: cp, src: "{\"type\":\"Orientation\"}", want: "orientation"); }
+    if (why.isEmpty()) { why = madeFrom(mixer: m, cells: cp, src: "{\"type\":\"ListenerOrientation\"}", want: "listener orientation"); }
+    return why;
+}
+
+unsafe fn void facingTests(ref Tally t) {
+    t.verdict(name: "facing: a voice of a sound with a cone is heard by which way its emitter faces, turned at the next update, and whole at a position",
+              why: heardByItsEmitter());
+    t.verdict(name: "facing: turned, moved and given cones at random, a voice at an emitter is a voice node by hand's, to the bit", why: turnsAsByHand());
+    t.verdict(name: "facing: a cone given as it plays lands with which way its emitter faces, and before it starts from its first frame", why: conedLater());
+    t.verdict(name: "facing: plays one after another on one voice node are each at their own cone from their first frame", why: eachPlayItsOwn());
+    t.verdict(name: "facing: an emitter's orientation and a sound's cone answer as set, none by default, and are Range out of range", why: asSet());
+    t.verdict(name: "facing: a voice's node is turned only where its sound has a cone and its emitter turned", why: turnedOnlyByACone());
+    t.verdict(name: "facing: a voice and a play are weighed as their cones leave them", why: weighedByItsCone(turned: false));
+    t.verdict(name: "facing: a voice is weighed as its emitter was last turned, before an update turns it", why: weighedByItsCone(turned: true));
+    t.verdict(name: "facing: a voice silent outside its cone is virtual facing away, and heard once turned", why: virtualFacingAway());
+    t.verdict(name: "facing: how far a voice faces away, how far round, and which way the listener faces are as last set", why: eachAsLastSet());
+    t.verdict(name: "facing: a sound's level and pitch by the three are a voice's by hand, to the bit, as either turns", why: curvedByThem());
+    t.verdict(name: "facing: each of the three has its range and type, takes no value, and crosses as data", why: eachItsRange());
+}

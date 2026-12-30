@@ -187,6 +187,9 @@ fn string sameOptions(SoundOptions got, SoundOptions want) {
     if (got.refDistance != want.refDistance) { return "its ref distance was ${got.refDistance}, where ${want.refDistance} was due"; }
     if (got.maxDistance != want.maxDistance) { return "its max distance was ${got.maxDistance}, where ${want.maxDistance} was due"; }
     if (got.rolloffFactor != want.rolloffFactor) { return "its rolloff was ${got.rolloffFactor}, where ${want.rolloffFactor} was due"; }
+    if (got.coneInnerAngle != want.coneInnerAngle) { return "its inner angle was ${got.coneInnerAngle}, where ${want.coneInnerAngle} was due"; }
+    if (got.coneOuterAngle != want.coneOuterAngle) { return "its outer angle was ${got.coneOuterAngle}, where ${want.coneOuterAngle} was due"; }
+    if (got.coneOuterGain != want.coneOuterGain) { return "its outer gain was ${got.coneOuterGain}, where ${want.coneOuterGain} was due"; }
     if (got.nearSpread != want.nearSpread) { return "its near spread was ${got.nearSpread}, where ${want.nearSpread} was due"; }
     if (got.heightSpread != want.heightSpread) { return "its height spread was ${got.heightSpread}, where ${want.heightSpread} was due"; }
     if (got.loop != want.loop) { return "its loop was ${got.loop}, where ${want.loop} was due"; }
@@ -215,6 +218,9 @@ fn SoundOptions everyOption() {
     o.refDistance = 2;
     o.maxDistance = 50;
     o.rolloffFactor = 0.5;
+    o.coneInnerAngle = 60;
+    o.coneOuterAngle = 180;
+    o.coneOuterGain = 0.125;
     o.nearSpread = 3;
     o.heightSpread = 0.25;
     o.loop = true;
@@ -227,7 +233,7 @@ fn SoundOptions everyOption() {
 
 // A record naming every field, none its default, as `serializeJsonBuffer` writes it: each field in its order.
 fn string everyField() {
-    return "{\"gain\":0.5,\"priority\":7,\"fade\":0.25,\"voiceLimit\":3,\"steal\":\"Farthest\",\"pick\":\"Shuffle\",\"randomPitch\":50,\"randomVolume\":3,\"placed\":true,\"distanceModel\":\"Exponential\",\"refDistance\":2,\"maxDistance\":50,\"rolloffFactor\":0.5,\"nearSpread\":3,\"heightSpread\":0.25,\"loop\":true,\"loopStart\":0.125,\"loopEnd\":0.5,\"virtualReturn\":\"Resume\",\"cooldown\":0.0625,\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\",\"weight\":1},{\"name\":\"b\",\"weight\":2.5}],\"gainCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":2,\"label\":\"\",\"to\":-6,\"bend\":0}]}],\"pitchCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-50,\"bend\":0.5}]}]}";
+    return "{\"gain\":0.5,\"priority\":7,\"fade\":0.25,\"voiceLimit\":3,\"steal\":\"Farthest\",\"pick\":\"Shuffle\",\"randomPitch\":50,\"randomVolume\":3,\"placed\":true,\"distanceModel\":\"Exponential\",\"refDistance\":2,\"maxDistance\":50,\"rolloffFactor\":0.5,\"coneInnerAngle\":60,\"coneOuterAngle\":180,\"coneOuterGain\":0.125,\"nearSpread\":3,\"heightSpread\":0.25,\"loop\":true,\"loopStart\":0.125,\"loopEnd\":0.5,\"virtualReturn\":\"Resume\",\"cooldown\":0.0625,\"bus\":\"sfx\",\"variations\":[{\"name\":\"a\",\"weight\":1},{\"name\":\"b\",\"weight\":2.5}],\"gainCurves\":[{\"parameter\":\"speed\",\"points\":[{\"at\":2,\"label\":\"\",\"to\":-6,\"bend\":0}]}],\"pitchCurves\":[{\"parameter\":\"surface\",\"points\":[{\"at\":0,\"label\":\"mud\",\"to\":-50,\"bend\":0.5}]}]}";
 }
 
 // "" when `record` names the bus `bus` and the variations `a` weighted 1 and `b` weighted 2.5, or why not.
@@ -248,7 +254,7 @@ fn string namesAandB(const ref SoundRecord record, const ref string bus) {
 // A record read from nothing, "{}", and one made in code, `SoundRecord.make()`, each hold `SoundOptions`' defaults, the
 // master's bus and no variations, and write every field under its name.
 fn string readsDefaults() {
-    string want = "{\"gain\":1,\"priority\":128,\"fade\":0.01,\"voiceLimit\":0,\"steal\":\"Quietest\",\"pick\":\"RandomNoRepeat\",\"randomPitch\":0,\"randomVolume\":0,\"placed\":false,\"distanceModel\":\"Inverse\",\"refDistance\":1,\"maxDistance\":10000,\"rolloffFactor\":1,\"nearSpread\":2,\"heightSpread\":1,\"loop\":false,\"loopStart\":0,\"loopEnd\":0,\"virtualReturn\":\"Elapsed\",\"cooldown\":0,\"bus\":\"\",\"variations\":[],\"gainCurves\":[],\"pitchCurves\":[]}";
+    string want = "{\"gain\":1,\"priority\":128,\"fade\":0.01,\"voiceLimit\":0,\"steal\":\"Quietest\",\"pick\":\"RandomNoRepeat\",\"randomPitch\":0,\"randomVolume\":0,\"placed\":false,\"distanceModel\":\"Inverse\",\"refDistance\":1,\"maxDistance\":10000,\"rolloffFactor\":1,\"coneInnerAngle\":360,\"coneOuterAngle\":360,\"coneOuterGain\":0,\"nearSpread\":2,\"heightSpread\":1,\"loop\":false,\"loopStart\":0,\"loopEnd\":0,\"virtualReturn\":\"Elapsed\",\"cooldown\":0,\"bus\":\"\",\"variations\":[],\"gainCurves\":[],\"pitchCurves\":[]}";
     string why = "";
     Optional<SoundRecord> read = recordOf(src: "{}", why: why);
     SoundRecord r = match (give read) { case Some(value: x): give x; case None: { return "\"{}\": ${why}"; } };

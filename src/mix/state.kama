@@ -12,7 +12,7 @@
 //   such a drop until a walk leaves none marked.
 // - **It keeps the mixer's game parameters** (decision 133, `Parameters`), and the levels their curves drive, each
 //   named weakly, so it keeps none; and it counts the mixer's updates, by which a bus made since the last is told.
-// - **`EmitterPlace`** is where an emitter was last set and the seconds its moves glide over, drawn from the mixer's
+// - **`EmitterPlace`** is where an emitter was last set, which way it faces and the seconds its moves glide over, drawn from the mixer's
 //   memory and shared by the emitter and each voice playing at it, so a voice holds where its emitter last was once the
 //   emitter is dropped (decision 104).
 // - **`inRange`** is the upper tier's one range check of a level, a weight or a time: from 0 to the largest float32;
@@ -163,24 +163,31 @@ type resource MixerState {
     public fn void goneLeft(bool left) { this.dropped = left; }
 }
 
-// Where an emitter was last set, and the seconds its moves glide over (decisions 104 and 110), shared by the emitter and
-// each voice playing at it.
+// Where an emitter was last set, which way it faces, and the seconds its moves glide over (decisions 104, 110 and 135),
+// shared by the emitter and each voice playing at it.
 type resource EmitterPlace {
     float32 px = 0;
     float32 py = 0;
     float32 pz = 0;
+    float32 ox = 0;        // which way it faces: 0, 0, 0 for no way
+    float32 oy = 0;
+    float32 oz = 0;
     float32 vx = 0;        // how fast it goes and which way
     float32 vy = 0;
     float32 vz = 0;
     float32 glide = 0;
-    int64 moves = 0;       // how often it was set elsewhere than it was, or going otherwise
+    int64 moves = 0;       // how often it was set elsewhere than it was, facing or going otherwise
     OwnValues own;         // its own values of its mixer's game parameters (decision 133)
 
-    public ctor make(float32 x, float32 y, float32 z, float32 smoothingTime, AudioMemory memory) {
+    public ctor make(float32 x, float32 y, float32 z, float32 facesX, float32 facesY, float32 facesZ, float32 smoothingTime,
+                     AudioMemory memory) {
         this.own = OwnValues.make(memory: memory);
         this.px = x;
         this.py = y;
         this.pz = z;
+        this.ox = facesX;
+        this.oy = facesY;
+        this.oz = facesZ;
         this.glide = smoothingTime;
     }
 
@@ -195,14 +202,20 @@ type resource EmitterPlace {
     // Its own values of its mixer's game parameters, which what plays at it reads in place of the mixer's.
     public fn ref OwnValues values() { return this.own; }
 
+    public const fn float32 facesX() { return this.ox; }
+
+    public const fn float32 facesY() { return this.oy; }
+
+    public const fn float32 facesZ() { return this.oz; }
+
     public const fn float32 goesX() { return this.vx; }
 
     public const fn float32 goesY() { return this.vy; }
 
     public const fn float32 goesZ() { return this.vz; }
 
-    // How often it moved or its velocity changed, by which a voice knows to read again the curves that read where it is
-    // and how fast it goes.
+    // How often it moved or turned or its velocity changed, by which a voice knows to read again the curves that read
+    // where it is, which way it faces and how fast it goes.
     public const fn int64 moved() { return this.moves; }
 
     // It was set to `x`, `y` and `z`.
@@ -211,6 +224,14 @@ type resource EmitterPlace {
         this.px = x;
         this.py = y;
         this.pz = z;
+    }
+
+    // It was turned to face `x`, `y` and `z`.
+    public fn void turnTo(float32 x, float32 y, float32 z) {
+        if (x != this.ox || y != this.oy || z != this.oz) { this.moves = this.moves + 1; }
+        this.ox = x;
+        this.oy = y;
+        this.oz = z;
     }
 
     // Its velocity was set to `x`, `y` and `z`.

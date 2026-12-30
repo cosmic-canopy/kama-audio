@@ -395,7 +395,9 @@ kyoten's fps example (KYR-65).
        and a record. FEATURES: Distance attenuation. *Built 2026-12-30 (SPEC.md § A voice in one node, Held at its
        `maxDistance`).*
      - **7d. cones:** Web Audio's three on `PannerNode` and on a voice, an emitter's facing, and FMOD's cone angle and
-       orientations as built-in parameters (decision 133). FEATURES: Cones.
+       orientations as built-in parameters (decision 133). FEATURES: Cones. *Built 2026-12-30 (SPEC.md § Space: the panner
+       and the listener, The panner's render; § A voice in one node, Which way it faces; § Emitters and the listener;
+       decision 135).*
      - **7e. a voice's filter:** one low-pass a voice carries, its cutoff the lower of what air absorption asks by distance
        and what the program sets for an occluded sound, with occlusion's level. Asked: whether air absorption is on by
        default. FEATURES: Air absorption, Occlusion and transmission.

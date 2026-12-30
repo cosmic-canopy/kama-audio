@@ -10,9 +10,11 @@
 //   is read. Each call answers as the buffer source's does, and is written once, behind the hold both share.
 // - **Its level is `gain()`,** a gain node's `gain`: a-rate, 1 by default, unbounded.
 // - **Its place is a panner's** (decisions 105 and 106): its position and orientation, six a-rate parameters, and its
-//   five attributes, each with the panner's refusals, written once in `audio::graph`'s placing.
+//   eight attributes, each with the panner's refusals, written once in `audio::graph`'s placing.
 // - **Past its `maxDistance()` it is no quieter** (decision 134), by any distance model, where Web Audio's "inverse" and
 //   "exponential", a panner's, go on down. `heldDistanceGain` answers the gain it has at a distance.
+// - **Its cone never steps** (decision 135): its gain by a panner's cone moves no faster than from 1 to 0 in 10 ms,
+//   however far it or the listener turns at once and whatever is set, where a panner's steps.
 // - **Placed, it may narrow toward the middle** (decision 134), past Web Audio's: by `nearSpread()`, its nearness, from
 //   none at that many `refDistance`s from the listener to the middle at it, and by `heightSpread()`, as much of the
 //   square of its elevation's sine, so all of it one straight above or below is in the middle. Both are 0 by default, off,
@@ -34,6 +36,8 @@ import { audio::graph::heldGain, audio::graph::modelValue,
          audio::graph::setPanningModelOf, audio::graph::distanceModelOf, audio::graph::setDistanceModelOf,
          audio::graph::refDistanceOf, audio::graph::setRefDistanceOf, audio::graph::maxDistanceOf,
          audio::graph::setMaxDistanceOf, audio::graph::rolloffFactorOf, audio::graph::setRolloffFactorOf,
+         audio::graph::coneInnerAngleOf, audio::graph::setConeInnerAngleOf, audio::graph::coneOuterAngleOf,
+         audio::graph::setConeOuterAngleOf, audio::graph::coneOuterGainOf, audio::graph::setConeOuterGainOf,
          audio::graph::NEAR_SPREAD, audio::graph::HEIGHT_SPREAD, audio::graph::spreadsInRange, audio::graph::nearSpreadOf,
          audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, audio::graph::keepPlace, AudioNode,
          BaseAudioContext, AudioError, AudioParam, AudioBuffer, AudioBufferSourceOptions, PannerOptions, PanningModelType,
@@ -244,6 +248,25 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> setRolloffFactor(float64 rolloffFactor) {
         return setRolloffFactorOf(h: this.hold, first: PLACE, rolloffFactor: rolloffFactor);
+    }
+
+    // A panner's cone (`PannerNode`'s), its gain never moving faster than from 1 to 0 in 10 ms.
+    public const fn float64 coneInnerAngle() { return coneInnerAngleOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setConeInnerAngle(float64 coneInnerAngle) {
+        return setConeInnerAngleOf(h: this.hold, first: PLACE, coneInnerAngle: coneInnerAngle);
+    }
+
+    public const fn float64 coneOuterAngle() { return coneOuterAngleOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setConeOuterAngle(float64 coneOuterAngle) {
+        return setConeOuterAngleOf(h: this.hold, first: PLACE, coneOuterAngle: coneOuterAngle);
+    }
+
+    public const fn float64 coneOuterGain() { return coneOuterGainOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setConeOuterGain(float64 coneOuterGain) {
+        return setConeOuterGainOf(h: this.hold, first: PLACE, coneOuterGain: coneOuterGain);
     }
 
     // How many `refDistance`s from the listener it begins to narrow toward the middle, which it reaches at the listener

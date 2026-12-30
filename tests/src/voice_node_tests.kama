@@ -55,6 +55,12 @@ type value Scene {
     public float64 near = 1;
     public float64 most = 10000;
     public float64 rolloff = 1;
+    public float32 facesX = 1;        // which way it faces, Web Audio's default, and its cone, or none
+    public float32 facesY = 0;
+    public float32 facesZ = 0;
+    public float64 coneInner = 360;
+    public float64 coneOuter = 360;
+    public float64 coneOuterGain = 0;
     public float32 listenerX = 0;
     public float32 listenerZ = 0;
     public float64 when = 0;          // the start, in seconds
@@ -144,6 +150,16 @@ fn Scene sceneOf(uint64 seed) {
             s.resumeFade = between(rng: rng, lo: 0, hi: 0.003);
         }
     }
+    // Drawn last, so every scene is what it was before cones; and none where it moves, past which a voice's cone, which
+    // never steps, need not keep up with a panner's (decision 135; cone_tests.kama).
+    if (s.moveFrom < 0 && rng.chance(p: 0.7)) {
+        s.facesX = cast<float32>(between(rng: rng, lo: -1, hi: 1));
+        s.facesY = cast<float32>(between(rng: rng, lo: -1, hi: 1));
+        s.facesZ = cast<float32>(between(rng: rng, lo: -1, hi: 1));
+        s.coneInner = between(rng: rng, lo: 0, hi: 180);
+        s.coneOuter = between(rng: rng, lo: 180, hi: 360);
+        s.coneOuterGain = rng.nextFloat();
+    }
     return s;
 }
 
@@ -224,6 +240,12 @@ fn PannerOptions pannerOptionsOf(Scene s) {
     po.refDistance = s.near;
     po.maxDistance = s.most;
     po.rolloffFactor = s.rolloff;
+    po.orientationX = s.facesX;
+    po.orientationY = s.facesY;
+    po.orientationZ = s.facesZ;
+    po.coneInnerAngle = s.coneInner;
+    po.coneOuterAngle = s.coneOuter;
+    po.coneOuterGain = s.coneOuterGain;
     return po;
 }
 
@@ -981,8 +1003,8 @@ unsafe fn void voiceNodeTests(ref Tally t) {
               why: startsAgainAsTheChain(placed: true));
     t.verdict(name: "voice-node: started again at its end, unplaced, as the chain started again, to the bit",
               why: startsAgainAsTheChain(placed: false));
-    string own = attributesDrawn(voiced: false, bytes: 80);
-    if (own.isEmpty()) { own = attributesDrawn(voiced: true, bytes: 112); }
+    string own = attributesDrawn(voiced: false, bytes: 128);
+    if (own.isEmpty()) { own = attributesDrawn(voiced: true, bytes: 168); }
     t.verdict(name: "voice-node: a panner's and a voice's attributes are in its own block, OutOfMemory with no room, given back once it is freed",
               why: own);
 }

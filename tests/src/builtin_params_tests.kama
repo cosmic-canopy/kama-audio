@@ -20,7 +20,7 @@ import { Tally, named, noted, playedFrom, readyIn, countedIn, sceneMixer, mixerF
          std::collections::DynamicArray, std::memory::Owned, std::random::Rng, std::math::sqrt, std::math::atan2, std::math::sin, std::math::cos,
          std::serialization::text::json::deserializeJsonBuffer, std::serialization::text::json::serializeJsonBuffer };
 
-export { builtinParamsTests, Axis, less, f32, put, anywhere, builtIn, valueIn, refusedWith, madeFrom };
+export { builtinParamsTests, Axis, Ear, turnedIn, listenAt, less, f32, put, anywhere, builtIn, valueIn, refusedWith, madeFrom };
 
 // ---- where a voice is, worked here alone ------------------------------------------------------------------------------------
 
@@ -724,7 +724,7 @@ unsafe fn string hasItsOwnRange() {
         float32 lo = by[k].minimum();
         float32 hi = by[k].maximum();
         if (lo != least[k] || hi != most[k]) { return "type ${k}'s range was ${lo} to ${hi}"; }
-        int32 at = match (by[k].type()) { case GameControlled: -1; case Distance: 0; case Direction: 1; case Elevation: 2; case Speed: 3; case SpeedAbsolute: 4; };
+        int32 at = match (by[k].type()) { case GameControlled: -1; case Distance: 0; case Direction: 1; case Elevation: 2; case Speed: 3; case SpeedAbsolute: 4; case ConeAngle: 5; case Orientation: 6; case ListenerOrientation: 7; };
         if (cast<isize>(at) != k) { return "type ${k} was answered as ${at}"; }
         if (by[k].discrete() || by[k].valueNamed(label: "near").isSome()) { return "type ${k} was discrete, or had a label"; }
         k = k + 1;
@@ -738,6 +738,9 @@ unsafe fn string hasItsOwnRange() {
         case Elevation: false;
         case Speed: false;
         case SpeedAbsolute: false;
+        case ConeAngle: false;
+        case Orientation: false;
+        case ListenerOrientation: false;
     };
     if (!game) { return "one the game sets was answered as another type"; }
     return why;
@@ -828,6 +831,9 @@ unsafe fn string madeFrom(ref Mixer<OfflineAudioContext> mixer, UnsafePtr<int64>
             case Elevation: "elevation";
             case Speed: "speed";
             case SpeedAbsolute: "speed absolute";
+            case ConeAngle: "cone angle";
+            case Orientation: "orientation";
+            case ListenerOrientation: "listener orientation";
         };
         case Err(error: e): named(e: e);
     };
@@ -876,6 +882,9 @@ unsafe fn string crossesAsData() {
             case Direction: false;
             case Speed: false;
             case SpeedAbsolute: false;
+            case ConeAngle: false;
+            case Orientation: false;
+            case ListenerOrientation: false;
         };
         case Err(error: e): false;
     };

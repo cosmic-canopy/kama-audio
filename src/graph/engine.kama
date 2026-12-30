@@ -95,7 +95,7 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, DISTANCE_MODEL,
-         REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, NEAR_SPREAD, HEIGHT_SPREAD, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE, Pan,
+         REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, VOICE_CONED, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE, Pan,
          PanRules, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
          std::math::pow, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, BIQUAD_HEAD, BIQUAD_CHANNELS,
          BIQUAD_COMPUTED, Coefficients, computedFrequency, coefficientsOf, biquadStep, COMPRESSOR_THRESHOLD,
@@ -126,13 +126,26 @@ comptime float64 LEAST_NORMAL = 1.1754943508222875e-38;
 }
 
 // Where a source's own parameters begin among those that place it, after the listener's nine (`Engine.placing`); and
-// where among them the k-th of the twelve that move it is, its position's three, then the listener's nine.
+// where among them the k-th of the fifteen that move it is: its position's three, then the listener's nine, then which way it
+// faces, its orientation's three, read only where it has a cone.
 comptime isize PLACED = 9;
 
-@noheap fn isize movingAt(isize k) { return k < 3 ? PLACED + k : k - 3; }
+@noheap fn isize movingAt(isize k) { return k < 3 ? PLACED + k : (k < 12 ? k - 3 : PLACED + k - 9); }
+
+// How long a voice's cone takes from 1 to 0 at the fastest, in seconds (decision 135): it never steps.
+comptime float64 CONE_GLIDE = 0.01;
+
+// `from` moved to `to`, by `step` at most.
+@noheap fn float64 nearer(float64 from, float64 to, float64 step) {
+    if (to > from + step) { return from + step; }
+    return to < from - step ? from - step : to;
+}
 
 // Where the state of a panner or a voice holds the attribute `which`, by its index in a panner (decision 135).
 @noheap fn isize keptAt(int64 which) { return cast<isize>(which - PANNER_PARAMETERS); }
+
+// Where a voice's state holds its cone's gain as its last frame was heard by it, below 0 before its playback's first.
+comptime isize CONED = cast<isize>(VOICE_CONED);
 
 // What a panner is panned by besides where it is, its attributes as its state, `kept`, holds them; a voice's the same,
 // and its own past them (`Engine.levelAndPlace`).
@@ -142,6 +155,10 @@ comptime isize PLACED = 9;
     by.near = kept[keptAt(which: REF_DISTANCE)];
     by.most = kept[keptAt(which: MAX_DISTANCE)];
     by.rolloff = kept[keptAt(which: ROLLOFF_FACTOR)];
+    by.inner = kept[keptAt(which: CONE_INNER)];
+    by.outer = kept[keptAt(which: CONE_OUTER)];
+    by.outerGain = kept[keptAt(which: CONE_OUTER_GAIN)];
+    by.coned = by.inner != 360;   // within an inner angle of 360 is everywhere, whatever the outer
     return by;
 }
 
@@ -1290,7 +1307,7 @@ type resource Engine {
             return;
         }
         PanRules by = panRulesOf(kept: n.state);
-        this.pan(slot: slot, ps: ps, by: by, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1);
+        this.pan(slot: slot, ps: ps, by: by, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1, heard: null);
     }
 
     // A voice's level and place (decisions 118 and 119), after its playback, its pause and its fade: its block times its
@@ -1321,7 +1338,7 @@ type resource Engine {
         by.holds = true;
         by.nearSpread = kept[keptAt(which: NEAR_SPREAD)];
         by.heightSpread = kept[keptAt(which: HEIGHT_SPREAD)];
-        this.pan(slot: slot, ps: ps, by: by, bc: bc, blend: blend, blendSteady: blendSteady, level: at);
+        this.pan(slot: slot, ps: ps, by: by, bc: bc, blend: blend, blendSteady: blendSteady, level: at, heard: addr(of: kept[CONED]));
     }
 
     // The parameters that place `owner`'s source, the listener's nine, then from `PLACED` its own six from its parameter
@@ -1336,8 +1353,12 @@ type resource Engine {
     // (decision 106): a panner's law, written once.
     //
     // - **Each frame's pan comes from the parameters' values at it,** every one a-rate: computed once for the quantum
-    //   when none of the twelve that place the source and the listener moves inside it, as Chromium computes once while
-    //   none has sample-accurate values, and at every frame otherwise.
+    //   when none of the twelve that place the source and the listener, nor, with a cone, the three it is turned by, moves
+    //   inside it, as Chromium computes once while none has sample-accurate values, and at every frame otherwise.
+    // - **Its cone's gain,** in the pan's `gain` (decision 135), is where its place and its turn put it, at every frame, a
+    //   panner's; a voice's moves there from where its last frame left it, `heard`, no faster than from 1 to 0 in
+    //   `CONE_GLIDE`, so neither a turn nor a set clicks: one there already with nothing moving is computed once, and one with
+    //   no cone is on its way to 1. `heard` is null for a panner.
     // - **Its input is at most two channels:** a block of more, a voice's, is down-mixed to stereo by the speaker rules
     //   first, as a panner's input mixes it (`mixInto`), the same float32 steps. Each sample is then computed in float64
     //   and rounded once. Its output is stereo, and in a node of one channel its down-mix, half of each, counted as any
@@ -1353,13 +1374,14 @@ type resource Engine {
     //   the frame, called from both loops, is compiled out of line, its pan copied and the block's place read again at
     //   every frame, 3 % of sfx's render (CI's Linux count on 6842cad, 2026-12-24).
     @noheap unsafe fn void pan(int64 slot, ref InlineArray<int64>#(15) ps, const ref PanRules by, Cursor bc, int64 blend,
-                               bool blendSteady, float64 level) {
-        // The source's position, then the listener's nine (`movingAt`).
-        InlineArray<Cursor>#(12) cursors = [Cursor.make(first: -1); (12)];
-        InlineArray<float64>#(12) values = [0.0; (12)];
+                               bool blendSteady, float64 level, UnsafePtr<float64> heard) {
+        // The source's position, then the listener's nine, then with a cone the source's orientation (`movingAt`).
+        InlineArray<Cursor>#(15) cursors = [Cursor.make(first: -1); (15)];
+        InlineArray<float64>#(15) values = [0.0; (15)];
+        isize moving = by.coned ? 15 : 12;
         bool steady = true;
         isize k = 0;
-        while (k < 12) {
+        while (k < moving) {
             int64 p = ps[movingAt(k: k)];
             cursors[k] = this.automation.cursorAt(parameter: p, frame: this.clock);
             steady = steady && this.automation.steady(c: cursors[k], frame: this.clock, frames: QUANTUM);
@@ -1370,9 +1392,19 @@ type resource Engine {
         bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
         Pan pan = panOf(values: values, stereo: stereo, by: by);
+        // The cone's gain before this quantum, and the most it moves in a frame: a panner's any way.
+        float64 cone = pan.cone;
+        float64 step = 1;
+        if (heard != null) {
+            if (heard[0] >= 0) { cone = heard[0]; }
+            step = 1 / (CONE_GLIDE * cast<float64>(this.rate));
+        }
+        bool still = steady && cone == pan.cone;
+        pan.gain = pan.gain * cone;
         if (!blendSteady || level < 1) {
-            this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, steady: steady, pan: pan, bc: bc,
-                          blend: blend, blendSteady: blendSteady, level: level, by: by);
+            cone = this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, moving: moving, still: still, pan: pan,
+                                 cone: cone, step: step, bc: bc, blend: blend, blendSteady: blendSteady, level: level, by: by);
+            if (heard != null) { heard[0] = cone; }
             return;
         }
         if (inputs > 2) { this.mixDown(slot: slot, from: inputs); }
@@ -1381,16 +1413,18 @@ type resource Engine {
         isize frames = cast<isize>(QUANTUM);
         isize i = 0;
         while (i < frames) {
-            if (!steady) {
+            if (!still) {
                 int64 frame = this.clock + cast<int64>(i);
                 k = 0;
-                while (k < 12) {
+                while (k < moving) {
                     int64 p = ps[movingAt(k: k)];
                     this.automation.advance(c: cursors[k], parameter: p, frame: frame);
                     values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: p, frame: frame)));
                     k = k + 1;
                 }
                 pan = panOf(values: values, stereo: stereo, by: by);
+                cone = nearer(from: cone, to: pan.cone, step: step);
+                pan.gain = pan.gain * cone;
             }
             float64 inL = cast<float64>(l[i]);
             float64 inR = stereo ? cast<float64>(r[i]) : 0;
@@ -1404,6 +1438,7 @@ type resource Engine {
             }
             i = i + 1;
         }
+        if (heard != null) { heard[0] = cone; }
         this.outputs[slot].channels = folded ? 1 : 2;
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
     }
@@ -1454,7 +1489,10 @@ type resource Engine {
             }
             case Meter(channels: c): { meterClear(state: state, floats: floats); }
             case Panner: { this.clearKept(kind: kind, state: state); }
-            case Voice(playbackRate: r, detune: d): { this.clearKept(kind: kind, state: state); }
+            case Voice(playbackRate: r, detune: d): {
+                this.clearKept(kind: kind, state: state);
+                state[CONED] = -1;
+            }
             case _: {
                 int64 i = 0;
                 while (i < floats) {
@@ -1845,31 +1883,34 @@ type resource Engine {
     // `pan`'s blended quantum (decision 118), each frame: the block's channels read whole, their stereo down-mix panned
     // as `pan` pans it, and each of the destination's channels written the unpanned and the placed, each mixed to them
     // by the speaker rules, blended in gain at the blend's value there. The block then carries the destination's
-    // channels.
-    @noheap fn void blendPan(int64 slot, ref InlineArray<int64>#(15) ps, ref InlineArray<Cursor>#(12) cursors,
-                             ref InlineArray<float64>#(12) values, bool steady, Pan pan, Cursor bc, int64 blend,
-                             bool blendSteady, float64 level, const ref PanRules by) {
+    // channels. It answers its cone's gain at its last frame.
+    @noheap fn float64 blendPan(int64 slot, ref InlineArray<int64>#(15) ps, ref InlineArray<Cursor>#(15) cursors,
+                                ref InlineArray<float64>#(15) values, isize moving, bool still, Pan pan, float64 cone, float64 step,
+                                Cursor bc, int64 blend, bool blendSteady, float64 level, const ref PanRules by) {
         int32 inputs = this.outputs[slot].channels;
         bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
         int32 placed = folded ? 1 : 2;
         int32 speakers = this.channelCount;
         Pan p = pan;
+        float64 left = cone;
         float64 l = level;
         InlineArray<float32>#(32) x = [0.0; (32)];
         InlineArray<float64>#(2) y = [0.0; (2)];
         int64 i = 0;
         while (i < QUANTUM) {
             int64 frame = this.clock + i;
-            if (!steady) {
+            if (!still) {
                 isize k = 0;
-                while (k < 12) {
+                while (k < moving) {
                     int64 q = ps[movingAt(k: k)];
                     this.automation.advance(c: cursors[k], parameter: q, frame: frame);
                     values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: q, frame: frame)));
                     k = k + 1;
                 }
                 p = panOf(values: values, stereo: stereo, by: by);
+                left = nearer(from: left, to: p.cone, step: step);
+                p.gain = p.gain * left;
             }
             if (!blendSteady) {
                 this.automation.advance(c: bc, parameter: blend, frame: frame);
@@ -1919,6 +1960,7 @@ type resource Engine {
         }
         this.outputs[slot].channels = speakers;
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
+        return left;
     }
 
     // A frame's `inputs` channels, `x`, mixed to stereo channel `target` as `mixInto` mixes them: the first that goes to
@@ -2320,6 +2362,10 @@ type resource Engine {
                                 EngineNode anew = EngineNode.make(kind: n.kind);
                                 anew.released = n.released;
                                 anew.state = n.state;   // its attributes, the program's still (decision 135)
+                                match (n.kind) {
+                                    case Voice(playbackRate: ratio, detune: cents): { anew.state[CONED] = -1; }   // at its own cone from its first frame
+                                    case _: {}
+                                };
                                 this.keepNode(id: id, node: anew);
                             }
                         }

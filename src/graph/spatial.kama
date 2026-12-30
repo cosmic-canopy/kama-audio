@@ -17,12 +17,15 @@
 //   spreads leave it (`widthOf`), before the law, so its power and its distance's gain are as they were.
 // - **A voice's distance is held at its `maxDistance`,** past Web Audio (decision 134), whose "inverse" and "exponential"
 //   go on down past it (`heldGain`).
-// - **The cones come with their rung:** at their defaults, 360 degrees inside and out, the cone gain is 1, so the
-//   panner's orientation changes nothing yet.
+// - **A cone's gain is by the angle off the way the source faces** (decision 135; Web Audio's § Sound Cones), `coneGain`:
+//   1 within half its inner angle, its outer gain past half its outer one, and between them in a straight line by the
+//   angle. A source facing no way has none, by the spec; and one at the listener, which is in no direction from it, is 90
+//   degrees off, as Chromium's dot product with a zero vector makes it.
 
 import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::math::pow };
 
-export { Vec3, Pan, PanRules, panOf, stereoPanOf, distanceGain, heldGain, distanceTo, azimuthOf, elevationOf };
+export { Vec3, Pan, PanRules, panOf, stereoPanOf, distanceGain, heldGain, distanceTo, azimuthOf, elevationOf, coneAngle,
+         coneGain };
 
 comptime float64 PI = 3.141592653589793;
 
@@ -141,14 +144,38 @@ type value Bearing {
     return distanceGain(model: model, distance: d, near: near, most: most, rolloff: rolloff);
 }
 
+// How far off the way it faces, `faces`, a direction of any length, the source at `source` has the listener at `listener`, in
+// degrees from 0 to 180: 0 facing no way, and 90 at the listener (the file's head).
+@noheap fn float64 coneAngle(Vec3 source, Vec3 faces, Vec3 listener) {
+    if (faces.x == 0 && faces.y == 0 && faces.z == 0) { return 0; }
+    float64 along = dot(a: unit(a: minus(a: listener, b: source)), b: unit(a: faces));
+    if (along < -1) { along = -1; } else if (along > 1) { along = 1; }
+    return 180 * acos(x: along) / PI;
+}
+
+// What a cone of `inner` and `outer` degrees leaves of the level of a source at `source` facing `faces`, to the listener at
+// `listener` (Web Audio's § Sound Cones): 1 within half the inner, `outerGain` past half the outer, and between them in a
+// straight line by the angle. An angle below 0 is its size's. Facing no way it is 1, 0 degrees off being within any.
+@noheap fn float64 coneGain(Vec3 source, Vec3 faces, Vec3 listener, float64 inner, float64 outer, float64 outerGain) {
+    float64 off = coneAngle(source: source, faces: faces, listener: listener);
+    float64 lo = (inner < 0 ? -inner : inner) / 2;
+    float64 hi = (outer < 0 ? -outer : outer) / 2;
+    if (off <= lo) { return 1; }
+    if (off >= hi) { return outerGain; }
+    float64 x = (off - lo) / (hi - lo);
+    return (1 - x) + outerGain * x;
+}
+
 // One frame's pan (Web Audio's § Equal-power Panning, then § Distance Effects, and its StereoPannerNode's own, the same
 // law): a mono input `x` goes out as `x * left` and `x * right`. A stereo one, panned to the left (`leftSide`, an
 // azimuth or a pan at or below 0), keeps its left and adds its right times `left`, and its right is times `right`; on
-// the right, the other way round. A panner's are then times `gain`, the distance gain, and a stereo panner's is 1.
+// the right, the other way round. A panner's are then times `gain`, the distance gain times its cone's, `cone` here, which
+// the engine puts in it (`Engine.pan`), and a stereo panner's is 1.
 type value Pan {
     public float64 left = 0;
     public float64 right = 0;
     public float64 gain = 1;
+    public float64 cone = 1;
     public bool leftSide = true;
 
     public ctor make() { }
@@ -173,14 +200,18 @@ type value Pan {
 }
 
 // What a source is panned by besides where it is, its attributes' values: a panner's distance model and its three
-// (`distanceGain`), whether it `holds` past the last of them, as a voice does (`heldGain`), and a voice's two spreads
-// (`widthOf`), 0 for a panner.
+// (`distanceGain`), whether it `holds` past the last of them, as a voice does (`heldGain`), its cone's three where it is
+// `coned` (`coneGain`), and a voice's two spreads (`widthOf`), 0 for a panner.
 type value PanRules {
     public float64 model = 1;
     public float64 near = 1;
     public float64 most = 10000;
     public float64 rolloff = 1;
     public bool holds = false;
+    public bool coned = false;
+    public float64 inner = 360;
+    public float64 outer = 360;
+    public float64 outerGain = 0;
     public float64 nearSpread = 0;
     public float64 heightSpread = 0;
 
@@ -197,8 +228,8 @@ type value PanRules {
 }
 
 // The pan of the source at `values` 0 to 2 for the listener at 3 to 5, facing 6 to 8 with up 9 to 11, of a `stereo`
-// input or a mono one, by `by`.
-@noheap fn Pan panOf(const ref InlineArray<float64>#(12) values, bool stereo, const ref PanRules by) {
+// input or a mono one, by `by`; and with a cone, the source facing 12 to 14, its gain beside it, `cone`.
+@noheap fn Pan panOf(const ref InlineArray<float64>#(15) values, bool stereo, const ref PanRules by) {
     Vec3 source = Vec3.of(x: values[0], y: values[1], z: values[2]);
     Vec3 listener = Vec3.of(x: values[3], y: values[4], z: values[5]);
     Vec3 forward = Vec3.of(x: values[6], y: values[7], z: values[8]);
@@ -220,6 +251,10 @@ type value PanRules {
     pan.gain = by.holds
         ? heldGain(model: by.model, distance: at.distance, near: by.near, most: by.most, rolloff: by.rolloff)
         : distanceGain(model: by.model, distance: at.distance, near: by.near, most: by.most, rolloff: by.rolloff);
+    if (by.coned) {
+        pan.cone = coneGain(source: source, faces: Vec3.of(x: values[12], y: values[13], z: values[14]), listener: listener,
+                            inner: by.inner, outer: by.outer, outerGain: by.outerGain);
+    }
     return pan;
 }
 

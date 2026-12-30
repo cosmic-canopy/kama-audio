@@ -2283,28 +2283,32 @@ Web Audio's § AudioBufferSourceNode).
 **Web Audio's `PannerNode` and `AudioListener`, the first part of the sounds an fps needs** (AUD-30's first part;
 decisions 3, 103, 105 and 106; Web Audio's § PannerNode, § AudioListener and § Spatialization/Panning, read from
 its editor's draft at `afa7542e`): their parameters and attributes, and the panner's render, its "equalpower" model
-and the three distance models. The cones come with their row, and HRTF with its rungs (AUD-15 to AUD-18).
+the three distance models and the sound cone (step 7d, decision 135). HRTF comes with its rungs (AUD-15 to AUD-18).
 
 ### `audio::PannerNode`
 
 - **Made like every node** (decisions 4, 34 and 35), with `PannerNode.make(context:, options:)`, a counted resource
   with a bare hand-off that moves. `PannerOptions.make()` takes Web Audio's defaults: `panningModel`
   `PanningModelType::EqualPower`, `distanceModel` `DistanceModelType::Inverse`, a position of 0, 0, 0, an orientation
-  of 1, 0, 0 (`float32`), `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1 (`float64`).
+  of 1, 0, 0 (`float32`), `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1, and no cone, `coneInnerAngle` 360,
+  `coneOuterAngle` 360 and `coneOuterGain` 0 (`float64`).
 - **Its make sends its kind, its two chunks, then each option that is not its default,** in its parameters' order: as
   text `made panner 0:1`, two `chain 0:1 chunk …`, then for example `assign 0:1 param 0 to 2`. Its six parameters are
   its two and its two chunks' four past them (§ Parameters, The pool of a node's parameters).
 - **Its position and orientation are its six `AudioParam`s,** `positionX()` to `orientationZ()`, its parameters 0
   to 5, a-rate and unbounded as Web Audio's are, each its own, automated as any parameter, and read back from the
   snapshot as a gain's are, in place and by message.
-- **Its attributes, its 6 to 10,** are set by their setters and never automated (decisions 106 and 135):
+- **Its attributes, its 6 to 13,** are set by their setters and never automated (decisions 106 and 135):
   `panningModel()` and `setPanningModel(panningModel:)`, `distanceModel()` and `setDistanceModel(distanceModel:)`,
-  `refDistance()`, `maxDistance()` and `rolloffFactor()` with their setters. A getter answers the exact value set, the
+  `refDistance()`, `maxDistance()`, `rolloffFactor()`, `coneInnerAngle()`, `coneOuterAngle()` and `coneOuterGain()`
+  with their setters. A getter answers the exact value set, the
   same from every copy of the node; the render uses it rounded to a float32.
 - **Its refusals change nothing,** at the make and at a setter, in this order:
   - `Range`, Web Audio's `RangeError` and its IDL's `TypeError` for a float not finite: `refDistance` or
-    `rolloffFactor` below 0, `maxDistance` not above 0, or any of them not finite; at the make, a position or an
-    orientation not finite;
+    `rolloffFactor` below 0, `maxDistance` not above 0, or any of them, a cone's angle or its outer gain not finite; at
+    the make, a position or an orientation not finite;
+  - `InvalidState`, Web Audio's `InvalidStateError`, for a `coneOuterGain` outside 0 to 1. An angle may be any finite number,
+    as Web Audio's: past 360 it is undefined there, and here half its size is compared as any is;
   - `NotSupported` for `PanningModelType::HRTF`, until its rungs;
   - then a setter's `TooManyCommands`, with the backlog full; and the make's own, `TooManyCommands` with no room for
     its make, its chunks and its options' values, `TooManyParameters` with the pool
@@ -2347,8 +2351,13 @@ Web Audio's § Spatialization/Panning, in `audio::graph`'s `spatial.kama` and th
   and rounded once to a float32.
 - **A panner's azimuth is never narrowed.** How near its source is and how high change only its gain and the azimuth
   above, as Web Audio's; a voice's narrowing (§ A voice in one node, How near and height narrow it) is no panner's.
-- **The orientation changes nothing yet:** the cones' gain is 1 at their defaults, 360 degrees inside and out, until
-  their row.
+- **The cone's gain multiplies both too** (§ Sound Cones), by the angle between the way the source faces, its orientation, a
+  direction of any length, and the way to the listener: 1 within half of `coneInnerAngle`'s size, `coneOuterGain` past half
+  of `coneOuterAngle`'s, and between them 1 − x + `coneOuterGain` x, x how far the angle is from the one to the other. A
+  source with an orientation of 0, 0, 0 has none, nor one with a `coneInnerAngle` of 360, within which is everywhere. At the listener's own place, in no direction from
+  the source, the angle is 90°, as Chromium's dot product with a zero vector makes it. The orientation's three are read, and
+  move the pan from once a quantum to every frame, only where there is a cone. It steps where they or the attributes step, as
+  Web Audio's does; a voice's does not (§ A voice in one node, Which way it faces).
 - **A panner nothing feeds sounds nothing,** and one whose chain is shorter than its parameters, which no make
   leaves, sounds nothing and reads no parameter it does not hold.
 
@@ -2490,7 +2499,7 @@ and every peer engine draw it at a node's creation:
   draws again. With no room the make is `OutOfMemory`, after the make's other refusals and before its row is taken, so
   a refusal changes nothing. A node with no state draws nothing.
 - **A panner's and a voice's attributes are in their block** (decision 135), the program side's, exact, first, then the
-  audio side's, rounded, first in its state: 80 bytes a panner and 112 a voice. On the page route the program side
+  audio side's, rounded, first in its state: 128 bytes a panner and 168 a voice, whose cone's last gain is behind them. On the page route the program side
   draws its own alone, and the far side its. So an attribute costs 8 bytes a side of the nodes that have it, where a
   place of the pool is 122, with a timeline and a snapshot's row no attribute uses.
 - **Its address crosses in its make's command,** `Command::Made`'s third field, as an install's samples' does (decision
@@ -3007,9 +3016,9 @@ three nodes stay, for a program that builds its own graph.
   four chunks; then its attributes, in its own block (decision 135).
   - Parameters 0 and 1 are `playbackRate` and `detune`, in its own row, as a buffer source's are.
   - 2 is `gain`, and 3 is `spatialBlend`.
-  - 4 to 9 are a panner's six, and 10 to 14 its five attributes, each at the panner's index plus 4 (`VOICE_PLACE`), so
+  - 4 to 9 are a panner's six, and 10 to 17 its eight attributes, each at the panner's index plus 4 (`VOICE_PLACE`), so
     the panner's law reads them as its own.
-  - 15 is `nearSpread`, and 16 is `heightSpread`, right after them.
+  - 18 is `nearSpread`, and 19 is `heightSpread`, right after them.
 - **Its playback is a buffer source's, whole** (§ The buffer player). Each of these answers as the buffer source's
   does, through the hold both share:
   - `setBuffer(buffer:)` and `buffer()`;
@@ -3025,16 +3034,18 @@ three nodes stay, for a program that builds its own graph.
   values, its playhead, and the start the playhead belongs to.
 - **Its level is `gain()`,** a gain node's `gain`: a-rate, 1 by default, unbounded.
 - **Its place is a panner's.** It has the panner's six a-rate parameters, `positionX()` to `orientationZ()`, unbounded.
-  It has the panner's five attributes, `panningModel()` to `rolloffFactor()`, with their setters and the panner's
+  It has the panner's eight attributes, `panningModel()` to `coneOuterGain()`, with their setters and the panner's
   refusals. The checks, the make's values and the attributes are in `audio::graph`'s placing, which the panner shares,
   so each is written once.
 - **`nearSpread()` and `heightSpread()` say how it narrows toward the middle** near the listener and above or below it
   (decision 134; How near and height narrow it, below), with `setNearSpread(nearSpread:)` and
-  `setHeightSpread(heightSpread:)`. They are attributes, as the panner's five are: set by a command and never automated,
+  `setHeightSpread(heightSpread:)`. They are attributes, as the panner's eight are: set by a command and never automated,
   each getter answering the exact value set. `nearSpread` is finite and at least 0, `heightSpread` from 0 to 1, and any
   other is `Range`, changing nothing.
 - **Past its `maxDistance()` it is no quieter,** by any distance model, where a panner is by "linear" alone (decision
   134; Held at its `maxDistance`, below).
+- **Its cone never steps** (decision 135): its gain goes to where its place, its orientation and its attributes put it no
+  faster than from 1 to 0 in 10 ms (Which way it faces, below).
 - **`spatialBlend()` blends it from unpanned to placed** (decision 118), as Unity's `spatialBlend` and FMOD's 3D level
   do. It is a-rate, 0 by default, with a `minValue()` of 0 and a `maxValue()` of 1. A value outside them is taken, as
   Web Audio takes any value, and the render clamps the value it uses.
@@ -3086,6 +3097,19 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
 
   Until the work followed what changed (decision 120) they were 2,016,713 against 2,297,801, 1,440,523 against
   1,532,427, and 3,095,625.
+
+### Which way it faces
+
+**A voice with a cone is heard by which way it faces** (AUD-30's step 7d, decision 135), by the panner's own rule (§ The
+panner's render), and its gain never steps:
+- **Its cone's gain goes at most from 1 to 0 in 10 ms,** each frame 1 / (0.01 × the sample rate) nearer where the rule puts it.
+  A panner's steps: a sprite that turns about in one frame, a facing taken away, a cone set or the listener put behind the
+  source each multiply a panner's samples by another number from one frame to the next, a click.
+- **Slower than that it is the panner's to the bit,** so an orientation automated as a panner's is heard the same.
+- **A playback begins at its own cone's gain,** from its first frame, whatever its node's last one left.
+- **It is in the placed half of a blend,** as its distance's gain is.
+- **What it costs:** three attributes and the gain it was last heard at, 56 bytes in its node's block; and while it turns or its
+  gain is on its way, the angle at each frame.
 
 ### How near and height narrow it
 
@@ -3160,7 +3184,7 @@ of its make and calls, green on their first run, and the sharpenings the mutatio
   settings out of range, HRTF, and a pool short of four chunks, changing nothing, and a pool of four chunks takes it;
 - `voice-node`: a make needs room in the backlog for its make, its four chunks and each value it sets;
 - `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit;
-- `voice-node`: a panner's make draws one block of 80 bytes and a voice's one of 112, each refused `OutOfMemory` with a
+- `voice-node`: a panner's make draws one block of 128 bytes and a voice's one of 168, each refused `OutOfMemory` with a
   byte too few, changing nothing, and given back once the node is freed.
 
 `tests/src/near_tests.kama`, the `near` cases, 11 of them, each render held to a reference the test works in float64 from
@@ -3200,6 +3224,20 @@ nothing; the curve's, green on its first run, is proved by mutation (§ Proved b
 
 That a panner is not held is the `distance` cases' above, each with a place past its `maxDistance` by "inverse" and by
 "exponential".
+
+`tests/src/cone_tests.kama`, the `cone` cases, 10 of them (AUD-30's second part, step 7d), a panner and a voice held to a
+reference the test works in float64, its angle by an arc tangent where the package takes an arc cosine. Eight were seen red
+against a cone that was kept and changed nothing; the two of what is set and of a make's room are proved by mutation (§ Proved
+by mutation, A cone, and which way a sound faces):
+- a panner, then a voice, at each angle set off the way it faces, turned round and up, by angles below 0 as by their sizes, is
+  1, a part or its outer gain as due, and whole facing no way and by an inner angle of 360, whatever its outer gain;
+- a panner, then a voice, anywhere, turned any way, by any cone, at random, is heard as due, the voice once there;
+- turning past the listener, a panner is as due at each frame, a voice is the panner to the bit where neither goes faster than
+  1 in 10 ms, and one half blended has its placed half as due;
+- turned, moved and set at once, a voice goes no faster than 1 in 10 ms and arrives, where a panner steps;
+- a voice started again, turned to the listener or its cone taken away since, is whole from its first frame;
+- each is 360, 360 and 0 by default, answered as set, and refused as Web Audio refuses it, at a make and at a set;
+- a make sends each of the three that is not its default, refused whole one short of its room.
 
 ## The upper tier: `audio::sound`
 
@@ -3309,7 +3347,7 @@ public API alone (decision 2), so a program could build it itself.
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
   `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
-  `maxDistance()`, `rolloffFactor()`, `nearSpread()`, `heightSpread()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
+  `maxDistance()`, `rolloffFactor()`, `coneInnerAngle()`, `coneOuterAngle()`, `coneOuterGain()`, `nearSpread()`, `heightSpread()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
   them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
@@ -3328,6 +3366,9 @@ public API alone (decision 2), so a program could build it itself.
     default, as FMOD's, Unreal's, Unity's and Wwise's sounds are unplaced until made 3D; and its panner's distance
     settings, Web Audio's names and defaults (§ `audio::PannerNode`): `distanceModel`, `DistanceModelType::Inverse`,
     and `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1, each a `float64`;
+  - its cone, Web Audio's names and defaults, `coneInnerAngle` 360, `coneOuterAngle` 360 and `coneOuterGain` 0, each a
+    `float64`: none (decision 135). A play at an emitter is heard by it, by which way the emitter faces (§ Emitters and the
+    listener); one at a bare position faces no way, and is whole;
   - `nearSpread`, 2 by default, and `heightSpread`, 1 by default, how a play heard at a place narrows toward the middle
     near the listener and above or below it (§ A voice in one node, How near and height narrow it; decision 134), each a
     `float64`, and 0 for a sound panned by its bearing alone, as Web Audio's;
@@ -3336,14 +3377,16 @@ public API alone (decision 2), so a program could build it itself.
     by default, a `loopEnd` of 0 the buffer's end. Each play's voice node is set to them where they differ from what it
     last played with, kept on the program's side until the start sends them, so a looping play sounds the region again
     and again, the voice playing, until it is stopped or stolen, and the next voice on its node keeps nothing of it.
-- **Its six placing settings may be set as it plays** (AUD-30's second part, step 7b), as its curves are:
+- **Its nine placing settings may be set as it plays** (AUD-30's second part, steps 7b and 7d), as its curves are:
   `setDistanceModel(distanceModel:)`, `setRefDistance(refDistance:)`, `setMaxDistance(maxDistance:)`,
-  `setRolloffFactor(rolloffFactor:)`, `setNearSpread(nearSpread:)` and `setHeightSpread(heightSpread:)`, each refused as
+  `setRolloffFactor(rolloffFactor:)`, `setConeInnerAngle(coneInnerAngle:)`, `setConeOuterAngle(coneOuterAngle:)`,
+  `setConeOuterGain(coneOuterGain:)`, `setNearSpread(nearSpread:)` and `setHeightSpread(heightSpread:)`, each refused as
   its make refuses it, `Range`, changing nothing. Unity's `AudioSource`, FMOD Studio's event instances and Unreal's audio
   components take theirs as they play.
   - Every copy shares what was set, each getter answers it at once, and a play after takes it.
   - Each voice of it playing at a place is set to it by its mixer's next update, one command for each setting that
-    differs, and heard so from the quantum it lands in, at once and not over a glide. One the graph refuses, with the
+    differs, and heard so from the quantum it lands in, at once and not over a glide, but a cone, which its voice node
+    glides to (§ A voice in one node, Which way it faces), its node turned in the same update to where its emitter faces. One the graph refuses, with the
     backlog full, is tried again at the next update.
   - A virtual voice takes it as it comes back, and a voice stopped or stolen fades out as it was.
   - A steal, and the choice of which voices are real, weigh by it from the call.
@@ -3355,7 +3398,8 @@ public API alone (decision 2), so a program could build it itself.
   - a weight, the gain, the fade, the cooldown, the random pitch or the random volume below 0, infinite or NaN, a priority outside 0
     to 256, or a voice limit below 0, is `Range`; so is a random volume whose loudest play, the gain times
     10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
-    `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, a `nearSpread` below 0 or
+    `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, a cone's angle outside 0 to 360 or its
+    outer gain outside 0 to 1, a `nearSpread` below 0 or
     not finite, and a `heightSpread` outside 0 to 1, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
@@ -3426,7 +3470,7 @@ public API alone (decision 2), so a program could build it itself.
   gives an `isize` no wire form.
 - **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
   `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`,
-  `nearSpread`, `heightSpread`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
+  `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain`, `nearSpread`, `heightSpread`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
   `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label`, `to` and
   `bend`. A record read from `{}` holds the defaults and writes them all.
 - **A bus's definition is a record too, `BusRecord`:** `BusOptions`' `gain` and `smoothingTime`, under their names and
@@ -3492,7 +3536,7 @@ public API alone (decision 2), so a program could build it itself.
   - its buffer, always, which sends nothing until its start;
   - its level, its pitch and its 2D-to-3D level, 1 placed and 0 unplaced (decision 118), a command each where it
     differs;
-  - placed, its sound's distance model, `refDistance`, `maxDistance`, `rolloffFactor`, `nearSpread` and
+  - placed, its sound's distance model, `refDistance`, `maxDistance`, `rolloffFactor`, its cone's three, `nearSpread` and
     `heightSpread`, a command each where it differs, and its place, three commands, each coordinate a change from now with no glide (decision 108), which
     ends whatever the emitter of the node's last voice left it doing.
 
@@ -4031,7 +4075,7 @@ effect's.
   one out, so the next one out is read from the next update on; and `parameterValue` answers it as set, or none. The
   first set of one is there at once, there being nothing of its own to move from, and one set after moves there at the
   parameter's speeds. So an emitter given to another enemy is cleared, then set.
-- **The mixer works five out itself,** FMOD's automatic parameters, by `GameParameterOptions.type`, a `ParameterType`,
+- **The mixer works eight out itself,** FMOD's automatic parameters, by `GameParameterOptions.type`, a `ParameterType`,
   `GameControlled` by default, the program's to set. A sound's curves read one as they read any other, and it is each
   voice's own, from where the voice's place and the listener were last set, and how fast each goes:
   - *`Distance`* is how far the voice is from the listener, in the program's own units, from 0. A curve by it is a
@@ -4044,6 +4088,12 @@ effect's.
   - *`Speed`* is how fast the voice and the listener pass one another, the length of its velocity less the listener's,
     from 0, in the program's units a second: a car alongside at the listener's own speed is at 0.
   - *`SpeedAbsolute`* is how fast the voice itself goes, whatever the listener does: a car's engine or its tyres.
+  - *`ConeAngle`*, *`Orientation`* and *`ListenerOrientation`* are which way each faces (decision 135): how far, from 0 to 180°,
+    the listener is off the way the voice faces, the panner's own angle, by which a sound may be levelled or pitched in a curve
+    of its own where a cone's straight line will not do; how far round to the right of the listener's forward, on the
+    listener's plane, the voice faces, −180° to 180°, 0 the way the listener does; and how far round to the right of −Z, on the
+    plane of X and Z, the listener faces, −180° to 180°, a compass's needle, wind that is louder facing it. FMOD's third is
+    from its own +Z, forward where the left hand's rule holds. A voice facing no way has the first two at 0.
   - The program gives both velocities (§ Emitters and the listener), as FMOD's does, and the mixer works none from the
     moves, so a teleport is no burst of speed.
   - Each is 0 where it is undefined: at the listener, and a direction straight above or below it or with the
@@ -4115,7 +4165,8 @@ voices are spatialized each their own;
 and the mixer moves the context's listener, as FMOD Studio's `setListenerAttributes` and miniaudio's engine move theirs
 (RESEARCH.md § 23.7):
 - **`Emitter.make(mixer:, options:)`** makes an emitter, a place sounds are played from, and returns
-  `Result<Emitter, AudioError>`. `EmitterOptions.make()`: `positionX`, `positionY` and `positionZ`, 0 by default, and
+  `Result<Emitter, AudioError>`. `EmitterOptions.make()`: `positionX`, `positionY` and `positionZ`, 0 by default;
+  `orientationX`, `orientationY` and `orientationZ`, which way it faces, 0, 0, 0 by default for no way; and
   `smoothingTime`, the seconds a move of its voices glides over, 0.01 by default (decision 110, as decision 109's for a
   bus's level).
 - **An emitter is a counted resource** (decision 104): a copy shares it, and its last drop gives its place back at
@@ -4126,6 +4177,10 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
 - **`positionX()`, `positionY()` and `positionZ()`** read where it was last set, and `setPosition(x:, y:, z:)` sets it;
   `smoothingTime()` and `setSmoothingTime(smoothingTime:)` read and set its smoothing time, 0 a step, from its next move
   on, a glide under way keeping its own. Each is kept on the program's side and sends nothing.
+- **`setOrientation(x:, y:, z:)`** sets which way the emitter faces (decision 135), a direction of any length, 0, 0, 0 for no
+  way, `Range` for one not finite; `orientationX()`, `orientationY()` and `orientationZ()` read it. A sound with a cone is heard
+  by it, and so do the curves by a voice's `ConeAngle` and `Orientation`. An emitter faces no way until it is told, where Web
+  Audio's panner faces 1, 0, 0, so a sound given a cone whose emitter nobody turned is heard whole, not by a way nobody chose.
 - **`setVelocity(x:, y:, z:)`** sets how fast the emitter goes and which way, in the program's units a second, 0 until
   set and held until set again, so one that stops is set to 0; `velocityX()`, `velocityY()` and `velocityZ()` read it.
   It moves nothing, its place being what `setPosition` says, and is read by a curve by its voices' speed (§ Game
@@ -4137,7 +4192,8 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   does, so a sound's own setting says whether it is ever placed.
 - **The mixer's `update()` moves each voice at an emitter** to where the emitter was last set, before the context's
   update: each coordinate that moved, by its voice node's parameter's smoothed `setValue` (decision 108) over the emitter's
-  smoothing time, so an emitter moved each frame glides there and never steps, and one set to 0 steps. A move the graph
+  smoothing time, so an emitter moved each frame glides there and never steps, and one set to 0 steps. A voice of a sound with
+  a cone is turned so too, to which way its emitter faces, and one of a sound with none is sent no turn. A move the graph
   refuses, with the backlog full, is tried again at the next update.
 - **A voice at an emitter dropped holds where it was last set,** a move set before the drop included: the emitter's
   place outlives it while a voice plays at it, moved by nothing.
@@ -4154,7 +4210,7 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   context's listener before plays on. The context's `AudioListener` stays the lower tier's, for a program's own panners:
   a program with a mixer moves the listener through the mixer, as FMOD Core's page tells a Studio program, and one
   moved through the context's own parameters moves what is heard but not the mixer's record.
-- **A placed voice is weighed where it is** when a mixer steals (§ Limits and stealing): its distance's gain counts
+- **A placed voice is weighed where it is and by which way it faces** when a mixer steals (§ Limits and stealing): its distance's gain and its cone's count
   in how loud it is heard, and `StealRule::Farthest` takes a sound's farthest, each from where its emitter or its place
   and the listener were last set, so a move counts from the call that sets it, before an update sends it, and a voice
   at an emitter dropped is weighed where the emitter was last set.
@@ -4800,6 +4856,24 @@ its first run (§ Proved by mutation, A sound's placing settings set as it plays
 - a voice too far to be heard, virtual, is real again an update after its sound's `refDistance` is set past where it is,
   heard at its level and as narrowed as one made so; and in a mixer of one voice, a play before any update weighs the
   one playing by what was set.
+
+`tests/src/facing_tests.kama`, the `facing` cases, 12 of them (AUD-30's second part, step 7d). Eight were seen red against a
+cone that was kept and changed nothing; the four of what is set, of a random run by hand, of what an update sends and of the
+three parameters' ranges are proved by mutation (§ Proved by mutation, A cone, and which way a sound faces):
+- a voice at an emitter facing away is at its sound's outer gain from its first frame, whole 10 ms after an update that
+  followed a turn to the listener, and so still with the emitter dropped; one at the same place with no emitter is whole;
+- turned, moved and its sound's cone set at random before 40 updates, by 16 seeds and three smoothing times, a voice is a voice
+  node by hand's given the same, to the bit;
+- a cone given as it plays lands in the update that turns its node, so it is never heard by a way its emitter does not face;
+  and before the voice starts, from its first frame;
+- eight plays one after another on one voice node, with a cone and without, at an emitter and at a position, are each at their
+  own level from their first frame;
+- an emitter's orientation and a sound's cone are none by default, answered as set by every copy, and `Range` out of range;
+- a turn sends a command a coordinate for a sound with a cone, none for one without, and none set as it was;
+- in a full mixer the voice facing away is the one stolen, and a play facing away is refused, by which way each emitter was last
+  set, an update after it or not; and one silent outside its cone is virtual, and heard once turned;
+- the three parameters answer as last set, by an arc tangent, whichever way the listener and the emitter face; a level and a
+  pitch by them are a voice's by hand, to the bit; and each has its range, takes no value and is made from a record.
 
 `tests/src/pool_tests.kama`, the `pool` cases, 17 of them (decisions 119 and 121). Twelve were seen red against a stub,
 the mixer that made a play's nodes at the play with `fadeCapacity` alone added, and with them the eight cases of the

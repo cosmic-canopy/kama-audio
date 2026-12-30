@@ -747,6 +747,18 @@
           },
           "code": 185239,
           "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): the law of the narrowing has two branches fewer, and the loop has no mixer. Before brotli the page's wasm is 66 B less, its worklet's 68 less and its JS the same length; brotli packs the page's three 298 B worse, and the others better."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 108902,
+            "loop.js": 13875,
+            "loop-worklet.js": 63105
+          },
+          "code": 185882,
+          "why": "A panner's and a voice's attributes in the node's own block, and a panner's cone (AUD-30's step 7d, decision 135): the render's pan reads an orientation and works the cone's angle and gain."
         }
       ]
     },
@@ -1434,6 +1446,17 @@
           },
           "code": 122450,
           "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): the law of the narrowing has two branches fewer, and the loop has no mixer. Before brotli the page's wasm is 66 B less, its worklet's 68 less and its JS the same length; brotli packs the page's three 298 B worse, and the others better."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 109087,
+            "loop.js": 13944
+          },
+          "code": 123031,
+          "why": "A panner's and a voice's attributes in the node's own block, and a panner's cone (AUD-30's step 7d, decision 135): the render's pan reads an orientation and works the cone's angle and gain."
         }
       ]
     },
@@ -2171,6 +2194,18 @@
           },
           "code": 183446,
           "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): the law of the narrowing has two branches fewer, and the loop has no mixer. Before brotli the page's wasm is 66 B less, its worklet's 68 less and its JS the same length; brotli packs the page's three 298 B worse, and the others better."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 107471,
+            "loop.js": 13845,
+            "loop-worklet.js": 63105
+          },
+          "code": 184421,
+          "why": "A panner's and a voice's attributes in the node's own block, and a panner's cone (AUD-30's step 7d, decision 135): the render's pan reads an orientation and works the cone's angle and gain."
         }
       ]
     }

@@ -32,14 +32,14 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, RowBuffer, HeldBuffer, Looping,
          SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
-         NEAR_SPREAD, HEIGHT_SPREAD, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
+         CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, VOICE_CONED, NEAR_SPREAD, HEIGHT_SPREAD, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
 // source's and a voice's `playbackRate` and `detune`, a stereo panner's `pan`, and a compressor's `makeupGain` at its
 // make, whether it is automatic (decision 131) and whether it has a key (decision 133), and a meter's channels, its context's node channels, which size its
 // readings (decision 132); a biquad filter's state, a compressor's and a meter's, drawn at the make (decision 128),
 // and a panner's and a voice's, their attributes (decision 135), cross in the `Made` command beside it. A panner's
-// options that are not its defaults follow its make as `Assign` commands, since eleven do not fit a command, and so do
+// options that are not its defaults follow its make as `Assign` commands, since fourteen do not fit a command, and so do
 // a voice's, a filter's and a compressor's.
 type enum NodeKind {
     Gain, Destination, Constant(float32 offset), BufferSource(float32 playbackRate, float32 detune), Panner,
@@ -114,7 +114,7 @@ type enum NodeKind {
     }
 
     // How many attributes the node's own state keeps (decision 135), none of them automated and each past its parameters
-    // by the index an `Assign` names it by: a panner's five, and a voice's, those and its two spreads. A filter's, a
+    // by the index an `Assign` names it by: a panner's eight, and a voice's, those and its two spreads. A filter's, a
     // compressor's and a meter's are parameters of the pool.
     @noheap public const fn int64 attributes() {
         return match (this) {
@@ -176,6 +176,7 @@ type enum NodeKind {
             case BiquadFilter: biquadFloats(capacity: capacity);
             case DynamicsCompressor(makeup: m, automatic: a, keyed: y): compressorFloats(capacity: capacity, rate: rate, keyed: y);
             case Meter(channels: c): meterFloats(capacity: capacity);
+            case Voice(playbackRate: r, detune: d): VOICE_CONED + 1;
             case _: this.attributes();
         };
     }
@@ -192,20 +193,28 @@ type enum NodeKind {
 
 // A panner's parameters (decisions 105 and 106): `positionX` to `orientationZ`, 0 to 5, then its attributes, which its
 // own state keeps (decision 135), `panningModel` (0 equal-power, 1 HRTF), `distanceModel` (0 linear, 1 inverse, 2
-// exponential), `refDistance`, `maxDistance` and `rolloffFactor`, 6 to 10, each at Web Audio's default.
+// exponential), `refDistance`, `maxDistance`, `rolloffFactor`, `coneInnerAngle`, `coneOuterAngle` and `coneOuterGain`, 6
+// to 13, each at Web Audio's default.
 comptime int64 PANNER_PARAMETERS = 6;
-comptime int64 PANNER_ATTRIBUTES = 5;
+comptime int64 PANNER_ATTRIBUTES = 8;
 comptime int64 PANNING_MODEL = 6;
 comptime int64 DISTANCE_MODEL = 7;
 comptime int64 REF_DISTANCE = 8;
 comptime int64 MAX_DISTANCE = 9;
 comptime int64 ROLLOFF_FACTOR = 10;
+comptime int64 CONE_INNER = 11;
+comptime int64 CONE_OUTER = 12;
+comptime int64 CONE_OUTER_GAIN = 13;
 
-// A voice's two past a panner's eleven (decision 134), each an attribute at its index from where its place begins, and
+// A voice's two past a panner's fourteen (decision 134), each an attribute at its index from where its place begins, and
 // off at 0: how far it narrows by nearness, `nearSpread`, and by height, `heightSpread`; and how many attributes it has.
-comptime int64 NEAR_SPREAD = 11;
-comptime int64 HEIGHT_SPREAD = 12;
-comptime int64 VOICE_ATTRIBUTES = 7;
+comptime int64 NEAR_SPREAD = 14;
+comptime int64 HEIGHT_SPREAD = 15;
+comptime int64 VOICE_ATTRIBUTES = 10;
+
+// Where a voice's state, past its attributes, keeps its cone's gain as it was last heard, by which it never steps
+// (`Engine.pan`): -1 before its playback's first placed frame.
+comptime int64 VOICE_CONED = 10;
 
 @noheap fn float32 pannerInitial(int64 index) {
     if (index == 3) { return 1; }               // orientationX
@@ -213,6 +222,7 @@ comptime int64 VOICE_ATTRIBUTES = 7;
     if (index == REF_DISTANCE) { return 1; }
     if (index == MAX_DISTANCE) { return 10000; }
     if (index == ROLLOFF_FACTOR) { return 1; }
+    if (index == CONE_INNER || index == CONE_OUTER) { return 360; }   // no cone
     return 0;
 }
 

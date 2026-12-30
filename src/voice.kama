@@ -2,7 +2,7 @@
 // panned in one pass into its one output, where Web Audio takes a buffer source into a gain into a panner.
 //
 // - **Made like every node** (decisions 4, 34, 35 and 105): `VoiceNode.make(context:, options:)` takes a row, and from
-//   the context's pool eight chunks, its parameters past its own two, with `VoiceOptions`' values: a buffer source's,
+//   the context's pool four chunks, its parameters past its own two, with `VoiceOptions`' values: a buffer source's,
 //   its level and its blend, and a panner's, Web Audio's defaults when not set.
 // - **Its playback is a buffer source's,** whole (decisions 46, 49, 50, 107, 111, 113 and 115): its buffer, set with
 //   `setBuffer(buffer:)` whenever it is not playing; its loop; `playbackRate` and `detune`, k-rate; a start, a stop, a
@@ -35,7 +35,7 @@ import { audio::graph::heldGain, audio::graph::modelValue,
          audio::graph::refDistanceOf, audio::graph::setRefDistanceOf, audio::graph::maxDistanceOf,
          audio::graph::setMaxDistanceOf, audio::graph::rolloffFactorOf, audio::graph::setRolloffFactorOf,
          audio::graph::NEAR_SPREAD, audio::graph::HEIGHT_SPREAD, audio::graph::spreadsInRange, audio::graph::nearSpreadOf,
-         audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, AudioNode,
+         audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, audio::graph::keepPlace, AudioNode,
          BaseAudioContext, AudioError, AudioParam, AudioBuffer, AudioBufferSourceOptions, PannerOptions, PanningModelType,
          DistanceModelType };
 
@@ -82,7 +82,7 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
     // and its spreads' that is not its default. `Range` for a loop point, a playback rate, a detune, a level or a blend not
     // finite (Web Audio's IDL's `TypeError`) or a spread or a panner's value out of its range, then
     // `NotSupported` for "HRTF", before anything is taken; then the make's own (`NodeHold.take`), `TooManyParameters`
-    // among them when the pool has fewer than its eight chunks free; and a refusal changes nothing.
+    // among them when the pool has fewer than its four chunks free; and a refusal changes nothing.
     public ctor Result<VoiceNode, AudioError> make(BaseAudioContext context, VoiceOptions options) {
         AudioBufferSourceOptions so = options.source;
         if (!playbackFinite(options: so) || !finite(value: options.gain) || !finite(value: options.spatialBlend)
@@ -116,10 +116,10 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         }
         assignPlace(h: h, options: options.panner, first: PLACE);
         if (options.nearSpread != 0) {
-            Result<Unit, AudioError> a = h.assign(index: PLACE + cast<int32>(NEAR_SPREAD), value: options.nearSpread);
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: NEAR_SPREAD, value: options.nearSpread);
         }
         if (options.heightSpread != 0) {
-            Result<Unit, AudioError> a = h.assign(index: PLACE + cast<int32>(HEIGHT_SPREAD), value: options.heightSpread);
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: HEIGHT_SPREAD, value: options.heightSpread);
         }
         return Result::Ok(value: VoiceNode.adopt(hold: give h));
     }

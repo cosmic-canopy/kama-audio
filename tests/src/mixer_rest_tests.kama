@@ -43,9 +43,9 @@ fn Optional<Mixer<OfflineAudioContext>> mixerOf(isize voices, isize kept, isize 
     o.nodeCapacity = 2 + seats;            // the master's input and level (decision 129), and its voice nodes
     o.connectionCapacity = 2 + seats;
     o.bufferCapacity = 4;
-    o.parameterCapacity = 16 * seats;
-    o.backlogCapacity = 64 + 10 * seats;
-    o.ringCapacity = 64 + 10 * seats;       // the make's commands in one flush, so the plays land in the same update at any capacity
+    o.parameterCapacity = 8 * seats;
+    o.backlogCapacity = 64 + 6 * seats;
+    o.ringCapacity = 64 + 6 * seats;        // the make's commands in one flush, so the plays land in the same update at any capacity
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);

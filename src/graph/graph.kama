@@ -32,14 +32,15 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, RowBuffer, HeldBuffer, Looping,
          SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
-         NEAR_SPREAD, HEIGHT_SPREAD, PLACE_PARAMETERS, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
+         NEAR_SPREAD, HEIGHT_SPREAD, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
 // source's and a voice's `playbackRate` and `detune`, a stereo panner's `pan`, and a compressor's `makeupGain` at its
 // make, whether it is automatic (decision 131) and whether it has a key (decision 133), and a meter's channels, its context's node channels, which size its
 // readings (decision 132); a biquad filter's state, a compressor's and a meter's, drawn at the make (decision 128),
-// cross in the `Made` command beside it. A panner's options that are not its defaults follow its make as
-// `Assign` commands, since eleven do not fit a command, and so do a voice's, a filter's and a compressor's.
+// and a panner's and a voice's, their attributes (decision 135), cross in the `Made` command beside it. A panner's
+// options that are not its defaults follow its make as `Assign` commands, since eleven do not fit a command, and so do
+// a voice's, a filter's and a compressor's.
 type enum NodeKind {
     Gain, Destination, Constant(float32 offset), BufferSource(float32 playbackRate, float32 detune), Panner,
     Voice(float32 playbackRate, float32 detune), StereoPanner(float32 pan), BiquadFilter,
@@ -93,10 +94,10 @@ type enum NodeKind {
     }
 
     // How many parameters the node has (a gain's `gain` and its change, decision 133, a constant's `offset`, a buffer
-    // source's `playbackRate` and `detune`, a panner's six and its five attributes, decision 106, a voice's seventeen,
-    // `VOICE_PARAMETERS`, a stereo panner's `pan`, and a meter's four attributes and its readings, two a channel it
-    // carries, `meterParameters`), and parameter `index`'s value at its make: 1 for both of a gain's, the options'
-    // values for the sources and a stereo panner, and a panner's defaults.
+    // source's `playbackRate` and `detune`, a panner's six, a voice's ten, `VOICE_PARAMETERS`, a stereo panner's `pan`,
+    // and a meter's four attributes and its readings, two a channel it carries, `meterParameters`), and the value at its
+    // make of parameter `index`, or past them of an attribute its state keeps (`attributes`): 1 for both of a gain's, the
+    // options' values for the sources and a stereo panner, and a panner's defaults.
     @noheap public const fn int64 parameters() {
         return match (this) {
             case Gain: 2;
@@ -109,6 +110,17 @@ type enum NodeKind {
             case BiquadFilter: BIQUAD_PARAMETERS;
             case DynamicsCompressor(makeup: m, automatic: a, keyed: y): COMPRESSOR_PARAMETERS;
             case Meter(channels: c): meterParameters(channels: c);
+        };
+    }
+
+    // How many attributes the node's own state keeps (decision 135), none of them automated and each past its parameters
+    // by the index an `Assign` names it by: a panner's five, and a voice's, those and its two spreads. A filter's, a
+    // compressor's and a meter's are parameters of the pool.
+    @noheap public const fn int64 attributes() {
+        return match (this) {
+            case Panner: PANNER_ATTRIBUTES;
+            case Voice(playbackRate: r, detune: d): VOICE_ATTRIBUTES;
+            case _: 0;
         };
     }
 
@@ -157,13 +169,14 @@ type enum NodeKind {
 
     // The float64 the node's state holds in a context whose nodes carry at most `capacity` channels, at `rate` (decision
     // 128): a filter's (`biquadFloats`), a compressor's, whose delay lines are its look-ahead's frames at the rate, with
-    // its key's block when it has one (`compressorFloats`), a meter's (`meterFloats`), and none for a kind with no state.
+    // its key's block when it has one (`compressorFloats`), a meter's (`meterFloats`), a panner's and a voice's
+    // attributes, first in it (decision 135), and none for a kind with no state.
     @noheap public const fn int64 stateFloats(int32 capacity, float32 rate) {
         return match (this) {
             case BiquadFilter: biquadFloats(capacity: capacity);
             case DynamicsCompressor(makeup: m, automatic: a, keyed: y): compressorFloats(capacity: capacity, rate: rate, keyed: y);
             case Meter(channels: c): meterFloats(capacity: capacity);
-            case _: 0;
+            case _: this.attributes();
         };
     }
 
@@ -177,10 +190,11 @@ type enum NodeKind {
     }
 }
 
-// A panner's parameters (decisions 105 and 106): `positionX` to `orientationZ`, 0 to 5, then its attributes,
-// `panningModel` (0 equal-power, 1 HRTF), `distanceModel` (0 linear, 1 inverse, 2 exponential), `refDistance`,
-// `maxDistance` and `rolloffFactor`, 6 to 10, each at Web Audio's default.
-comptime int64 PANNER_PARAMETERS = 11;
+// A panner's parameters (decisions 105 and 106): `positionX` to `orientationZ`, 0 to 5, then its attributes, which its
+// own state keeps (decision 135), `panningModel` (0 equal-power, 1 HRTF), `distanceModel` (0 linear, 1 inverse, 2
+// exponential), `refDistance`, `maxDistance` and `rolloffFactor`, 6 to 10, each at Web Audio's default.
+comptime int64 PANNER_PARAMETERS = 6;
+comptime int64 PANNER_ATTRIBUTES = 5;
 comptime int64 PANNING_MODEL = 6;
 comptime int64 DISTANCE_MODEL = 7;
 comptime int64 REF_DISTANCE = 8;
@@ -188,10 +202,10 @@ comptime int64 MAX_DISTANCE = 9;
 comptime int64 ROLLOFF_FACTOR = 10;
 
 // A voice's two past a panner's eleven (decision 134), each an attribute at its index from where its place begins, and
-// off at 0: how far it narrows by nearness, `nearSpread`, and by height, `heightSpread`; and how many it is placed by.
+// off at 0: how far it narrows by nearness, `nearSpread`, and by height, `heightSpread`; and how many attributes it has.
 comptime int64 NEAR_SPREAD = 11;
 comptime int64 HEIGHT_SPREAD = 12;
-comptime int64 PLACE_PARAMETERS = 13;
+comptime int64 VOICE_ATTRIBUTES = 7;
 
 @noheap fn float32 pannerInitial(int64 index) {
     if (index == 3) { return 1; }               // orientationX
@@ -204,9 +218,9 @@ comptime int64 PLACE_PARAMETERS = 13;
 
 // A voice's parameters (decisions 118 and 119): a buffer source's `playbackRate` and `detune`, 0 and 1, in its own row,
 // where the render reads a buffer source's; its level, `gain`, 2; its `spatialBlend`, 3, from 0 heard unpanned to 1
-// placed; then a panner's eleven from `VOICE_PLACE`, each at its index there, so a panner's law reads them as its own,
-// and its two spreads after them.
-comptime int64 VOICE_PARAMETERS = 17;
+// placed; then a panner's six from `VOICE_PLACE`, each at its index there, so a panner's law reads them as its own. Its
+// attributes, a panner's and its two spreads, are past them, at their indices from `VOICE_PLACE` too.
+comptime int64 VOICE_PARAMETERS = 10;
 comptime int64 VOICE_GAIN = 2;
 comptime int64 VOICE_BLEND = 3;
 comptime int64 VOICE_PLACE = 4;
@@ -946,11 +960,14 @@ type resource ContextState {
         return taken;
     }
 
-    // A node's state of `floats` float64 for its make (decision 128), drawn from the context's memory, or none on the page
-    // route, whose far side draws its own as the make arrives (decision 73); `OutOfMemory` with no room.
-    public fn Result<Optional<Slots<float64, AudioMemory>>, AudioError> drawState(int64 floats) {
-        bool far = match (this.link) { case InPlace(side: s): false; case ByMessage(posted: p): true; };
-        if (far) { return Result::Ok(value: Optional::None); }
+    // What a node of `kind` keeps past its parameters, for its make, drawn from the context's memory in one block: its
+    // attributes as the program set them, exactly (decision 135), this side's alone; then its state, the audio side's
+    // (decision 128), but on the page route, whose far side draws its own as the make arrives (decision 73). None for a
+    // kind that has neither here, and `OutOfMemory` with no room.
+    public fn Result<Optional<Slots<float64, AudioMemory>>, AudioError> drawState(NodeKind kind) {
+        int64 floats = kind.attributes();
+        if (!this.link.byMessage()) { floats = floats + kind.stateFloats(capacity: this.nodeChannels, rate: this.rate); }
+        if (floats == 0) { return Result::Ok(value: Optional::None); }
         Result<Slots<float64, AudioMemory>, CapacityError> taken =
             Slots::<float64, AudioMemory>.take(allocator: this.memory, capacity: cast<isize>(floats));
         return match (give taken) {
@@ -959,14 +976,21 @@ type resource ContextState {
         };
     }
 
-    // A node's `Made`, sent with its state's address when `state` holds one, as an `Install` carries its samples'
-    // (decision 128), and null otherwise: a kind with none, and a filter's on the page route, whose far side draws it.
+    // A node's `Made`, sent with its state's address when `state`, drawn for it, holds one, as an `Install` carries its
+    // samples' (decision 128), and null otherwise: a kind with none, and any on the page route, whose far side draws it.
     public unsafe fn bool sendMade(int64 node, NodeKind kind, ref Optional<Slots<float64, AudioMemory>> state) {
-        UnsafePtr<float64> at = match (state) { case Some(value: block): block.firstMut(); case None: null; };
+        isize past = cast<isize>(kind.attributes());
+        UnsafePtr<float64> at = null;
+        if (!this.link.byMessage()) {
+            match (state) {
+                case Some(value: block): { UnsafePtr<float64> first = block.firstMut(); at = addr(of: first[past]); }
+                case None: {}
+            };
+        }
         return this.send(command: Command::Made(node: node, kind: kind, state: at));
     }
 
-    // Row `node`'s state, held until the way back reports the node freed (decision 128).
+    // Row `node`'s attributes and state, held until the way back reports the node freed (decision 128).
     public fn void keepState(int64 node, Optional<Slots<float64, AudioMemory>> state) {
         this.states[slotOf(id: node)] = give state;
     }
@@ -1763,8 +1787,8 @@ type resource ContextState {
         this.chains.giveBack(owner: owner);
     }
 
-    // A node of `kind` made in row `node`: each parameter's `[[current value]]` its value at the make, and its smoothing
-    // time 0, whatever node the row held before.
+    // A node of `kind` made in row `node`, its block kept (`keepState`): each parameter's `[[current value]]` its value at
+    // the make, and its smoothing time 0, whatever node the row held before; and each attribute its block keeps.
     public fn void resetParameters(int64 node, NodeKind kind) {
         int64 count = kind.parameters();
         int64 i = 0;
@@ -1775,6 +1799,30 @@ type resource ContextState {
             this.currents[p].smoothing = 0;
             i = i + 1;
         }
+        i = 0;
+        while (i < kind.attributes()) {
+            this.writeKept(node: node, at: i, value: cast<float64>(kind.initial(index: count + i)));
+            i = i + 1;
+        }
+    }
+
+    // The attribute at `at` of those the node `node` names keeps past its parameters (decision 135): the exact double the
+    // program set, or its default; and set. Only a kind with attributes asks, so its block is there.
+    public const fn float64 keptOf(int64 node, int64 at) {
+        return match (this.states[slotOf(id: node)]) { case Some(value: block): block.read(at: at); case None: 0; };
+    }
+
+    fn void writeKept(int64 node, int64 at, float64 value) {
+        match (this.states[slotOf(id: node)]) { case Some(value: block): { block[at] = value; } case None: {} };
+    }
+
+    // Sets the attribute at `at` of those the node `node` names keeps, `index` its place past the node's parameters: kept
+    // exactly here, and sent rounded to a float32. `TooManyCommands` with the backlog full, changing nothing.
+    public fn Result<Unit, AudioError> keep(int64 node, int64 at, int32 index, float64 value) {
+        if (!this.canSend()) { return Result::Err(error: AudioError::TooManyCommands); }
+        this.writeKept(node: node, at: at, value: value);
+        bool sent = this.send(command: Command::Assign(node: node, value: cast<float32>(value), param: truncate<uint8>(index)));
+        return Result::Ok(value: Unit::Unit);
     }
 
     // An attribute of the node `node` names (decision 106): the exact double the program set, or its default.
@@ -2542,15 +2590,11 @@ type resource NodeHold implements Copyable<This>(bare: give) {
         if (!state.hasChunks(count: chunks)) { return Result::Err(error: AudioError::TooManyParameters); }
         // Its state, drawn before its row (decision 128): with no room, `OutOfMemory`, the table as it was; and a row
         // refused after gives the state back as this returns.
-        Optional<Slots<float64, AudioMemory>> held = Optional::None;
-        int64 floats = sized.stateFloats(capacity: state.nodeChannelCount(), rate: state.sampleRate());
-        if (floats > 0) {
-            Result<Optional<Slots<float64, AudioMemory>>, AudioError> drawn = state.drawState(floats: floats);
-            held = match (give drawn) {
-                case Ok(value: d): give d;
-                case Err(error: e): { return Result::Err(error: e); }
-            };
-        }
+        Result<Optional<Slots<float64, AudioMemory>>, AudioError> drawn = state.drawState(kind: sized);
+        Optional<Slots<float64, AudioMemory>> held = match (give drawn) {
+            case Ok(value: d): give d;
+            case Err(error: e): { return Result::Err(error: e); }
+        };
         Optional<int64> taken = state.takeRow();
         int64 id = match (taken) { case Some(value: v): v; case None: 0; };
         if (id == 0) { return Result::Err(error: AudioError::TooManyNodes); }   // no live id is 0 (decision 34)
@@ -2735,6 +2779,14 @@ type resource NodeHold implements Copyable<This>(bare: give) {
 
     // The node's attribute `index`, and its set (decision 106: `ContextState.attributeOf` and `assign`).
     public const fn float64 attribute(int32 index) { return this.state.attributeOf(node: this.row, index: index); }
+
+    // The attribute at `at` of those the node keeps past its parameters, and its set, `index` its place past them
+    // (decision 135: `ContextState.keptOf` and `keep`).
+    public const fn float64 kept(int64 at) { return this.state.keptOf(node: this.row, at: at); }
+
+    public fn Result<Unit, AudioError> keep(int64 at, int32 index, float64 value) {
+        return this.state.keep(node: this.row, at: at, index: index, value: value);
+    }
 
     // Its context's sample rate, in Hz.
     public const fn float32 sampleRate() { return this.state.sampleRate(); }

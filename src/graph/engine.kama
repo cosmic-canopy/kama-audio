@@ -94,7 +94,7 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          audio::rt::TripleBuffer, Snapshot, SnapshotRow, Landings, noPlayhead,
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
-         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, PLACE_PARAMETERS, DISTANCE_MODEL,
+         SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, DISTANCE_MODEL,
          REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, NEAR_SPREAD, HEIGHT_SPREAD, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE, Pan,
          PanRules, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
          std::math::pow, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, BIQUAD_HEAD, BIQUAD_CHANNELS,
@@ -130,6 +130,20 @@ comptime float64 LEAST_NORMAL = 1.1754943508222875e-38;
 comptime isize PLACED = 9;
 
 @noheap fn isize movingAt(isize k) { return k < 3 ? PLACED + k : k - 3; }
+
+// Where the state of a panner or a voice holds the attribute `which`, by its index in a panner (decision 135).
+@noheap fn isize keptAt(int64 which) { return cast<isize>(which - PANNER_PARAMETERS); }
+
+// What a panner is panned by besides where it is, its attributes as its state, `kept`, holds them; a voice's the same,
+// and its own past them (`Engine.levelAndPlace`).
+@noheap unsafe fn PanRules panRulesOf(UnsafePtr<float64> kept) {
+    PanRules by = PanRules.make();
+    by.model = kept[keptAt(which: DISTANCE_MODEL)];
+    by.near = kept[keptAt(which: REF_DISTANCE)];
+    by.most = kept[keptAt(which: MAX_DISTANCE)];
+    by.rolloff = kept[keptAt(which: ROLLOFF_FACTOR)];
+    return by;
+}
 
 // Whether `a`, a float64 holding a float32's value, is `b`, bit for bit, so -0 and 0 differ as the kernel tells them
 // apart.
@@ -858,7 +872,7 @@ type resource Engine {
                         case BufferSource(playbackRate: r, detune: d): { plays = true; }
                         case Destination: { }
                         case Panner: {
-                            if (!this.outputs[slot].silent) { this.renderPanner(slot: slot); }
+                            if (!this.outputs[slot].silent) { this.renderPanner(slot: slot, n: n); }
                         }
                         case Voice(playbackRate: r, detune: d): {
                             plays = true;
@@ -892,7 +906,7 @@ type resource Engine {
                         }
                         if (n.fadeFrom >= 0) { this.applyFade(slot: slot, n: n); }
                         // A voice's level and place, after its fade, as a gain and a panner after their source.
-                        if (levels && !this.outputs[slot].silent) { this.levelAndPlace(slot: slot); }
+                        if (levels && !this.outputs[slot].silent) { this.levelAndPlace(slot: slot, n: n); }
                     }
                 }
                 case None: { }
@@ -1267,15 +1281,16 @@ type resource Engine {
 
     // A panner (AUD-30's first part; Web Audio's § Spatialization/Panning, `spatial.kama`): its input, at most two
     // channels (its `most`), panned to stereo by the equal-power model at the source's azimuth around the listener, then
-    // times the distance model's gain (`pan`). A panner whose chain is shorter than its parameters, which no make
-    // leaves, sounds nothing.
-    @noheap fn void renderPanner(int64 slot) {
-        InlineArray<int64>#(22) ps = [-1; (22)];
-        if (!this.placing(owner: slot, first: 0, count: PANNER_PARAMETERS, ps: ps)) {
+    // times the distance model's gain (`pan`), by the attributes its state holds. A panner whose chain is shorter
+    // than its parameters, which no make leaves, sounds nothing.
+    @noheap unsafe fn void renderPanner(int64 slot, EngineNode n) {
+        InlineArray<int64>#(15) ps = [-1; (15)];
+        if (!this.placing(owner: slot, first: 0, ps: ps)) {
             this.outputs[slot].silent = true;
             return;
         }
-        this.pan(slot: slot, ps: ps, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1);
+        PanRules by = panRulesOf(kept: n.state);
+        this.pan(slot: slot, ps: ps, by: by, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1);
     }
 
     // A voice's level and place (decisions 118 and 119), after its playback, its pause and its fade: its block times its
@@ -1283,8 +1298,8 @@ type resource Engine {
     // its `spatialBlend` blending it from unpanned to placed (`pan`). Its blend is clamped to its nominal range [0, 1]
     // where it is used (`unitOf`): held at 0 through the quantum, the block is left as it is, heard as a buffer source
     // into a gain, and no place is read. A voice whose chain is shorter than its level's and blend's parameters, or,
-    // placed, its place's, which no make leaves, sounds nothing.
-    @noheap fn void levelAndPlace(int64 slot) {
+    // placed, its place's, which no make leaves, sounds nothing. Its state holds its attributes.
+    @noheap unsafe fn void levelAndPlace(int64 slot, EngineNode n) {
         int64 level = this.chains.parameterOf(owner: slot, index: VOICE_GAIN);
         int64 blend = this.chains.parameterOf(owner: slot, index: VOICE_BLEND);
         if (level < 0 || blend < 0) {
@@ -1296,45 +1311,33 @@ type resource Engine {
         bool blendSteady = this.automation.steady(c: bc, frame: this.clock, frames: QUANTUM);
         float64 at = unitOf(value: cast<float32>(this.automation.valueOf(c: bc, parameter: blend, frame: this.clock)));
         if (blendSteady && at == 0) { return; }
-        InlineArray<int64>#(22) ps = [-1; (22)];
-        if (!this.placing(owner: slot, first: VOICE_PLACE, count: PLACE_PARAMETERS, ps: ps)) {
+        InlineArray<int64>#(15) ps = [-1; (15)];
+        if (!this.placing(owner: slot, first: VOICE_PLACE, ps: ps)) {
             this.outputs[slot].silent = true;
             return;
         }
-        this.pan(slot: slot, ps: ps, bc: bc, blend: blend, blendSteady: blendSteady, level: at);
+        UnsafePtr<float64> kept = n.state;
+        PanRules by = panRulesOf(kept: kept);
+        by.holds = true;
+        by.nearSpread = kept[keptAt(which: NEAR_SPREAD)];
+        by.heightSpread = kept[keptAt(which: HEIGHT_SPREAD)];
+        this.pan(slot: slot, ps: ps, by: by, bc: bc, blend: blend, blendSteady: blendSteady, level: at);
     }
 
-    // The parameters that place `owner`'s source, the listener's nine, then from `PLACED` its own `count` from its
-    // parameter `first`, a panner's eleven, and in a voice its two spreads, into `ps`: whether every one is there.
-    @noheap fn bool placing(int64 owner, int64 first, int64 count, ref InlineArray<int64>#(22) ps) {
-        return this.parametersOf(owner: owner, first: first, count: count, into: ps, offset: PLACED)
+    // The parameters that place `owner`'s source, the listener's nine, then from `PLACED` its own six from its parameter
+    // `first`, a panner's position and orientation, into `ps`: whether every one is there.
+    @noheap fn bool placing(int64 owner, int64 first, ref InlineArray<int64>#(15) ps) {
+        return this.parametersOf(owner: owner, first: first, count: PANNER_PARAMETERS, into: ps, offset: PLACED)
             && this.parametersOf(owner: this.chains.listener(), first: 0, count: LISTENER_PARAMETERS, into: ps, offset: 0);
     }
 
-    // What the source `ps` places is panned by besides where it is (`PanRules`), its attributes' values at the quantum's
-    // first frame, which hold through it, since they change only by an `Assign` (decision 106); a panner has no spreads
-    // and is not held at its `maxDistance`.
-    @noheap fn PanRules rulesOf(ref InlineArray<int64>#(22) ps) {
-        PanRules by = PanRules.make();
-        by.model = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(DISTANCE_MODEL)], frame: this.clock);
-        by.near = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(REF_DISTANCE)], frame: this.clock);
-        by.most = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(MAX_DISTANCE)], frame: this.clock);
-        by.rolloff = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(ROLLOFF_FACTOR)], frame: this.clock);
-        int64 spread = ps[PLACED + cast<isize>(NEAR_SPREAD)];
-        if (spread < 0) { return by; }
-        by.holds = true;
-        by.nearSpread = this.automation.valueAt(parameter: spread, frame: this.clock);
-        by.heightSpread = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(HEIGHT_SPREAD)], frame: this.clock);
-        return by;
-    }
-
     // The panning of `slot`'s block, a panner's input or a voice's playback levelled, by the place parameters `ps` give
-    // (`placing`): a panner's law, written once.
+    // (`placing`) and by its attributes, `by`, which hold through the quantum, since they change only by an `Assign`
+    // (decision 106): a panner's law, written once.
     //
     // - **Each frame's pan comes from the parameters' values at it,** every one a-rate: computed once for the quantum
     //   when none of the twelve that place the source and the listener moves inside it, as Chromium computes once while
-    //   none has sample-accurate values, and at every frame otherwise, by its attributes' values at the first
-    //   (`rulesOf`).
+    //   none has sample-accurate values, and at every frame otherwise.
     // - **Its input is at most two channels:** a block of more, a voice's, is down-mixed to stereo by the speaker rules
     //   first, as a panner's input mixes it (`mixInto`), the same float32 steps. Each sample is then computed in float64
     //   and rounded once. Its output is stereo, and in a node of one channel its down-mix, half of each, counted as any
@@ -1349,8 +1352,8 @@ type resource Engine {
     //   `Pan`'s (`leftOf`, `rightOf`), which clang inlines: kama has no inline attribute, and a method of `this` taking
     //   the frame, called from both loops, is compiled out of line, its pan copied and the block's place read again at
     //   every frame, 3 % of sfx's render (CI's Linux count on 6842cad, 2026-12-24).
-    @noheap unsafe fn void pan(int64 slot, ref InlineArray<int64>#(22) ps, Cursor bc, int64 blend, bool blendSteady,
-                        float64 level) {
+    @noheap unsafe fn void pan(int64 slot, ref InlineArray<int64>#(15) ps, const ref PanRules by, Cursor bc, int64 blend,
+                               bool blendSteady, float64 level) {
         // The source's position, then the listener's nine (`movingAt`).
         InlineArray<Cursor>#(12) cursors = [Cursor.make(first: -1); (12)];
         InlineArray<float64>#(12) values = [0.0; (12)];
@@ -1363,7 +1366,6 @@ type resource Engine {
             values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: p, frame: this.clock)));
             k = k + 1;
         }
-        PanRules by = this.rulesOf(ps: ps);
         int32 inputs = this.outputs[slot].channels;
         bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
@@ -1451,6 +1453,8 @@ type resource Engine {
                 compressorClear(state: state, floats: floats, rate: this.rate, keyed: y);
             }
             case Meter(channels: c): { meterClear(state: state, floats: floats); }
+            case Panner: { this.clearKept(kind: kind, state: state); }
+            case Voice(playbackRate: r, detune: d): { this.clearKept(kind: kind, state: state); }
             case _: {
                 int64 i = 0;
                 while (i < floats) {
@@ -1460,6 +1464,16 @@ type resource Engine {
                 state[cast<isize>(BIQUAD_COMPUTED + 3)] = -1;
             }
         };
+    }
+
+    // The attributes a node of `kind` keeps first in its state (decision 135), each at its default.
+    @noheap unsafe fn void clearKept(NodeKind kind, UnsafePtr<float64> state) {
+        int64 first = kind.parameters();
+        int64 i = 0;
+        while (i < kind.attributes()) {
+            state[cast<isize>(i)] = cast<float64>(kind.initial(index: first + i));
+            i = i + 1;
+        }
     }
 
     // A node with a tail after its quantum (decision 128): whether its tail `rings` kept, and, its tail ended, a released
@@ -1832,7 +1846,7 @@ type resource Engine {
     // as `pan` pans it, and each of the destination's channels written the unpanned and the placed, each mixed to them
     // by the speaker rules, blended in gain at the blend's value there. The block then carries the destination's
     // channels.
-    @noheap fn void blendPan(int64 slot, ref InlineArray<int64>#(22) ps, ref InlineArray<Cursor>#(12) cursors,
+    @noheap fn void blendPan(int64 slot, ref InlineArray<int64>#(15) ps, ref InlineArray<Cursor>#(12) cursors,
                              ref InlineArray<float64>#(12) values, bool steady, Pan pan, Cursor bc, int64 blend,
                              bool blendSteady, float64 level, const ref PanRules by) {
         int32 inputs = this.outputs[slot].channels;
@@ -1956,7 +1970,7 @@ type resource Engine {
     // `owner`'s parameters `first` to `first + count - 1`, its own row's then its chunks' in order, into `into` from
     // `offset`, -1 for each past a chain that is shorter: whether every one is there. A chain holds its rows in order and
     // ends with none, so the last being there says every one is.
-    @noheap fn bool parametersOf(int64 owner, int64 first, int64 count, ref InlineArray<int64>#(22) into, isize offset) {
+    @noheap fn bool parametersOf(int64 owner, int64 first, int64 count, ref InlineArray<int64>#(15) into, isize offset) {
         int64 row = owner;
         int64 c = this.chains.first(owner: owner);
         int64 index = 0;
@@ -2305,6 +2319,7 @@ type resource Engine {
                             if (n.ended) {
                                 EngineNode anew = EngineNode.make(kind: n.kind);
                                 anew.released = n.released;
+                                anew.state = n.state;   // its attributes, the program's still (decision 135)
                                 this.keepNode(id: id, node: anew);
                             }
                         }
@@ -2487,11 +2502,31 @@ type resource Engine {
                 }
             }
             case Assign(node: id, value: v, param: i): {
-                int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
-                if (p >= 0) { this.automation.assign(parameter: p, value: v); }
+                UnsafePtr<float64> kept = this.keptFor(id: id, index: cast<int64>(i));
+                if (kept != null) {
+                    kept[0] = cast<float64>(v);
+                } else {
+                    int64 p = this.parameterFor(id: id, index: i, frame: this.clock);
+                    if (p >= 0) { this.automation.assign(parameter: p, value: v); }
+                }
             }
             case LandAt(frame: f): {}   // reached: what was behind it is taken now (decision 124)
         };
+    }
+
+    // Where the state of the node `id` names holds the attribute an `Assign` names by its `index` past the node's
+    // parameters (decision 135): null for an index of its parameters, or past its attributes, and for a node not held.
+    @noheap unsafe fn UnsafePtr<float64> keptFor(int64 id, int64 index) {
+        Optional<EngineNode> held = this.nodes.at(id: id);
+        match (held) {
+            case Some(value: n): {
+                int64 at = index - n.kind.parameters();
+                UnsafePtr<float64> kept = n.state;
+                if (at >= 0 && at < n.kind.attributes()) { return addr(of: kept[cast<isize>(at)]); }
+            }
+            case None: {}
+        };
+        return null;
     }
 
     // The parameter a command names, its node held and its index one the node has: counted late when `frame` is already

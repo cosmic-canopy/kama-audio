@@ -39,7 +39,7 @@ type value AudioContextOptions {
     public int32 channelCapacity = 2;        // the most channels a node carries, or numberOfChannels when more (decision 38)
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once (decision 40)
     public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold (decisions 44 and 51)
-    public isize parameterCapacity = 1440;   // the parameters past a node's own two its nodes hold at once, two a chunk: a default mixer's 1,280 and 160 besides (decisions 105, 106 and 134)
+    public isize parameterCapacity = 800;    // the parameters past a node's own two its nodes hold at once, two a chunk: a default mixer's 640 and 160 besides (decisions 105 and 135)
     public LatencyHint latencyHint = LatencyHint::Interactive;   // Web Audio's, handed to the device (decision 67)
     public isize deviceEventCapacity = 8;    // the device's events an update reads, and its device keeps between two (decision 101)
     // On the page route, the bytes of a buffer's samples the far side copies in a quantum, at least one sample's

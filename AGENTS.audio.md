@@ -9071,6 +9071,31 @@ Those questions stay in kyoten's `audio.md`.
        - *a curve by distance* is 6e1's gain curve by a `Distance` parameter with a `rolloffFactor` of 0, held by a case and
          from a record. Turned down: a fourth `DistanceModelType` with its points beside it, the same thing said twice, and
          Web Audio's enum with a name the browsers lack.
+135. **Decided on 2026-12-30: a far sound loses its highs as air takes them, a sound opts into it, and a panner's and a
+     voice's attributes are the node's own** (AUD-30's step 7, 7d and 7e; decisions 3, 98, 105, 106, 128 and 134). Two
+     questions were asked before 7d was begun, and the owner answered both; where an attribute lives was the measurement
+     decision 134 owed.
+     - **The bench waits for the owner's ear** (the owner: "I plan on testing that after this session wraps"). So 7d and
+       7e are built on a `nearSpread` of 2 and a `heightSpread` of 1, and their controls go on the bench beside them.
+     - **Air absorption is a setting, off until a sound asks** (the owner: "we want to support it and it would be a
+       setting? opt-in? kyoten supporting it for sure is good if it is realistic... but each game can adjust"). At 1 it is
+       real air's. kyoten asks for it, in its own binding, and a game changes it there.
+     - **Where an attribute lives, measured.** An attribute is never automated, yet each took a place of the pool:
+       122 B, a timeline on each side, and a place of the snapshot's row. A cone is three more and a voice had one place
+       spare.
+
+       | | a ninth chunk | the node's own block |
+       |---|---:|---:|
+       | a voice's place in the pool, with cones | 18 | 8 |
+       | the default `parameterCapacity` | 1,600 | 800 |
+       | a default context | 2,969,692 B | 2,872,092 B |
+       | a default mixer's 80 voice nodes, beside it | 0 | 80 blocks, 112 B each before the cones |
+
+       The node's own block is built: a voice's and a panner's attributes are first in the state decision 128 gave a node,
+       the program side's exact and the audio side's rounded, 8 B a side of the nodes that have it. It also ends the
+       quantum end of the seven a voice had: sfx's scene is 60,596,225 instructions a second of audio where it was
+       60,973,525, 0.6 % fewer, and the loop, with no voice, 1,236,900 where it was 1,234,650, 0.2 % more, in a container
+       on aarch64. A filter's `type` and a meter's times stay in the pool, in places their chunks have spare.
 
 ## Where the truth is
 

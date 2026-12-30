@@ -2,11 +2,11 @@
 // direction in the listener's space, its parameters and its attributes.
 //
 // - **Made like every node** (decisions 4, 34 and 35): `PannerNode.make(context:, options:)` takes a row, and from the
-//   context's pool five chunks, its parameters past its own two (decision 105), with `PannerOptions`' values, Web
+//   context's pool two chunks, its parameters past its own two (decision 105), with `PannerOptions`' values, Web
 //   Audio's defaults when not set.
 // - **Its position and orientation are its six parameters,** `positionX()` to `orientationZ()`, a-rate, unbounded,
 //   0, 0, 0 and 1, 0, 0 by default: automated as any `AudioParam`, each its own.
-// - **Its attributes are parameters no `AudioParam` answers** (decision 106): `panningModel`, `distanceModel`,
+// - **Its attributes are its node's own,** beside its state and none of the pool's (decision 135): `panningModel`, `distanceModel`,
 //   `refDistance`, `maxDistance` and `rolloffFactor`, set by their setters, never automated. A getter answers the exact
 //   value set, which every copy of the node sees, and the render computes with it rounded to a float32.
 // - **What it refuses, changing nothing,** at a setter and at the make: `refDistance` or `rolloffFactor` below 0,

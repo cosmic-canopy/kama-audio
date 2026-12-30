@@ -33,7 +33,7 @@ fn Optional<Mixer<OfflineAudioContext>> mixerFor(isize voices, int64 quanta) {
     o.nodeCapacity = 8;
     o.connectionCapacity = 16;
     o.bufferCapacity = 8;
-    o.parameterCapacity = 16;
+    o.parameterCapacity = 8;
     o.ringCapacity = 64;
     o.backlogCapacity = 64;
     roomFor(o: o, mixer: m);

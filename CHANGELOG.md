@@ -7,6 +7,13 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A panner's and a voice's attributes take nothing of a context's parameter pool (decision 135, 2026-12-30): its distance
+  settings and a voice's two spreads are in the node's own block.
+  - A voice node takes four chunks of the pool, where it took eight, and a panner two, where it took five. So a default
+    mixer takes 640 parameters, and `parameterCapacity` is 800 by default, where it was 1,440: 78,080 B less. A program
+    that sets its own may ask for 8 fewer a voice node and 6 fewer a panner.
+  - Each make draws that block from the context's memory, `OutOfMemory` with no room.
+
 - A placed sound past its `maxDistance` is no quieter by any distance model (decision 134, 2026-12-30).
   - **Changed: "inverse" and "exponential" hold there,** for a `VoiceNode` and for a mixer's placed sounds, which are
     weighed so too. They ignored it, as Web Audio's do. At the default `maxDistance`, 10,000, nothing nearer changes.
@@ -28,9 +35,6 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `nearSpread`, 2, and `heightSpread`, 1; 0 for each is the pan as it was.
   - A `VoiceNode` has the two as well, 0 unless its options or `setNearSpread` and `setHeightSpread` say others.
     `PannerNode` is Web Audio's, unchanged.
-  - A voice node takes eight chunks of its context's parameter pool, where it took seven, so a default mixer's take 1,280
-    parameters and `parameterCapacity` is 1,440 by default, where it was 1,280. A program that sets its own needs 2 more
-    a voice node.
 
 - A bus's definition as data, as a sound's is (2026-12-28): `BusRecord`, its level, its smoothing time, its meter and the
   name of the bus it goes into, read and written by any std backend, and `Bus.fromRecord(mixer:, record:, assets:)`, which

@@ -528,29 +528,29 @@ unsafe fn string aVoicesOwn() {
     return why;
 }
 
-// A make sends each spread that is not 0 behind its nine, its make's and its eight chunks': eleven with both, refused
-// whole with room for ten.
+// A make sends each spread that is not 0 behind its five, its make's and its four chunks': seven with both, refused
+// whole with room for six.
 unsafe fn string aMakesRoom() {
     OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
     co.nodeCapacity = 4;
     co.ringCapacity = 64;
-    co.backlogCapacity = 11;
-    co.parameterCapacity = 16;
+    co.backlogCapacity = 7;
+    co.parameterCapacity = 8;
     VoiceOptions both = VoiceOptions.make();
     both.nearSpread = 2;
     both.heightSpread = 1;
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
     Result<VoiceNode, AudioError> taken = VoiceNode.make(context: context, options: both);
-    VoiceNode v = match (give taken) { case Ok(value: n): give n; case Err(error: e): { return "a make of eleven commands with room for 11 was refused"; } };
-    string why = flushSends(context: context, want: 11);
+    VoiceNode v = match (give taken) { case Ok(value: n): give n; case Err(error: e): { return "a make of seven commands with room for 7 was refused"; } };
+    string why = flushSends(context: context, want: 7);
     if (!why.isEmpty()) { return why; }
-    co.backlogCapacity = 10;
+    co.backlogCapacity = 6;
     Result<OfflineAudioContext, AudioError> tight = OfflineAudioContext.make(options: co);
     OfflineAudioContext tightly = match (give tight) { case Ok(value: c): give c; case Err(error: e): { return "the tight context was refused"; } };
     Result<VoiceNode, AudioError> refused = VoiceNode.make(context: tightly, options: both);
     string n = match (refused) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
-    if (n != "TooManyCommands") { return "a make of eleven commands with room for 10 was ${n}"; }
+    if (n != "TooManyCommands") { return "a make of seven commands with room for 6 was ${n}"; }
     return flushSends(context: tightly, want: 0);
 }
 

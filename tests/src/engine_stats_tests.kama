@@ -51,13 +51,13 @@ fn string mostIs(isize got, isize want, const ref string what) {
 }
 
 // "" when `s` holds heldAtMost's most of each table: `nodes` node rows, five connections, three events, two buffers and
-// thirty parameters.
+// twelve parameters.
 fn string allMost(AudioEngineStats s, isize nodes) {
     string why = mostIs(got: s.maximumNodes, want: nodes, what: "nodes");
     if (why.isEmpty()) { why = mostIs(got: s.maximumConnections, want: 5, what: "connections"); }
     if (why.isEmpty()) { why = mostIs(got: s.maximumEvents, want: 3, what: "events"); }
     if (why.isEmpty()) { why = mostIs(got: s.maximumBuffers, want: 2, what: "buffers"); }
-    if (why.isEmpty()) { why = mostIs(got: s.maximumParameters, want: 30, what: "parameters"); }
+    if (why.isEmpty()) { why = mostIs(got: s.maximumParameters, want: 12, what: "parameters"); }
     return why;
 }
 
@@ -209,11 +209,11 @@ unsafe fn string downMixesCounted() {
 // The most held at once of each declared capacity, which a drop and a render never lower, and which a take after them
 // below the most leaves as it was. Held at once: nine nodes (two constants, two gains, three panners and two buffer
 // sources), five connections, three events on a gain at frames 100, 200 and 300, the two sources' buffers, held for the
-// audio side once each starts (decision 44), and the panners' thirty parameters past their own two. Then a constant, a
+// audio side once each starts (decision 44), and the panners' twelve parameters past their own two. Then a constant, a
 // gain, two panners and a source are dropped, with two of the connections, the render passes the first two events, and
 // the dropped source's end lets its 64 frames go while the kept one's 2,048 play on, so four nodes, three connections,
-// one event, one buffer and ten parameters are held. A gain, connected and given an event, and a panner made then hold
-// six nodes, four connections, two events and twenty parameters, each below its most, which stays; four gains more raise
+// one event, one buffer and four parameters are held. A gain, connected and given an event, and a panner made then hold
+// six nodes, four connections, two events and eight parameters, each below its most, which stays; four gains more raise
 // the nodes' most to ten.
 unsafe fn string heldAtMost() {
     Optional<OfflineAudioContext> rc = roomyContext(ring: 64);   // every command of the first update sent in it

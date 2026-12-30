@@ -8,18 +8,28 @@
 // - **A make sends only what is not Web Audio's default** (`placeAssigns`, `assignPlace`): each as an `Assign` behind
 //   the node's `Made`, which counted the room for them at its take.
 // - **An attribute's setter refuses as the make does,** then `TooManyCommands` with the backlog full, changing nothing;
-//   its getter answers the exact value set, which every copy of the node sees (decision 106).
+//   its getter answers the exact value set, which every copy of the node sees (decision 106), kept in the node's own
+//   block (decision 135).
 // - **A voice's two spreads** (decision 134) are attributes of the same kind past a panner's, which no `PannerNode` has:
 //   `nearSpread` finite and at least 0, and `heightSpread` from 0 to 1.
 
 import { audio::PannerOptions, audio::PanningModelType, audio::DistanceModelType, audio::AudioError, NodeHold,
-         PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, NEAR_SPREAD, HEIGHT_SPREAD, finite };
+         PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, NEAR_SPREAD,
+         HEIGHT_SPREAD, finite };
 
 export { placeRefusal, placeAssigns, assignPlace, modelValue, panningModelOf, setPanningModelOf, distanceModelOf,
          setDistanceModelOf, refDistanceOf, setRefDistanceOf, maxDistanceOf, setMaxDistanceOf, rolloffFactorOf,
-         setRolloffFactorOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf };
+         setRolloffFactorOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf, keepPlace };
 
-// A distance model's value as a parameter holds it (decision 106), and back.
+// The attribute `which`, by its index in a panner, which the node's own block keeps past its parameters (decision 135),
+// and its set.
+fn float64 placeKept(const ref NodeHold h, int64 which) { return h.kept(at: which - PANNER_PARAMETERS); }
+
+fn Result<Unit, AudioError> keepPlace(ref NodeHold h, int32 first, int64 which, float64 value) {
+    return h.keep(at: which - PANNER_PARAMETERS, index: first + cast<int32>(which), value: value);
+}
+
+// A distance model's value as an attribute holds it (decision 106), and back.
 fn float64 modelValue(DistanceModelType model) {
     return match (model) { case Linear: 0; case Inverse: 1; case Exponential: 2; };
 }
@@ -84,62 +94,62 @@ fn void assignPlace(ref NodeHold h, PannerOptions options, int32 first) {
     if (options.orientationZ != 0) {
         Result<Unit, AudioError> a = h.assign(index: first + 5, value: cast<float64>(options.orientationZ));
     }
-    if (model != 1) { Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(DISTANCE_MODEL), value: model); }
+    if (model != 1) { Result<Unit, AudioError> a = keepPlace(h: h, first: first, which: DISTANCE_MODEL, value: model); }
     if (options.refDistance != 1) {
-        Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(REF_DISTANCE), value: options.refDistance);
+        Result<Unit, AudioError> a = keepPlace(h: h, first: first, which: REF_DISTANCE, value: options.refDistance);
     }
     if (options.maxDistance != 10000) {
-        Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(MAX_DISTANCE), value: options.maxDistance);
+        Result<Unit, AudioError> a = keepPlace(h: h, first: first, which: MAX_DISTANCE, value: options.maxDistance);
     }
     if (options.rolloffFactor != 1) {
-        Result<Unit, AudioError> a = h.assign(index: first + cast<int32>(ROLLOFF_FACTOR), value: options.rolloffFactor);
+        Result<Unit, AudioError> a = keepPlace(h: h, first: first, which: ROLLOFF_FACTOR, value: options.rolloffFactor);
     }
 }
 
 // Web Audio's `panningModel`: "equalpower" until HRTF's rung, which a setter refuses as `NotSupported`.
 fn PanningModelType panningModelOf(const ref NodeHold h, int32 first) {
-    float64 v = h.attribute(index: first + cast<int32>(PANNING_MODEL));
+    float64 v = placeKept(h: h, which: PANNING_MODEL);
     return v == 1 ? PanningModelType::HRTF : PanningModelType::EqualPower;
 }
 
 fn Result<Unit, AudioError> setPanningModelOf(ref NodeHold h, int32 first, PanningModelType panningModel) {
     if (hrtf(model: panningModel)) { return Result::Err(error: AudioError::NotSupported); }
-    return h.assign(index: first + cast<int32>(PANNING_MODEL), value: 0);
+    return keepPlace(h: h, first: first, which: PANNING_MODEL, value: 0);
 }
 
 // Web Audio's `distanceModel`, "inverse" by default.
 fn DistanceModelType distanceModelOf(const ref NodeHold h, int32 first) {
-    return modelOf(value: h.attribute(index: first + cast<int32>(DISTANCE_MODEL)));
+    return modelOf(value: placeKept(h: h, which: DISTANCE_MODEL));
 }
 
 fn Result<Unit, AudioError> setDistanceModelOf(ref NodeHold h, int32 first, DistanceModelType distanceModel) {
-    return h.assign(index: first + cast<int32>(DISTANCE_MODEL), value: modelValue(model: distanceModel));
+    return keepPlace(h: h, first: first, which: DISTANCE_MODEL, value: modelValue(model: distanceModel));
 }
 
 // Web Audio's `refDistance`, 1 by default: `Range` below 0 or not finite.
-fn float64 refDistanceOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(REF_DISTANCE)); }
+fn float64 refDistanceOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: REF_DISTANCE); }
 
 fn Result<Unit, AudioError> setRefDistanceOf(ref NodeHold h, int32 first, float64 refDistance) {
     if (!refInRange(value: refDistance)) { return Result::Err(error: AudioError::Range); }
-    return h.assign(index: first + cast<int32>(REF_DISTANCE), value: refDistance);
+    return keepPlace(h: h, first: first, which: REF_DISTANCE, value: refDistance);
 }
 
 // Web Audio's `maxDistance`, 10,000 by default: `Range` not above 0 or not finite.
-fn float64 maxDistanceOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(MAX_DISTANCE)); }
+fn float64 maxDistanceOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: MAX_DISTANCE); }
 
 fn Result<Unit, AudioError> setMaxDistanceOf(ref NodeHold h, int32 first, float64 maxDistance) {
     if (!maxInRange(value: maxDistance)) { return Result::Err(error: AudioError::Range); }
-    return h.assign(index: first + cast<int32>(MAX_DISTANCE), value: maxDistance);
+    return keepPlace(h: h, first: first, which: MAX_DISTANCE, value: maxDistance);
 }
 
 // Web Audio's `rolloffFactor`, 1 by default: `Range` below 0 or not finite.
 fn float64 rolloffFactorOf(const ref NodeHold h, int32 first) {
-    return h.attribute(index: first + cast<int32>(ROLLOFF_FACTOR));
+    return placeKept(h: h, which: ROLLOFF_FACTOR);
 }
 
 fn Result<Unit, AudioError> setRolloffFactorOf(ref NodeHold h, int32 first, float64 rolloffFactor) {
     if (!rolloffInRange(value: rolloffFactor)) { return Result::Err(error: AudioError::Range); }
-    return h.assign(index: first + cast<int32>(ROLLOFF_FACTOR), value: rolloffFactor);
+    return keepPlace(h: h, first: first, which: ROLLOFF_FACTOR, value: rolloffFactor);
 }
 
 // Whether a voice's two spreads are each in range.
@@ -152,17 +162,17 @@ fn bool spreadsInRange(float64 nearSpread, float64 heightSpread) {
 }
 
 // A voice's `nearSpread`, 0 by default: `Range` below 0 or not finite.
-fn float64 nearSpreadOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(NEAR_SPREAD)); }
+fn float64 nearSpreadOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: NEAR_SPREAD); }
 
 fn Result<Unit, AudioError> setNearSpreadOf(ref NodeHold h, int32 first, float64 nearSpread) {
     if (!nearInRange(value: nearSpread)) { return Result::Err(error: AudioError::Range); }
-    return h.assign(index: first + cast<int32>(NEAR_SPREAD), value: nearSpread);
+    return keepPlace(h: h, first: first, which: NEAR_SPREAD, value: nearSpread);
 }
 
 // A voice's `heightSpread`, 0 by default: `Range` outside 0 to 1.
-fn float64 heightSpreadOf(const ref NodeHold h, int32 first) { return h.attribute(index: first + cast<int32>(HEIGHT_SPREAD)); }
+fn float64 heightSpreadOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: HEIGHT_SPREAD); }
 
 fn Result<Unit, AudioError> setHeightSpreadOf(ref NodeHold h, int32 first, float64 heightSpread) {
     if (!heightInRange(value: heightSpread)) { return Result::Err(error: AudioError::Range); }
-    return h.assign(index: first + cast<int32>(HEIGHT_SPREAD), value: heightSpread);
+    return keepPlace(h: h, first: first, which: HEIGHT_SPREAD, value: heightSpread);
 }

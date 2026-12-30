@@ -8,11 +8,11 @@
 //   chains' renders blended so, steady and ramped, whatever the buffer's channels and the destination's. A blend
 //   outside [0, 1] is clamped where it is used, and its parameter answers its range.
 // - Its options arrive, a buffer source's, a gain's and a panner's, Web Audio's defaults when not set, and a make
-//   refuses as theirs would, changing nothing; a voice takes eight chunks of the pool, and room in the backlog for its
+//   refuses as theirs would, changing nothing; a voice takes four chunks of the pool, and room in the backlog for its
 //   make, its chunks and each value it sets.
 // - It starts again once its end is read, as a buffer source does, sample for sample.
 
-import { Tally, takes, refuses, named, rowsHeldIn, flushSends, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
+import { Tally, countedIn, takes, refuses, named, rowsHeldIn, flushSends, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError,
          audio::AudioEngineStats, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioDestinationNode, audio::GainNode,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions,
          audio::PanningModelType, audio::DistanceModelType, audio::VoiceNode, audio::VoiceOptions, audio::AudioParam,
@@ -744,7 +744,7 @@ unsafe fn string madeRefused(VoiceOptions o, isize pool, const ref string want, 
         case Err(error: e): named(e: e);
     };
     if (got != want) { return "${what}: the make answered ${got} where ${want} was due"; }
-    if (want == "taken" || pool < 16) { return ""; }
+    if (want == "taken" || pool < 8) { return ""; }
     Result<VoiceNode, AudioError> again = VoiceNode.make(context: context, options: VoiceOptions.make());
     bool taken = match (again) { case Ok(value: n): true; case Err(error: e): false; };
     return taken ? "" : "${what}: a voice was refused after the refusal, which changed something";
@@ -752,47 +752,47 @@ unsafe fn string madeRefused(VoiceOptions o, isize pool, const ref string want, 
 
 // A make refuses before it takes anything: a loop point, a playback rate, a detune, a level or a blend not finite, as
 // Web Audio's IDL refuses a float, and a panner's value out of range are `Range`, "HRTF" is `NotSupported`; then a pool
-// with fewer than eight chunks free is `TooManyParameters`, and one with eight takes it.
+// with fewer than four chunks free is `TooManyParameters`, and one with four takes it.
 unsafe fn string makeRefuses() {
     float64 zero = 0;
     VoiceOptions nan = VoiceOptions.make();
     nan.source.loopStart = zero / zero;
-    string why = madeRefused(o: nan, pool: 16, want: "Range", what: "a loopStart not a number");
+    string why = madeRefused(o: nan, pool: 8, want: "Range", what: "a loopStart not a number");
     VoiceOptions rate = VoiceOptions.make();
     rate.source.playbackRate = cast<float32>(-1.0 / zero);
-    if (why.isEmpty()) { why = madeRefused(o: rate, pool: 16, want: "Range", what: "a playbackRate of -infinity"); }
+    if (why.isEmpty()) { why = madeRefused(o: rate, pool: 8, want: "Range", what: "a playbackRate of -infinity"); }
     VoiceOptions cents = VoiceOptions.make();
     cents.source.detune = cast<float32>(zero / zero);
-    if (why.isEmpty()) { why = madeRefused(o: cents, pool: 16, want: "Range", what: "a detune not a number"); }
+    if (why.isEmpty()) { why = madeRefused(o: cents, pool: 8, want: "Range", what: "a detune not a number"); }
     VoiceOptions level = VoiceOptions.make();
     level.gain = cast<float32>(zero / zero);
-    if (why.isEmpty()) { why = madeRefused(o: level, pool: 16, want: "Range", what: "a gain not a number"); }
+    if (why.isEmpty()) { why = madeRefused(o: level, pool: 8, want: "Range", what: "a gain not a number"); }
     VoiceOptions blend = VoiceOptions.make();
     blend.spatialBlend = cast<float32>(1.0 / zero);
-    if (why.isEmpty()) { why = madeRefused(o: blend, pool: 16, want: "Range", what: "an infinite spatialBlend"); }
+    if (why.isEmpty()) { why = madeRefused(o: blend, pool: 8, want: "Range", what: "an infinite spatialBlend"); }
     VoiceOptions near = VoiceOptions.make();
     near.panner.refDistance = -1;
-    if (why.isEmpty()) { why = madeRefused(o: near, pool: 16, want: "Range", what: "a refDistance of -1"); }
+    if (why.isEmpty()) { why = madeRefused(o: near, pool: 8, want: "Range", what: "a refDistance of -1"); }
     VoiceOptions far = VoiceOptions.make();
     far.panner.positionX = cast<float32>(1.0 / zero);
-    if (why.isEmpty()) { why = madeRefused(o: far, pool: 16, want: "Range", what: "a positionX not finite"); }
+    if (why.isEmpty()) { why = madeRefused(o: far, pool: 8, want: "Range", what: "a positionX not finite"); }
     VoiceOptions hrtf = VoiceOptions.make();
     hrtf.panner.panningModel = PanningModelType::HRTF;
-    if (why.isEmpty()) { why = madeRefused(o: hrtf, pool: 16, want: "NotSupported", what: "HRTF"); }
-    if (why.isEmpty()) { why = madeRefused(o: VoiceOptions.make(), pool: 14, want: "TooManyParameters", what: "a pool of 14"); }
-    if (why.isEmpty()) { why = madeRefused(o: VoiceOptions.make(), pool: 16, want: "taken", what: "a pool of 16"); }
+    if (why.isEmpty()) { why = madeRefused(o: hrtf, pool: 8, want: "NotSupported", what: "HRTF"); }
+    if (why.isEmpty()) { why = madeRefused(o: VoiceOptions.make(), pool: 6, want: "TooManyParameters", what: "a pool of 6"); }
+    if (why.isEmpty()) { why = madeRefused(o: VoiceOptions.make(), pool: 8, want: "taken", what: "a pool of 8"); }
     return why;
 }
 
-// A make needs room in the backlog for its make, its eight chunks and each value it sets past its defaults: with a
-// backlog of 11, a level, a blend and a position are `TooManyCommands`, holding no row and sending nothing; a level and
-// a blend are made, sending eleven.
+// A make needs room in the backlog for its make, its four chunks and each value it sets past its defaults: with a
+// backlog of 7, a level, a blend and a position are `TooManyCommands`, holding no row and sending nothing; a level and
+// a blend are made, sending seven.
 unsafe fn string backlogRoom() {
     OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
     co.nodeCapacity = 4;
     co.ringCapacity = 64;
-    co.backlogCapacity = 11;
-    co.parameterCapacity = 16;
+    co.backlogCapacity = 7;
+    co.parameterCapacity = 8;
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
     VoiceOptions three = VoiceOptions.make();
@@ -804,7 +804,7 @@ unsafe fn string backlogRoom() {
         case Ok(value: n): "taken";
         case Err(error: e): named(e: e);
     };
-    if (got != "TooManyCommands") { return "a make of twelve commands with room for 11 answered ${got}"; }
+    if (got != "TooManyCommands") { return "a make of eight commands with room for 7 answered ${got}"; }
     isize rows = rowsHeldIn(context: context);
     if (rows != 0) { return "the refused make left ${rows} rows held"; }
     string why = flushSends(context: context, want: 0);
@@ -813,8 +813,8 @@ unsafe fn string backlogRoom() {
     two.gain = 0.5;
     two.spatialBlend = 1;
     Result<VoiceNode, AudioError> taken = VoiceNode.make(context: context, options: two);
-    VoiceNode v = match (give taken) { case Ok(value: n): give n; case Err(error: e): { return "a make of eleven commands with room for 11 was refused"; } };
-    return flushSends(context: context, want: 11);
+    VoiceNode v = match (give taken) { case Ok(value: n): give n; case Err(error: e): { return "a make of seven commands with room for 7 was refused"; } };
+    return flushSends(context: context, want: 7);
 }
 
 // A buffer of 100 frames at 48 kHz, placed at 1, 0, -1 or not, started at frame 0 in a chain and in a voice, each
@@ -908,6 +908,60 @@ unsafe fn string startsAgainAsTheChain(bool placed) {
     return sameBits(want: a, got: o, channels: s.channels, what: placed ? "placed" : "unplaced");
 }
 
+// A panner's attributes and a voice's are in its own block, drawn at its make from the context's memory (decision 135):
+// `bytes` in one block, on each side its attributes; with a byte too few the make is OutOfMemory and nothing changes; and
+// given back once the node is freed.
+unsafe fn string attributesDrawn(bool voiced, int64 bytes) {
+    InlineArray<int64>#(4) cells = [0; (4)];
+    cells[3] = -1;
+    UnsafePtr<int64> c = addr(of: cells[0]);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
+    o.memory = countedIn(cells: c);
+    o.nodeCapacity = 2;
+    o.framesPerUpdate = 128;
+    o.parameterCapacity = 8;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: x): give x; case Err(error: e): { return "the context was refused"; } };
+    int64 blocks = c[0];
+    int64 before = c[1];
+    cells[3] = before + bytes - 1;
+    string got = voiced ? madeAs(r: VoiceNode.make(context: context, options: VoiceOptions.make()))
+                        : pannerAs(r: PannerNode.make(context: context, options: PannerOptions.make()));
+    if (got != "OutOfMemory") { return "a make with a byte too few answered ${got}"; }
+    isize rows = rowsHeldIn(context: context);
+    if (c[0] != blocks || c[1] != before || rows != 0) { return "the refused make left ${rows} rows held, or memory drawn"; }
+    cells[3] = -1;
+    if (voiced) {
+        Result<VoiceNode, AudioError> r = VoiceNode.make(context: context, options: VoiceOptions.make());
+        int64 drawn = c[0] - blocks;
+        int64 more = c[1] - before;
+        if (drawn != 1 || more != bytes) { return "the make drew ${drawn} blocks of ${more} bytes where one of ${bytes} was due"; }
+    } else {
+        Result<PannerNode, AudioError> r = PannerNode.make(context: context, options: PannerOptions.make());
+        int64 drawn = c[0] - blocks;
+        int64 more = c[1] - before;
+        if (drawn != 1 || more != bytes) { return "the make drew ${drawn} blocks of ${more} bytes where one of ${bytes} was due"; }
+    }
+    if (c[1] != before + bytes) { return "the block went back before the audio side freed the node"; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    int64 k = 0;
+    while (k < 4 && c[1] != before) {
+        context.update();
+        k = k + 1;
+    }
+    int64 left = c[1] - before;
+    return left == 0 ? "" : "the updates after its freeing left ${left} bytes of it drawn";
+}
+
+fn string madeAs(Result<VoiceNode, AudioError> r) {
+    return match (r) { case Ok(value: n): "taken"; case Err(error: e): named(e: e); };
+}
+
+fn string pannerAs(Result<PannerNode, AudioError> r) {
+    return match (r) { case Ok(value: n): "taken"; case Err(error: e): named(e: e); };
+}
+
 unsafe fn void voiceNodeTests(ref Tally t) {
     t.verdict(name: "voice-node: at a blend of 1, a voice renders as a buffer source into a gain into a panner, to the bit, at random",
               why: heldToChain(placed: true, blend: 1));
@@ -919,7 +973,7 @@ unsafe fn void voiceNodeTests(ref Tally t) {
               why: blendClamped());
     t.verdict(name: "voice-node: its options arrive, a buffer source's, a gain's and a panner's, and its setters refuse as theirs",
               why: optionsArrive());
-    t.verdict(name: "voice-node: a make refuses as a buffer source's and a panner's would, and takes eight chunks, changing nothing",
+    t.verdict(name: "voice-node: a make refuses as a buffer source's and a panner's would, and takes four chunks, changing nothing",
               why: makeRefuses());
     t.verdict(name: "voice-node: a make needs room in the backlog for its make, its chunks and each value it sets",
               why: backlogRoom());
@@ -927,4 +981,8 @@ unsafe fn void voiceNodeTests(ref Tally t) {
               why: startsAgainAsTheChain(placed: true));
     t.verdict(name: "voice-node: started again at its end, unplaced, as the chain started again, to the bit",
               why: startsAgainAsTheChain(placed: false));
+    string own = attributesDrawn(voiced: false, bytes: 80);
+    if (own.isEmpty()) { own = attributesDrawn(voiced: true, bytes: 112); }
+    t.verdict(name: "voice-node: a panner's and a voice's attributes are in its own block, OutOfMemory with no room, given back once it is freed",
+              why: own);
 }

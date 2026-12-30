@@ -417,9 +417,9 @@ made:
     its audio side (decisions 44 and 51): 200 bytes each on a 64-bit target, 176 on wasm32, and their index's places,
     8 bytes each, a power of two at least twice the capacity (decision 123): 16 bytes a buffer at the default, and
     under 32 at any;
-  - `parameterCapacity`, 1,440 by default, the parameters past a node's own two that its nodes hold at once, an even
-    count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105, 106 and 134): the 1,280 a
-    default mixer's voice nodes take, and 160 for a program's own nodes, sixteen panners' or ten voices';
+  - `parameterCapacity`, 800 by default, the parameters past a node's own two that its nodes hold at once, an even
+    count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 135): the 640 a
+    default mixer's voice nodes take, and 160 for a program's own nodes, forty panners' or twenty voices';
   - `memory`, `AudioMemory.global()` by default.
 - **What a make takes:** forty-eight parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections, and a list head and a
@@ -462,16 +462,16 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,869 | 1,825 | 1,913,856 | 1,868,800 | 64.9 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.0 % |
-  | `bufferCapacity` | 1,024 | 216 | 192 | 221,184 | 196,608 | 7.5 % |
-  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.6 % |
-  | `parameterCapacity` | 1,440 | 122 | 122 | 175,680 | 175,680 | 6.0 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.4 % |
+  | `nodeCapacity` | 1,024 | 1,869 | 1,825 | 1,913,856 | 1,868,800 | 66.6 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.3 % |
+  | `bufferCapacity` | 1,024 | 216 | 192 | 221,184 | 196,608 | 7.7 % |
+  | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.7 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.6 % |
+  | `parameterCapacity` | 800 | 122 | 122 | 97,600 | 97,600 | 3.4 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 7,628 | 6,752 | 0.3 % |
-  | **the context** | | | | **2,949,644** | **2,879,136** | |
+  | the rest | | | | 8,156 | 7,272 | 0.3 % |
+  | **the context** | | | | **2,872,092** | **2,801,576** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.5 % of the context, then its
@@ -1657,18 +1657,21 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
 - **The listener's nine parameters are the context's own,** its own row's two and four chunks past the pool
   (`LISTENER_CHUNKS`), so it takes nothing from `parameterCapacity`. Its row is the one past the destination's, and its
   id the one past the destination's, which no node holds.
-- **An attribute is a parameter no `AudioParam` answers** (decision 106): a panner's `panningModel`, `distanceModel`,
-  `refDistance`, `maxDistance` and `rolloffFactor` are its parameters 6 to 10, and a voice's its 10 to 14, with its two
-  spreads its 15 and 16 (decision 134), from the pool, set by an `Assign` command, never automated. The program side keeps the exact float64 set, which its getter answers; `Assign` carries it
-  as a float32, the value the render uses: a cast that rounds to the nearest, and goes to infinity past the largest
-  finite float32, which the setters' ranges leave nothing to reach.
+- **An attribute is a value no `AudioParam` answers** (decision 106), set by an `Assign` command, never automated, its
+  index past the node's parameters. A panner's and a voice's are in the node's own block and take nothing of the pool
+  (decision 135; § A node's state): a panner's `panningModel`, `distanceModel`, `refDistance`, `maxDistance` and
+  `rolloffFactor` are its 6 to 10, and a voice's its 10 to 14, with its two spreads its 15 and 16 (decision 134). The
+  program side keeps the exact float64 set, which its getter answers; `Assign` carries it as a float32, the value the
+  render uses: a cast that rounds to the nearest, and goes to infinity past the largest finite float32, which the
+  setters' ranges leave nothing to reach. A filter's `type` and a meter's times are parameters of the pool still, in
+  places their chunks have spare.
 - **Its cost:** 244 bytes a chunk, 122 a parameter, on each side its two parameters' list heads and their states or
   current values, each current value with the first of its calls waiting behind a change from now and its smoothing
   time (decision 108), and its link in its chain, its owner on the audio side, 4 bytes (240 until the work followed
   what changed, decision 120), and its snapshot's row, 96 bytes in three copies since a row holds a
   playhead and the start it belongs to (decisions 113 and 115), which a chunk's holds none of
-  (§ `audio::OfflineAudioContext`, What each declared row costs). At the default 1,440, 175,680 bytes. A panner takes
-  five chunks, ten places, so the default holds 144 panners; a voice takes eight, sixteen places, so it holds 90 voices.
+  (§ `audio::OfflineAudioContext`, What each declared row costs). At the default 800, 97,600 bytes. A panner takes
+  two chunks, four places, so the default holds 200 panners; a voice takes four, eight places, so it holds 100 voices.
 
 ### The curve
 
@@ -2288,14 +2291,13 @@ and the three distance models. The cones come with their row, and HRTF with its 
   with a bare hand-off that moves. `PannerOptions.make()` takes Web Audio's defaults: `panningModel`
   `PanningModelType::EqualPower`, `distanceModel` `DistanceModelType::Inverse`, a position of 0, 0, 0, an orientation
   of 1, 0, 0 (`float32`), `refDistance` 1, `maxDistance` 10,000 and `rolloffFactor` 1 (`float64`).
-- **Its make sends its kind, its five chunks, then each option that is not its default,** in its parameters' order: as
-  text `made panner 0:1`, five `chain 0:1 chunk …`, then for example `assign 0:1 param 0 to 2`. Its eleven
-  parameters are its two, its four chunks' eight past them and one of a fifth chunk's two (§ Parameters, The pool of a
-  node's parameters).
+- **Its make sends its kind, its two chunks, then each option that is not its default,** in its parameters' order: as
+  text `made panner 0:1`, two `chain 0:1 chunk …`, then for example `assign 0:1 param 0 to 2`. Its six parameters are
+  its two and its two chunks' four past them (§ Parameters, The pool of a node's parameters).
 - **Its position and orientation are its six `AudioParam`s,** `positionX()` to `orientationZ()`, its parameters 0
   to 5, a-rate and unbounded as Web Audio's are, each its own, automated as any parameter, and read back from the
   snapshot as a gain's are, in place and by message.
-- **Its attributes are its parameters 6 to 10,** set by their setters and never automated (decision 106):
+- **Its attributes, its 6 to 10,** are set by their setters and never automated (decisions 106 and 135):
   `panningModel()` and `setPanningModel(panningModel:)`, `distanceModel()` and `setDistanceModel(distanceModel:)`,
   `refDistance()`, `maxDistance()` and `rolloffFactor()` with their setters. A getter answers the exact value set, the
   same from every copy of the node; the render uses it rounded to a float32.
@@ -2305,8 +2307,8 @@ and the three distance models. The cones come with their row, and HRTF with its 
     orientation not finite;
   - `NotSupported` for `PanningModelType::HRTF`, until its rungs;
   - then a setter's `TooManyCommands`, with the backlog full; and the make's own, `TooManyCommands` with no room for
-    its make, its chunks and its options' values, `TooManyParameters` with the pool short of five chunks, then
-    `TooManyNodes`.
+    its make, its chunks and its options' values, `TooManyParameters` with the pool
+    short of two chunks, `OutOfMemory` with no room in the context's memory for its attributes, then `TooManyNodes`.
 - **Its input takes at most two channels,** Web Audio's `channelCount` of 2 at `clamped-max`, a wider sum down-mixed
   to stereo by the speaker rules (§ The render), and **its output is stereo,** in nodes of one channel its down-mix,
   half of each, counted as a buffer's is.
@@ -2368,7 +2370,7 @@ the listener):
 - a panner's six parameters are 0, 0, 0 and 1, 0, 0 by default or its options', each its own, read back once
   rendered;
 - its parameters past the first two follow the render as a gain's do, an orientation's ramp read at frame 256;
-- its make sends its kind, its five chunks, then its options' values not the default, in order;
+- its make sends its kind, its two chunks, then its options' values not the default, in order;
 - a position or orientation not finite at the make is `Range`, changing nothing;
 - in place and by message, a panner's last parameter and the listener's read the snapshot's value;
 - `panningModel` is equal-power by default, and HRTF `NotSupported` at the make and its setter, changing nothing;
@@ -2487,6 +2489,10 @@ and every peer engine draw it at a node's creation:
   context carries (`channelCapacity`, or `numberOfChannels` when more), so a change of its input's channels never
   draws again. With no room the make is `OutOfMemory`, after the make's other refusals and before its row is taken, so
   a refusal changes nothing. A node with no state draws nothing.
+- **A panner's and a voice's attributes are in their block** (decision 135), the program side's, exact, first, then the
+  audio side's, rounded, first in its state: 80 bytes a panner and 112 a voice. On the page route the program side
+  draws its own alone, and the far side its. So an attribute costs 8 bytes a side of the nodes that have it, where a
+  place of the pool is 122, with a timeline and a snapshot's row no attribute uses.
 - **Its address crosses in its make's command,** `Command::Made`'s third field, as an install's samples' does (decision
   44); the audio side clears it and works in it, and refuses a make of a kind with state that comes without one.
 - **The program side holds it until the audio side is done:** given back at the update that reads the node `Freed`,
@@ -2995,14 +3001,14 @@ three nodes stay, for a program that builds its own graph.
   - its `nearSpread` and its `heightSpread`, each 0, off (How near and height narrow it, below).
 
   Each of Web Audio's is at its default, so a voice of the defaults is heard as a buffer source into a gain of 1.
-- **Its make sends its kind, with its playback's rate and detune, then its eight chunks, then each value that is not
-  its default:** as text, `made voice 0:1 at rate 1 detune 0`, eight `chain …`, then its level's, its blend's, its
-  panner's and its two spreads' values as `assign`s, in that order. It has seventeen parameters: its own two, then
-  fourteen in seven chunks, then one of an eighth chunk's two.
+- **Its make sends its kind, with its playback's rate and detune, then its four chunks, then each value that is not
+  its default:** as text, `made voice 0:1 at rate 1 detune 0`, four `chain …`, then its level's, its blend's, its
+  panner's and its two spreads' values as `assign`s, in that order. It has ten parameters, its own two, then eight in
+  four chunks; then its attributes, in its own block (decision 135).
   - Parameters 0 and 1 are `playbackRate` and `detune`, in its own row, as a buffer source's are.
   - 2 is `gain`, and 3 is `spatialBlend`.
-  - 4 to 14 are a panner's eleven, each at the panner's index plus 4 (`VOICE_PLACE`), so the panner's law reads them as
-    its own.
+  - 4 to 9 are a panner's six, and 10 to 14 its five attributes, each at the panner's index plus 4 (`VOICE_PLACE`), so
+    the panner's law reads them as its own.
   - 15 is `nearSpread`, and 16 is `heightSpread`, right after them.
 - **Its playback is a buffer source's, whole** (§ The buffer player). Each of these answers as the buffer source's
   does, through the hold both share:
@@ -3036,9 +3042,10 @@ three nodes stay, for a program that builds its own graph.
   1. `Range` for a loop point, a `playbackRate`, a `detune`, a `gain` or a `spatialBlend` that is not finite, Web
      Audio's IDL `TypeError`, checked as a buffer source's, and for a spread out of its range;
   2. the panner's `Range` and `NotSupported`;
-  3. `TooManyCommands` with no room in the backlog for its make, its eight chunks and the values it sets;
-  4. `TooManyParameters` with the pool short of eight chunks;
-  5. `TooManyNodes`.
+  3. `TooManyCommands` with no room in the backlog for its make, its four chunks and the values it sets;
+  4. `TooManyParameters` with the pool short of four chunks;
+  5. `OutOfMemory` with no room in the context's memory for its attributes;
+  6. `TooManyNodes`.
 
   The first two come before anything is taken. Each later call answers as the buffer source's or the panner's does.
 - **A voice has no input and one output.**
@@ -3150,9 +3157,11 @@ of its make and calls, green on their first run, and the sharpenings the mutatio
 - `voice-node`: its options arrive, a buffer source's, a gain's and a panner's, Web Audio's defaults when not set, and
   its setters refuse as the panner's;
 - `voice-node`: a make refuses a loop point, a playback rate, a detune, a level or a blend not finite, the panner's
-  settings out of range, HRTF, and a pool short of eight chunks, changing nothing, and a pool of eight chunks takes it;
-- `voice-node`: a make needs room in the backlog for its make, its eight chunks and each value it sets;
-- `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit.
+  settings out of range, HRTF, and a pool short of four chunks, changing nothing, and a pool of four chunks takes it;
+- `voice-node`: a make needs room in the backlog for its make, its four chunks and each value it sets;
+- `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit;
+- `voice-node`: a panner's make draws one block of 80 bytes and a voice's one of 112, each refused `OutOfMemory` with a
+  byte too few, changing nothing, and given back once the node is freed.
 
 `tests/src/near_tests.kama`, the `near` cases, 11 of them, each render held to a reference the test works in float64 from
 the rule above, on the spec's own bearing and panning, within 10^−6. Eight were seen red against a voice whose spreads
@@ -3239,9 +3248,9 @@ public API alone (decision 2), so a program could build it itself.
   frees none, the graph's order is never searched for one, and no play is refused for a row, a connection or a
   parameter of the context's. What they take of the context, which its options must declare beside the program's own:
   - a node row and a connection each, and the master's two: 82 rows and 82 connections at the defaults;
-  - eight chunks of the parameter pool each, sixteen parameters: 1,280 of the default 1,440 at the defaults;
-  - ten commands each at the make, its make's nine and its connection, the master's four, its two nodes' makes and
-    their connects, and the one its chain holds back, all of which must fit the backlog: 805 at the defaults, of the
+  - four chunks of the parameter pool each, eight parameters: 640 of the default 800 at the defaults;
+  - six commands each at the make, its make's five and its connection, the master's four, its two nodes' makes and
+    their connects, and the one its chain holds back, all of which must fit the backlog: 485 at the defaults, of the
     default 4,096. A ring smaller than that hands them over across more than
     one update, and a play waits behind them.
 - **`MixerOptions.make()`** declares what it holds (decision 6): `voiceCapacity`, the voices it renders at once, real,
@@ -4800,7 +4809,7 @@ bit where it had been held within a rounding, were then seen red against the poo
 in the render's order (§ The render's order): "held 1.0000001 at frame 384 where 1 was due", and the random case's
 frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 - a default mixer, of 64 voices and 16 voice nodes more, holds 82 rows, and its first update reads 82 rows, 82
-  connections and 1,280 parameters of the pool held at most; forty plays later, twenty unplaced into the master and
+  connections and 640 parameters of the pool held at most; forty plays later, twenty unplaced into the master and
   twenty placed into a bus, each started on time and ended, it holds those and the bus's two rows and two connections alone, the
   audio side has run no whole search of its order since the bus was made, and a node beside them is `TooManyNodes`;
 - a `fadeCapacity` below 0 is `NotSupported`; a context a chunk of parameters short of its voice nodes' is

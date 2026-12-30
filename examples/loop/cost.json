@@ -171,6 +171,13 @@
           "context": 2949660,
           "buffer": 384216,
           "why": "near sounds (AUD-60, decision 134): the default parameterCapacity is 1,440, where it was 1,280, 160 parameters of 122 B: a voice takes eight chunks of the pool for its two spreads, so a default mixer's 80 voice nodes take 1,280, and a program's own nodes keep the 160 they had."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2871580,
+          "buffer": 384216,
+          "why": "A panner's and a voice's attributes are in the node's own block and take nothing of the parameter pool (decision 135): the pool's default is 800 places where it was 1,440, 78,080 B less, and each of the mixer's 80 voice nodes draws a block of 112 B at its make."
         }
       ]
     },
@@ -337,6 +344,13 @@
           "context": 2879144,
           "buffer": 384132,
           "why": "near sounds (AUD-60, decision 134): the default parameterCapacity is 1,440, where it was 1,280, 160 parameters of 122 B: a voice takes eight chunks of the pool for its two spreads, so a default mixer's 80 voice nodes take 1,280, and a program's own nodes keep the 160 they had."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2801064,
+          "buffer": 384132,
+          "why": "A panner's and a voice's attributes are in the node's own block and take nothing of the parameter pool (decision 135): the pool's default is 800 places where it was 1,440, 78,080 B less, and each of the mixer's 80 voice nodes draws a block of 112 B at its make."
         }
       ]
     }

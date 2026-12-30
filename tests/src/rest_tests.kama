@@ -115,9 +115,9 @@ fn string restCostsNothing() {
     }
     isize sent = flushIn(context: context);
     isize applied = quantumIn(context: context);
-    // Each parameter made is ended once, 83 of them, and a chunk's second where its node has an odd count.
+    // Each parameter made is ended once, 52 of them, the listener's nine among them, and a gain's second place.
     int64 first = workOf(context: context, what: ENDED);
-    if (first < 83 || first > 87) { return "the quantum the makes land in ended ${first} parameters, where the 83 made, and no more than their chunks' 87, were due"; }
+    if (first < 52 || first > 55) { return "the quantum the makes land in ended ${first} parameters, where the 52 made, and no more than their places' 55, were due"; }
     why = worked(context: context, ended: first, staged: 8, nodes: 4, moment: "the quantum the makes land in");
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);
@@ -508,7 +508,7 @@ unsafe fn string chainedLaterIsStaged() {
     applied = quantumIn(context: context);
     applied = quantumIn(context: context);
     int64 chunk = 0;
-    while (chunk < 5) {
+    while (chunk < 2) {
         if (!forgeChainIn(context: context, node: forged, chunk: chunk)) { return "the backlog refused a forged chunk"; }
         chunk = chunk + 1;
     }
@@ -516,7 +516,7 @@ unsafe fn string chainedLaterIsStaged() {
     applied = quantumIn(context: context);
     int64 refused = refusedIn(context: context);
     if (refused != 0) { return "the audio side refused ${refused} of the forged commands, so the case proves nothing"; }
-    why = worked(context: context, ended: 10, staged: 1, nodes: 2, moment: "the quantum the chunks land in");
+    why = worked(context: context, ended: 4, staged: 1, nodes: 2, moment: "the quantum the chunks land in");
     if (!why.isEmpty()) { return why; }
     context.update();
     int32 broken = restBrokenIn(context: context);

@@ -383,6 +383,8 @@ kyoten's fps example (KYR-65).
      occlusion and transmission as filters the program sets; the inverse and exponential models held at
      `maxDistance`, and a curve; several listeners, each sound heard by the nearest. FEATURES: Cones, Air absorption,
      Doppler, Head-relative sounds, Occlusion and transmission, Distance attenuation, Listener.
+     Asked with its layout: a near sound's width (AUD-60), and when the listening bench is built (AUD-61), which would
+     let each of these be heard as it is changed.
   8. **Codecs and resampling:** Vorbis and Opus in Ogg (AUD-21); the voices' resampling ladder, cubic and band-limited
      (AUD-23), each sound's default rung asked first; a whole buffer's conversion (AUD-24); and whether a buffer holds
      16-bit samples, asked once the fps's samples' memory is measured. FEATURES: Vorbis, Opus in Ogg, Playback rate and

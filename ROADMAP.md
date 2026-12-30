@@ -14,7 +14,7 @@
 > **`AUD-<n>` is a permanent id, not a position.** It is assigned once, from the counter below, which the same edit
 > bumps. It is never reused or renumbered, and a shipped row's id retires with it.
 
-**Next id: AUD-61**
+**Next id: AUD-62**
 
 **The order is by example** (decision 28, 2026-11-15: "sounds good to me so far", so it may change). Each slice is what one of the library's examples needs, built depth-first on
 the web and natively, and every example is a test. The parts that areas 2 to 4 decided are built by the first slice
@@ -67,6 +67,7 @@ off and comes back where its clock says (2026-12-23).
 | AUD-57 | **A record's settings checked with no mixer**: `SoundRecord` and `BusRecord` answer what `fromRecord` would refuse of their own values, naming the field, so a build tool refuses a negative level or a fade that is no number where the record is written, and a program can say which setting it was | [decision 127](AGENTS.audio.md#decided) |
 | AUD-59 | **A page that leaves out the mixer it never runs**: on the page route the engine runs in the worklet, yet the page's build links it too, so a player downloads it twice. Measured first: what `examples/loop`'s page wasm, 106,737 B of its 183,203 B, saves without it, and what a page that also renders offline keeps | [decisions 71 to 75](AGENTS.audio.md#decided) |
 | AUD-60 | **A near sound's width**: a placed sound's pan narrowed toward the middle as it nears the listener. Today one half a metre aside and far below pans as hard as one across a street, as kyoten's FPS demo heard in its player's own footsteps. Read first: Unreal's non-spatialized radius, Unity's spread, Wwise's and FMOD's extents | [FEATURES](FEATURES.md) |
+| AUD-61 | **A listening bench** (the owner, 2026-12-30: later): a page with the listener seen from above and each source drawn around it, dragged while it sounds, and spatial sound's settings beside them (distance, cone, speed, width), each heard as it is changed. For what an ear judges and a test only holds to a number, AUD-60's width among them | [detail](ROADMAP_DETAIL.md#sfx) |
 
 <a id="the-parts"></a>
 ## The parts: what areas 2 to 4 decided, by the slice that first builds each

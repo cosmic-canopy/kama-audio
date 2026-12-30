@@ -1914,6 +1914,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          0. *KYR-15's kyoten half came first* (the owner, 2026-12-28), and its first version is done since 2026-12-29:
             kyoten's FPS demo is heard, natively and on the page. Step 7 below no longer waits. AUD-60, a near sound's
             width, was filed from it, and is asked with step 7's parts.
+            *Heard by the owner on headphones, 2026-12-30:* the engine's sounds from left to right, natively ("sounded
+            great"). They then asked, for later, for a view from above with the listener and its sources drawn and
+            dragged: AUD-61, whose place in the order is asked when step 7 is laid out.
          1. **AUD-30's second part, step 7, the rest of spatial sound** (ROADMAP_DETAIL.md § AUD-30): cones; air
             absorption, a lowpass by distance on step 5's biquad; Doppler, `playbackRate` and `detune` a-rate, reading
             the velocities 6e2 set; head-relative sounds; occlusion and transmission as filters the program sets; the

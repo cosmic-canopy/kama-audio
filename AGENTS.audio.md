@@ -1929,11 +1929,12 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *kama's newest that day,* 0.9.1402: every KAUD entry's repro answers as KAMA_GAPS.md says. No bump.
        - **Next:**
          0. *The start:* read CI on `9cc960e`, the first run to hold this session's work, since each push cancelled the one
-            before it and GitHub gave them no runner; and record its Linux job's instruction counts, the loop's and sfx's
-            (`node tools/loop-cost.mjs instructions record`), which 7a raised by about 0.2 % in a container here.
-         1. *The owner's ear on the bench,* on headphones: a sound dragged past the head, close; the footsteps with the
-            narrowing off and on; and `nearSpread` and `heightSpread` moved. 7a's defaults, 2 and 1, stay or move by it,
-            before more is built on them.
+            before it and GitHub gave them no runner (the tests passed here on all four legs at it, 1,189 cases natively
+            and 1,167 on wasm; the whole gate has not run); and record its Linux job's instruction counts, the loop's and
+            sfx's (`node tools/loop-cost.mjs instructions record`), which 7a raised by about 0.2 % in a container here.
+         1. *The owner's ear on the bench,* on headphones (`.scratch/bench/play.sh` opens it on the Mac): a sound dragged
+            past the head, close; the footsteps with the narrowing off and on; and `nearSpread` and `heightSpread` moved.
+            7a's defaults, 2 and 1, stay or move by it, before more is built on them.
          2. **AUD-30's step 7, from 7d on** (ROADMAP_DETAIL.md § AUD-30, step 7): cones; then one filter a voice, air
             absorption and occlusion; Doppler; head-relative sounds and several listeners; and sfx's uses. Each adds its
             control to the bench, and asks the owner what is theirs to choose as it comes. A voice has one parameter place

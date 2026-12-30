@@ -6754,17 +6754,17 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
 - **An `Act` is what a hand does,** four numbers: a source moved, raised, or turned on or off; a setting set; the
   narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
   takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
-- **It is held by a script of 13 acts** (`src/script.kama`), each given 0.7 s, then a source heard: how much louder it is
-  in the right ear, within 0.15 dB of a number worked from the pan's law apart from the package, or in one ear alone, or
-  silent. The footstep is 0.17 dB to the right, in the right ear alone with the narrowing off, and 0.17 again with it on;
-  the overhead hum 0.52; the hum dragged from the left past the listener to 0.5 m on the right is 3.50, raised 0.5 m
-  2.44, with a `heightSpread` of 0 5.09, with a `refDistance` of 0.5 12.61, and with a `nearSpread` of 0 in the right ear
-  alone.
+- **It is held by a script of 16 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how much
+  louder it is in the right ear, within 0.15 dB of a number worked from the pan's law apart from the package, or in one ear
+  alone, or silent. The footstep is 0.17 dB to the right, in the right ear alone with the narrowing off, and 0.17 again
+  with it on; the overhead hum 0.52, and silent once off. The hum dragged from the left past the listener to 0.5 m on the
+  right is 3.50, raised 0.5 m 2.44, and dragged 0.5 m ahead at that height 1.99; then with a `heightSpread` of 0 3.01, with
+  a `refDistance` of 0.5 6.42, and with a `nearSpread` of 0 7.66; and with the volume at 0 it is silent.
   - `bench offline` hands them to the bench over an offline context, with no page, on every leg;
   - `bench check` makes each as a hand does, by the page's own events on its own controls, so each comes back through the
-    page, and holds the page's text for each source to the bench's reading at every refresh. The gate runs it in each
-    browser, on both routes, debug and release, on the browser's fake output, so nothing is heard. Its picture is held by
-    no golden.
+    page, and holds the page's text for each source to the bench's reading each time the page writes it, ten times a
+    second. The gate runs it in each browser, on both routes, debug and release, on the browser's fake output, so nothing
+    is heard. Its picture is held by no golden.
 
 ## Proved by mutation
 
@@ -9837,3 +9837,40 @@ What they changed:
   them; and each default another.
 - **A sound's and its record's** (6): a default, or a field not carried in or out.
 - **The mixer's** (9): a spread set at every play, at none, or not remembered; and not taken from the sound, or another's.
+
+### A sound's placing settings set as it plays (AUD-30's second part, step 7b, decision 134, 2026-12-30)
+
+Four of the five `emitters` cases (`tests/src/retuned_tests.kama`) were red against setters that kept what was set and
+told no mixer. The fifth, what is refused, was green on its first run, and is proved here.
+
+**36 mutations: 36 caught** (by the cases of `emitters` and `pool`, natively in debug), one only once the case of a full
+backlog played a voice of the sound nowhere first, which must take no command. One more took out a line that no case could
+miss: a voice noted at its play how often its sound had been set, which its first update finds out at no difference, so
+the line is gone. Three change only what an update does and nothing it answers, a voice asked again whose settings have not
+moved, so they are dropped as the same program.
+
+What they changed:
+- **The setters** (12): each keeping nothing, four of them setting another, and one refused by none, or after it was kept.
+- **What is shared** (3): the change not counted, not kept, or not said.
+- **What is refused** (8): each end of each range, and the two spreads not asked.
+- **What a voice takes** (8): each of its six settings left as it was, none taken, or a voice played nowhere set too.
+- **When** (5): never owed or never asked; a refused command not tried again; the first voice node passed over; and a
+  play that sets none.
+
+### `examples/bench` (AUD-61, AUD-30's second part, step 7b, 2026-12-30)
+
+**33 mutations: 33 caught** (`.scratch/bench/mutate.py`): 19 of the bench's model by `bench offline`, natively in debug, and
+14 of its page by `bench check` in the pinned Chrome for Testing. Three were missed at first, and each gave the script what
+it lacked: a source dragged losing the height it was raised to, a loop turned off that went on sounding, and a page that
+never wrote its text, which the check had asked it to write.
+
+What they changed:
+- **What an act does** (12): a source's place crossed, or its height lost, flipped or taking its place with it; on for off,
+  and a voice left sounding; each spread on with the narrowing off, or one of them left; a setting not set, or on two of
+  the four sources; the volume's own; and a source heard past its bus's meter.
+- **What is read, and when a source plays** (7): each ear the other's; a level held for good, or not at all; a loop begun
+  again and again, and a sound played once.
+- **The page's hand** (9): a drag crossed, unsent, by another scale or never let go; and a switch, a height, a setting, the
+  narrowing or the volume sent as another.
+- **The page's words** (5): the ears crossed, one place said for the distance, above for below, two angles crossed on the
+  way, and the text never written.

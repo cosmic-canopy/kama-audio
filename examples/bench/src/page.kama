@@ -108,6 +108,7 @@ type resource BenchPage implements App {
         match (this.bench) { case Some(value: b): { Result<Unit, AudioError> r = b.context().close(); } case None: {} };
         string named = this.script.isSome() ? "check" : "play";
         int32 all = failed;
+        if (this.fault.isEmpty() && this.script.isSome() && this.texts == 0) { this.fault = "the page never wrote what the bench reads"; }
         if (!this.fault.isEmpty()) {
             all = all + 1;
             println(s: "FAIL bench, ${named}: " + this.fault);
@@ -140,7 +141,7 @@ type resource BenchPage implements App {
                 if (why.isEmpty()) { why = b.update(); }
                 if (why.isEmpty() && b.context().state() == AudioContextState::Closed) { why = "the context closed: its device was lost"; }
                 shown(bench: b);
-                if (why.isEmpty() && this.script.isSome()) { why = told(bench: b); held = cast<int64>(SOURCES); }
+                if (why.isEmpty() && this.script.isSome()) { why = told(bench: b, held: held); }
             }
             case None: { why = "the bench was never made"; }
         };
@@ -205,14 +206,16 @@ unsafe fn void shown(const ref Bench<AudioContext> bench) {
     bench_show(state: state.dataPtr(), count: cast<int32>(state.length()));
 }
 
-// The page's own text for each source, held to the bench's reading: to its last digit, an angle to its degree. "" or the
-// first that differs.
-unsafe fn string told(const ref Bench<AudioContext> bench) {
+// The page's own text for each source, held to the bench's reading where the page has just written it: to its last digit,
+// an angle to its degree. "" or the first that differs, `held` raised by each held.
+unsafe fn string told(const ref Bench<AudioContext> bench, ref int64 held) {
     InlineArray<float64>#(5) said = [0, 0, 0, 0, 0];
     isize i = 0;
     while (i < SOURCES) {
         string name = sourceName(index: i);
-        if (bench_shown(index: cast<int32>(i), out: addr(of: said[0])) != 1) { return "the page says nothing of ${name}"; }
+        int32 shows = bench_shown(index: cast<int32>(i), out: addr(of: said[0]));
+        if (shows == 0) { return "the page says nothing of ${name}"; }
+        if (shows == 2) { return ""; }
         Reading r = bench.read(index: i);
         InlineArray<float64>#(5) due = [r.distance, r.height, r.bearing, decibels(level: r.left), decibels(level: r.right)];
         InlineArray<float64>#(5) by = [0.0051, 0.51, 0.51, 0.051, 0.051];
@@ -223,6 +226,7 @@ unsafe fn string told(const ref Bench<AudioContext> bench) {
             if (!near(got: got, want: want, by: by[k])) { return "the page says ${got} of ${name}, where the bench reads ${want}, its value ${k}"; }
             k = k + 1;
         }
+        held = held + 1;
         i = i + 1;
     }
     return "";

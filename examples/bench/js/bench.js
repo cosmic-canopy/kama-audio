@@ -24,7 +24,7 @@ addToLibrary({
     var said = window['benchPage']['shown'](index);
     if (!said) return 0;
     for (var i = 0; i < 5; i++) HEAPF64[(out >> 3) + i] = said[i];
-    return 1;
+    return window['benchPage']['wrote']() ? 1 : 2;
   },
   bench_say__deps: ['$UTF8ToString'],
   bench_say: (text) => { window['benchPage']['say'](UTF8ToString(text)); },

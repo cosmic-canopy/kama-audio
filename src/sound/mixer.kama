@@ -551,7 +551,6 @@ type resource VoiceRow {
         set.y = spot.y;
         set.z = spot.z;
         set.placeBy(sound: sound);
-        this.placingsAt = sound.placingsSet(key: MixerKey.mint());
         set.bus = bus.serialFor(key: MixerKey.mint());
         this.ask = set;
         this.rate = cast<float64>(buffer.sampleRate());

@@ -39,15 +39,18 @@ fn DynamicArray<Step> written() {
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 0, a: 0, b: 0), source: 0, lean: SILENT));
     // The hum overhead, 0.6 to the right and 3 above.
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 3, a: 1, b: 0), source: 3, lean: 0.525));
-    // The hum, dragged as it sounds from the left past the listener to half a metre on the right.
+    s.add(item: Step.make(act: Act.make(kind: SOUND, index: 3, a: 0, b: 0), source: 3, lean: SILENT));
+    // The hum, dragged as it sounds from the left past the listener to half a metre on the right, raised, and dragged
+    // again, half a metre ahead too, at the height it has.
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 1, a: 1, b: 0), source: 1, lean: NOTHING));
     s.add(item: Step.make(act: Act.make(kind: MOVE, index: 1, a: -2.5, b: 0), source: 1, lean: -ONLY));
     s.add(item: Step.make(act: Act.make(kind: MOVE, index: 1, a: 0.5, b: 0), source: 1, lean: 3.502));
     s.add(item: Step.make(act: Act.make(kind: RAISE, index: 1, a: 0.5, b: 0), source: 1, lean: 2.444));
+    s.add(item: Step.make(act: Act.make(kind: MOVE, index: 1, a: 0.5, b: -0.5), source: 1, lean: 1.986));
     // The settings, each as it sounds.
-    s.add(item: Step.make(act: Act.make(kind: SET, index: HEIGHT, a: 0, b: 0), source: 1, lean: 5.093));
-    s.add(item: Step.make(act: Act.make(kind: SET, index: REF, a: 0.5, b: 0), source: 1, lean: 12.609));
-    s.add(item: Step.make(act: Act.make(kind: SET, index: NEAR, a: 0, b: 0), source: 1, lean: ONLY));
+    s.add(item: Step.make(act: Act.make(kind: SET, index: HEIGHT, a: 0, b: 0), source: 1, lean: 3.013));
+    s.add(item: Step.make(act: Act.make(kind: SET, index: REF, a: 0.5, b: 0), source: 1, lean: 6.424));
+    s.add(item: Step.make(act: Act.make(kind: SET, index: NEAR, a: 0, b: 0), source: 1, lean: 7.656));
     // The shots, where they start, the settings as set: 3 to the right, 1.5 up and 2 ahead, a bearing of 56.3 degrees.
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 2, a: 1, b: 0), source: 2, lean: 10.378));
     s.add(item: Step.make(act: Act.make(kind: VOLUME, index: 0, a: 0, b: 0), source: 1, lean: SILENT));

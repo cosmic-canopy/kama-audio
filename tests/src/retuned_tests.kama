@@ -106,16 +106,23 @@ unsafe fn Optional<Mixer<OfflineAudioContext>> renderingFor(isize voices, int64 
     return Optional::Some(value: give m);
 }
 
+// "" once `sound` plays nowhere, unplaced, or why not.
+fn string playedNowhere(ref Mixer<OfflineAudioContext> mixer, ref Sound sound) {
+    Result<Voice, AudioError> r = mixer.play(sound: sound);
+    return match (r) { case Ok(value: v): ""; case Err(error: e): named(e: e); };
+}
+
 // A sound made with `made` played there for `quanta` quanta, set to `to` after `at` of them, never when `at` is below 0:
-// its render, or none with why.
-unsafe fn Optional<AudioBuffer> heardAs(SoundOptions made, SoundOptions to, int32 at, int32 quanta, ref string why) {
+// its render, or none with why. `beside`, a voice of it is played nowhere first.
+unsafe fn Optional<AudioBuffer> heardAs(SoundOptions made, SoundOptions to, int32 at, int32 quanta, bool beside, ref string why) {
     Optional<RenderRequest> request = Optional::None;
-    Optional<Mixer<OfflineAudioContext>> rm = renderingFor(voices: 1, quanta: cast<int64>(quanta), request: request);
+    Optional<Mixer<OfflineAudioContext>> rm = renderingFor(voices: beside ? 2 : 1, quanta: cast<int64>(quanta), request: request);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return Optional::None; } };
     Optional<Sound> rs = toneOf(mixer: m, value: 0.5, options: made, why: why);
     Sound s = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    if (beside) { why = playedNowhere(mixer: m, sound: s); }
     Result<Voice, AudioError> played = playedThere(mixer: m, sound: s);
-    why = match (played) { case Ok(value: v): ""; case Err(error: e): named(e: e); };
+    if (why.isEmpty()) { why = match (played) { case Ok(value: v): ""; case Err(error: e): named(e: e); }; }
     int32 k = 0;
     while (k < quanta && why.isEmpty()) {
         if (k == at) { why = retuned(sound: s, to: to); }
@@ -153,11 +160,11 @@ unsafe fn int64 apartAt(ref AudioBuffer a, ref AudioBuffer b, int64 from, int64 
 // frame 384 and as one made with `to` from there, to the bit, the two apart.
 unsafe fn string followsTo(SoundOptions to, const ref string what) {
     string why = "";
-    Optional<AudioBuffer> r0 = heardAs(made: plainOnes(), to: to, at: 3, quanta: 6, why: why);
+    Optional<AudioBuffer> r0 = heardAs(made: plainOnes(), to: to, at: 3, quanta: 6, beside: false, why: why);
     if (!why.isEmpty()) { return "${what}: ${why}"; }
-    Optional<AudioBuffer> r1 = heardAs(made: plainOnes(), to: to, at: -1, quanta: 6, why: why);
+    Optional<AudioBuffer> r1 = heardAs(made: plainOnes(), to: to, at: -1, quanta: 6, beside: false, why: why);
     if (!why.isEmpty()) { return "${what}: ${why}"; }
-    Optional<AudioBuffer> r2 = heardAs(made: to, to: to, at: -1, quanta: 6, why: why);
+    Optional<AudioBuffer> r2 = heardAs(made: to, to: to, at: -1, quanta: 6, beside: false, why: why);
     if (!why.isEmpty()) { return "${what}: ${why}"; }
     AudioBuffer set = match (give r0) { case Some(value: x): give x; case None: { return "no render"; } };
     AudioBuffer before = match (give r1) { case Some(value: x): give x; case None: { return "no render"; } };
@@ -299,7 +306,7 @@ unsafe fn string refusesOutOfRange() {
     RenderRequest r = match (give request) { case Some(value: q): give q; case None: { return "the render was refused"; } };
     Optional<AudioBuffer> rb = readyIn(r: r);
     AudioBuffer got = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
-    Optional<AudioBuffer> rp = heardAs(made: plainOnes(), to: plainOnes(), at: -1, quanta: 6, why: why);
+    Optional<AudioBuffer> rp = heardAs(made: plainOnes(), to: plainOnes(), at: -1, quanta: 6, beside: false, why: why);
     AudioBuffer due = match (give rp) { case Some(value: x): give x; case None: { return why; } };
     int64 f = apartAt(a: got, b: due, from: 0, to: 768);
     return f < 0 ? "" : "after its refusals its voice was apart from one never set at frame ${f}";
@@ -307,14 +314,16 @@ unsafe fn string refusesOutOfRange() {
 
 // With room in the backlog for `room` commands at the update that carries it: both spreads set before quantum 3's
 // update are heard at 384 with room for the two, one of them there and the other a quantum later with room for one, and
-// both a quantum later with none.
+// both a quantum later with none. A voice of the sound played nowhere before it takes no command for them.
 unsafe fn string triedAgain(int32 room) {
     Optional<RenderRequest> request = Optional::None;
-    Optional<Mixer<OfflineAudioContext>> rm = renderingFor(voices: 1, quanta: 6, request: request);
+    Optional<Mixer<OfflineAudioContext>> rm = renderingFor(voices: 2, quanta: 6, request: request);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
     string why = "";
     Optional<Sound> rs = toneOf(mixer: m, value: 0.5, options: plainOnes(), why: why);
     Sound s = match (give rs) { case Some(value: x): give x; case None: { return "the sound was ${why}"; } };
+    why = playedNowhere(mixer: m, sound: s);
+    if (!why.isEmpty()) { return why; }
     Result<Voice, AudioError> played = playedThere(mixer: m, sound: s);
     Result<GainNode, AudioError> rf = GainNode.make(context: m.context());
     GainNode filler = match (give rf) { case Ok(value: x): give x; case Err(error: w): { return "the filler gain was refused"; } };
@@ -360,7 +369,7 @@ unsafe fn string triedAgain(int32 room) {
     InlineArray<int64>#(4) edges = [0, 384, 512, 768];
     isize part = 0;
     while (part < 3) {
-        Optional<AudioBuffer> rp = heardAs(made: due[part], to: due[part], at: -1, quanta: 6, why: why);
+        Optional<AudioBuffer> rp = heardAs(made: due[part], to: due[part], at: -1, quanta: 6, beside: true, why: why);
         AudioBuffer want = match (give rp) { case Some(value: x): give x; case None: { return why; } };
         int64 f = apartAt(a: got, b: want, from: edges[part], to: edges[part + 1]);
         if (f >= 0) { return "with room for ${room} commands, part ${part}: frame ${f} was apart from a voice as it was due"; }

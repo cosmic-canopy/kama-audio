@@ -687,6 +687,18 @@
           },
           "code": 259621,
           "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): what its mixer's update does for a voice whose sound was set, and the law with two branches fewer; the six setters themselves are not linked, sfx calling none."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182989,
+            "sfx.js": 13994,
+            "sfx-worklet.js": 62726
+          },
+          "code": 259709,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134), a line of it taken out that no case could miss: the wasm is 16 B smaller before brotli, which packs it a little worse."
         }
       ]
     },
@@ -1319,6 +1331,17 @@
           },
           "code": 197674,
           "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): what its mixer's update does for a voice whose sound was set, and the law with two branches fewer; the six setters themselves are not linked, sfx calling none."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 183812,
+            "sfx.js": 14036
+          },
+          "code": 197848,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134), a line of it taken out that no case could miss: the wasm is 16 B smaller before brotli, which packs it a little worse."
         }
       ]
     }

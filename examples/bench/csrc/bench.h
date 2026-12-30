@@ -13,8 +13,9 @@ void bench_show(const double *state, int32_t count);
    control. It comes back through `bench_next`. */
 int32_t bench_act(double kind, double index, double a, double b);
 /* What the page shows of source `index`, read back from its text: its distance in m, its height and its bearing in
-   degrees, and its level in the left ear and the right in dB, -999 for silent, as five doubles at `out`. 1, or 0 when it
-   shows no such source. */
+   degrees, and its level in the left ear and the right in dB, -999 for silent, as five doubles at `out`. 1; 2 when its
+   text was not written at the last `bench_show`, since it is written ten times a second; or 0 when it shows no such
+   source. */
 int32_t bench_shown(int32_t index, double *out);
 /* `text` said on the page: why the bench stopped. */
 void bench_say(const char *text);

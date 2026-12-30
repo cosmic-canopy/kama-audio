@@ -3290,6 +3290,17 @@ public API alone (decision 2), so a program could build it itself.
     by default, a `loopEnd` of 0 the buffer's end. Each play's voice node is set to them where they differ from what it
     last played with, kept on the program's side until the start sends them, so a looping play sounds the region again
     and again, the voice playing, until it is stopped or stolen, and the next voice on its node keeps nothing of it.
+- **Its six placing settings may be set as it plays** (AUD-30's second part, step 7b), as its curves are:
+  `setDistanceModel(distanceModel:)`, `setRefDistance(refDistance:)`, `setMaxDistance(maxDistance:)`,
+  `setRolloffFactor(rolloffFactor:)`, `setNearSpread(nearSpread:)` and `setHeightSpread(heightSpread:)`, each refused as
+  its make refuses it, `Range`, changing nothing. Unity's `AudioSource`, FMOD Studio's event instances and Unreal's audio
+  components take theirs as they play.
+  - Every copy shares what was set, each getter answers it at once, and a play after takes it.
+  - Each voice of it playing at a place is set to it by its mixer's next update, one command for each setting that
+    differs, and heard so from the quantum it lands in, at once and not over a glide. One the graph refuses, with the
+    backlog full, is tried again at the next update.
+  - A virtual voice takes it as it comes back, and a voice stopped or stolen fades out as it was.
+  - A steal, and the choice of which voices are real, weigh by it from the call.
 - **Its plays go to its bus** (§ Buses): the master until `setBus(bus:)` names another of its mixer's, which every
   copy shares and later plays take, the voices playing keeping theirs. A bus of another mixer is `InvalidAccess`, which
   changes nothing.
@@ -4727,6 +4738,22 @@ frame's starts, written for them (§ Proved by mutation, The distance in a steal
   it, a play at 7, 0, 4, 4 m from it and 8 from where it was, steals the newer;
 - in a context that holds one buffer, of a play 4 m below the origin and then one 1 m below, the listener set 5 m below
   before the update, the first is the one started, nearer the listener though earlier in the walk.
+
+`tests/src/retuned_tests.kama`, a sound's placing settings set as it plays (AUD-30's second part, step 7b), 5 more
+`emitters` cases. Four were seen red against setters that kept what was set and told no mixer; the refusals' was green on
+its first run (§ Proved by mutation, A sound's placing settings set as it plays). Each sound plays 1.2 m to the right,
+0.7 above and 0.8 ahead:
+- a voice whose sound's one setting, or all six, are set before quantum 3's update is heard as its sound was made until
+  frame 384, and from there as a voice of a sound made so, to the bit, the two apart;
+- set on one copy, all six are read back exactly from the other; a voice played and not yet started, and one played
+  after, are heard as made so, and its voice played unplaced and another sound's placed one as they were;
+- a negative, an infinite and a not-a-number value of each of the five numbers, a `maxDistance` of 0 and a `heightSpread`
+  over 1 are `Range`, the six read back as they were and the voice heard as it was;
+- with room in the backlog for both spreads at their update, both are heard at frame 384; with room for one command, one
+  there and the other a quantum later; and with room for none, both a quantum later;
+- a voice too far to be heard, virtual, is real again an update after its sound's `refDistance` is set past where it is,
+  heard at its level and as narrowed as one made so; and in a mixer of one voice, a play before any update weighs the
+  one playing by what was set.
 
 `tests/src/pool_tests.kama`, the `pool` cases, 17 of them (decisions 119 and 121). Twelve were seen red against a stub,
 the mixer that made a play's nodes at the play with `fadeCapacity` alone added, and with them the eight cases of the
@@ -6703,6 +6730,41 @@ path, with `reproducible-float` and `AUDIO_WAV` on.
   page JS are the loop's (`src/golden.kama`, `src/recorder.kama`, `js/sfx.js`).
 - **Publishing:** the package carries the example without its golden, as it carries the loop. The WAVs ship, since the
   example cannot play without them.
+
+## `examples/bench`
+
+The listening bench (AUD-61; AUD-30's second part, step 7b; decision 134): a page for an ear to judge spatial sound by,
+its settings changed as it plays. `kama run examples/bench/kama.json --target WASM -- play` opens it. It is a program of
+its own, `examples/bench/kama.json`, on the package by path, for either of its web routes, as `examples/sfx` is.
+- **What is on it** (`web/shell.html`): the listener seen from above, facing up the page, and four sources around it on a
+  map of 80 pixels a metre, each dragged as it sounds; for each its switch, its height from the ears, its distance,
+  elevation and bearing, and its level in each ear; a line from the head to where each is heard; a switch that turns the
+  narrowing near and above or below off and on, for hearing the two against each other; `nearSpread`, drawn as a ring,
+  `heightSpread`, `refDistance` and `rolloffFactor`, set on every source's sound at once; and the volume. Each later
+  part of step 7 adds its own.
+- **Its sources** (`src/bench.kama`) are placed sounds, each with its own emitter, and its own bus with a meter: footsteps
+  0.2 m to the right of the listener and 1.6 below, one every 0.5 s; a hum, a loop, 2 m to the left; shots, one a second,
+  ahead on the right; and the hum again 3 m overhead, lowered six semitones by a pitch curve. Each is off until its
+  switch, whose click is the gesture a browser waits for, so the page opens silent.
+  - They are `examples/sfx`'s seven sounds by the same recipe, made by the program before their rounding to 16 bits
+    (`src/noises.kama`), so the bench packs no file: kama takes no `assets` from outside a project.
+  - A source's level is what its bus's meter reads, an RMS over 0.1 s, so the page says what the audio side rendered and
+    works out nothing itself. A source played again and again is silent between its plays, so its loudest over its period
+    is held.
+- **An `Act` is what a hand does,** four numbers: a source moved, raised, or turned on or off; a setting set; the
+  narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
+  takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
+- **It is held by a script of 13 acts** (`src/script.kama`), each given 0.7 s, then a source heard: how much louder it is
+  in the right ear, within 0.15 dB of a number worked from the pan's law apart from the package, or in one ear alone, or
+  silent. The footstep is 0.17 dB to the right, in the right ear alone with the narrowing off, and 0.17 again with it on;
+  the overhead hum 0.52; the hum dragged from the left past the listener to 0.5 m on the right is 3.50, raised 0.5 m
+  2.44, with a `heightSpread` of 0 5.09, with a `refDistance` of 0.5 12.61, and with a `nearSpread` of 0 in the right ear
+  alone.
+  - `bench offline` hands them to the bench over an offline context, with no page, on every leg;
+  - `bench check` makes each as a hand does, by the page's own events on its own controls, so each comes back through the
+    page, and holds the page's text for each source to the bench's reading at every refresh. The gate runs it in each
+    browser, on both routes, debug and release, on the browser's fake output, so nothing is heard. Its picture is held by
+    no golden.
 
 ## Proved by mutation
 
@@ -9752,3 +9814,26 @@ What they changed:
 - **What a live run keeps:** the shots' level not kept, dropped, or each cue's another's; a run short of one taken; and
   a replay reading its own meter.
 - **The harness's own:** each use not left out, or another in its place.
+
+### How near and height narrow a voice (AUD-60, AUD-30's second part, step 7a, decision 134, 2026-12-30)
+
+The `near` cases (`tests/src/near_tests.kama`) were red against a stub that took both spreads and narrowed nothing.
+
+**67 mutations: 67 caught** (`.scratch/near/mutate.py`, by the cases of `near`, the voice node's, `pool`, a sound's
+record, the panner's, `emitters` and the goldens, natively in debug), none missed. Two were dropped before the run as the
+same program: the reach taken as in it, where both sides answer a width of 1, and the two spreads' places in the pool
+exchanged everywhere. The law had two branches that no case could turn red, a spread of 0 passed over and a pan of no
+spread left alone: each answers what the law answers without it, to the bit, so both were taken out.
+
+What they changed:
+- **The law** (14): the reach not by `refDistance`, by it alone, or doubled; the width within it 0, squared, not held at
+  1 past it, or always 1; the height's part lost, not squared, whatever its spread, or by its spread squared; the
+  narrower of the two in place of their product; the height taken from the up vector as given; and the pan narrowed
+  before it is folded.
+- **What a voice reads of the pool** (11): each of its settings another's; the spreads never read, or read as a panner's;
+  and a voice's places one fewer, or its settings.
+- **What is refused** (13): each end of each range; one spread not asked; and a set, a make or a sound's not asked.
+- **What is set and answered** (14): each spread the other's, by its get, its set or its make; the room a make asks for
+  them; and each default another.
+- **A sound's and its record's** (6): a default, or a field not carried in or out.
+- **The mixer's** (9): a spread set at every play, at none, or not remembered; and not taken from the sound, or another's.

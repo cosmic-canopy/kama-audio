@@ -182,9 +182,7 @@ type value PanRules {
 @noheap fn float64 widthOf(Bearing at, const ref PanRules by) {
     float64 reach = by.nearSpread * by.near;
     float64 width = at.distance < reach ? at.distance / reach : 1;
-    if (by.heightSpread == 0) { return width; }
-    float64 high = by.heightSpread * at.rise * at.rise;
-    return high < 1 ? width * (1 - high) : 0;   // a rise rounded past 1 is straight above
+    return width * (1 - by.heightSpread * at.rise * at.rise);
 }
 
 // The pan of the source at `values` 0 to 2 for the listener at 3 to 5, facing 6 to 8 with up 9 to 11, of a `stereo`
@@ -198,8 +196,7 @@ type value PanRules {
     float64 azimuth = at.azimuth;
     // Folded into [-90, 90]: a source behind is panned as its mirror in front.
     if (azimuth < -90) { azimuth = -180 - azimuth; } else if (azimuth > 90) { azimuth = 180 - azimuth; }
-    float64 width = widthOf(at: at, by: by);
-    if (width < 1) { azimuth = azimuth * width; }
+    azimuth = azimuth * widthOf(at: at, by: by);
     float64 x = 0;
     if (!stereo) {
         x = (azimuth + 90) / 180;

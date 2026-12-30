@@ -7,6 +7,12 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A sound's placing settings may be set as it plays (2026-12-30): `Sound.setDistanceModel`, `setRefDistance`,
+  `setMaxDistance`, `setRolloffFactor`, `setNearSpread` and `setHeightSpread`, each `Range` where its make refuses the
+  value. Every copy shares what was set, and its voices playing at a place are set to it by the mixer's next update.
+  - `examples/bench` is a page to hear them by: sources dragged around the listener as they sound, with these settings
+    and each source's level in each ear.
+
 - A placed sound is heard in both ears near the listener and above or below it (AUD-60, decision 134, 2026-12-30). It was
   panned by its bearing alone, so a footstep 20 cm to the right and 1.6 m below played in the right ear only.
   - **Changed: every placed sound narrows by default,** toward the middle within two of its `refDistance`s, and by the

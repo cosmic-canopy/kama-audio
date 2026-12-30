@@ -386,9 +386,10 @@ kyoten's fps example (KYR-65).
        `refDistance`, and by its height, by the sine of its elevation squared, both on by default for a mixer's placed
        sounds, `PannerNode` unchanged. FEATURES: Spread and size, its first rungs. *Built 2026-12-30 (SPEC.md § A voice in
        one node, How near and height narrow it).*
-     - **7b. the listening bench** (AUD-61): `examples/bench`, a page with the listener from above and a few sources dragged
-       as they sound, 7a's settings beside them and what each does read back, held by scripted drags on fake outputs. Each
-       part after it adds its own setting.
+     - **7b. the listening bench:** `examples/bench`, a page with the listener from above and a few sources dragged as they
+       sound, 7a's settings beside them and what each does read back, held by scripted drags on fake outputs. Each part
+       after it adds its own setting. *Built 2026-12-30 (SPEC.md § `examples/bench`), and with it a sound's placing
+       settings set as it plays (§ `audio::sound::Sound`).*
      - **7c. the distance models held at `maxDistance`,** the inverse and the exponential ones, for a voice, Web Audio's
        ignoring it; and a curve by distance, which 6e1's built-in distance gives a sound's level already, held by a case
        and a record. FEATURES: Distance attenuation.

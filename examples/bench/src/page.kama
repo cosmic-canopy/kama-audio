@@ -1,0 +1,241 @@
+// `bench play` and `bench check`: the bench on the page's own output, over the package's web device, drawn by its page
+// (web/shell.html). At each of the page's refreshes the acts a hand did there are taken in order and done, the bench is
+// updated, and what it reads is handed back to be drawn.
+//
+// - `play` goes on until the page is closed. A browser starts no page's sound before the user's first gesture, and here
+//   that is the switch that turns a source on.
+// - `check` makes the script's acts as a hand makes them, by the page's own events on its own controls, so each comes
+//   back through the page as an act, and holds what is heard after each (src/script.kama). It holds the page's text to
+//   the bench's readings too, each source's place and its level in each ear.
+
+file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
+
+import {
+    core::println, std::app::App, std::app::Lifecycle, std::app::Pace, std::app::run, std::app::quit,
+    std::memory::Owned, std::math::log10, std::time::monotonicNow, std::collections::DynamicArray,
+    audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioDevice, audio::AudioMemory,
+    audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions, audio::DeviceError,
+    audio::sound::Mixer, audio::sound::Refusal,
+    Bench, BenchSounds, Act, Reading, Script, SOURCES, SETTINGS, sourceName, mixerOptions,
+    onPage, instancePath, instanceModule,
+};
+
+export { play, check };
+
+extern "bench.h";
+extern fn void bench_name(UnsafeConstPtr<cchar> name);
+extern fn int32 bench_next(UnsafePtr<float64> out);
+extern fn void bench_show(UnsafeConstPtr<float64> state, int32 count);
+extern fn int32 bench_act(float64 kind, float64 index, float64 a, float64 b);
+extern fn int32 bench_shown(int32 index, UnsafePtr<float64> out);
+extern fn void bench_say(UnsafeConstPtr<cchar> text);
+
+comptime int64 PATIENCE_NS = 120000000000;   // the most `check` waits for the script, about 12 times its length
+comptime float64 SILENT_DB = -999;           // the page's level for silent (csrc/bench.h)
+
+fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
+
+// An ear's level as the page says it, in dB.
+fn float64 decibels(float64 level) { return level < 0.0001 ? SILENT_DB : 20 * log10(x: level); }
+
+fn bool near(float64 got, float64 want, float64 by) { return got - want <= by && want - got <= by; }
+
+type resource BenchPage implements App {
+    Optional<Script<AudioContext>> script;     // `check`'s; none for `play`
+    Optional<Bench<AudioContext>> bench = Optional::None;
+    bool begun = false;
+    int64 began = 0;
+    int64 texts = 0;            // the page's texts held to a reading
+    string fault = "";
+
+    public ctor make(bool checks) {
+        this.script = checks ? Optional::Some(value: Script::<AudioContext>.make()) : Optional::None;
+        this.began = nowNs();
+    }
+
+    // The device, the context, the mixer and the bench made, and the page's controls for its sources.
+    unsafe fn void begin() {
+        Result<BenchSounds, AudioError> made = BenchSounds.make();
+        BenchSounds sounds = match (give made) {
+            case Ok(value: s): give s;
+            case Err(error: e): { this.fault = "a sound's buffer was refused: " + e.message(); return; }
+        };
+        string module = instanceModule();
+        if (onPage() && module.isEmpty()) {
+            string path = instancePath();
+            this.fault = "the page route's worklet instance, ${path}, is not packed";
+            return;
+        }
+        Result<WebAudioDevice, DeviceError> madeDevice = WebAudioDevice.make(options: WebAudioDeviceOptions.make(), module: module);
+        WebAudioDevice d = match (give madeDevice) {
+            case Ok(value: x): give x;
+            case Err(error: e): { this.fault = "the web device was refused: " + e.message(); return; }
+        };
+        Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: give d);
+        Owned<AudioDevice, AudioMemory> device = match (give boxed) {
+            case Some(value: b): give b;
+            case None: { this.fault = "no room to box the device"; return; }
+        };
+        AudioContextOptions options = AudioContextOptions.make();
+        options.numberOfChannels = 2;
+        options.sampleRate = 48000;
+        Result<AudioContext, AudioError> madeContext = AudioContext.make(options: options, device: give device);
+        AudioContext ctx = match (give madeContext) {
+            case Ok(value: c): give c;
+            case Err(error: e): { this.fault = "the context was refused: " + e.message(); return; }
+        };
+        Result<Mixer<AudioContext>, Refusal<AudioContext>> madeMixer = Mixer.make(context: give ctx, options: mixerOptions());
+        Mixer<AudioContext> mixer = match (give madeMixer) {
+            case Ok(value: m): give m;
+            case Err(error: e): { this.fault = "the mixer was refused: " + e.message(); return; }
+        };
+        Result<Bench<AudioContext>, AudioError> madeBench = Bench::<AudioContext>.make(mixer: give mixer, noises: sounds);
+        Bench<AudioContext> b = match (give madeBench) {
+            case Ok(value: x): give x;
+            case Err(error: e): { this.fault = "the bench was refused: " + e.message(); return; }
+        };
+        isize i = 0;
+        while (i < SOURCES) {
+            string name = sourceName(index: i);
+            bench_name(name: name.cstr());
+            i = i + 1;
+        }
+        shown(bench: b);
+        this.bench = Optional::Some(value: give b);
+    }
+
+    unsafe fn void end(int32 failed) {
+        match (this.bench) { case Some(value: b): { Result<Unit, AudioError> r = b.context().close(); } case None: {} };
+        string named = this.script.isSome() ? "check" : "play";
+        int32 all = failed;
+        if (!this.fault.isEmpty()) {
+            all = all + 1;
+            println(s: "FAIL bench, ${named}: " + this.fault);
+            bench_say(text: this.fault.cstr());
+        } else {
+            int64 n = this.texts;
+            println(s: "ok   bench, ${named}: the page's text is what the bench reads, each source's place and levels, ${n} times");
+        }
+        println(s: "bench: ${named}, ${all} failed");
+        quit(code: all == 0 ? 0 : 1);
+    }
+
+    public unsafe fn bool tick() {
+        if (!this.begun) {
+            this.begun = true;
+            this.begin();
+            if (!this.fault.isEmpty()) { this.end(failed: 0); return false; }
+        }
+        string why = "";
+        bool done = false;
+        int32 failed = 0;
+        int64 held = 0;
+        match (this.bench) {
+            case Some(value: b): {
+                match (this.script) {
+                    case Some(value: s): { why = scripted(bench: b, script: s); done = s.done(); failed = s.failures(); }
+                    case None: {}
+                };
+                if (why.isEmpty()) { why = handed(bench: b); }
+                if (why.isEmpty()) { why = b.update(); }
+                if (why.isEmpty() && b.context().state() == AudioContextState::Closed) { why = "the context closed: its device was lost"; }
+                shown(bench: b);
+                if (why.isEmpty() && this.script.isSome()) { why = told(bench: b); held = cast<int64>(SOURCES); }
+            }
+            case None: { why = "the bench was never made"; }
+        };
+        this.texts = this.texts + held;
+        if (why.isEmpty() && this.script.isSome() && !done && nowNs() - this.began > PATIENCE_NS) {
+            why = "the script was not done in ${PATIENCE_NS} ns";
+        }
+        this.fault = copy why;
+        if (done || !this.fault.isEmpty()) { this.end(failed: failed); return false; }
+        return true;
+    }
+
+    public fn void lifecycle(Lifecycle event) { }
+}
+
+// The script's part of a tick: the act that settled held, and the next made by the page's hand. "" or what went wrong.
+unsafe fn string scripted(ref Bench<AudioContext> bench, ref Script<AudioContext> script) {
+    float64 now = bench.context().currentTime();
+    script.hold(bench: bench, now: now, run: "check");
+    Optional<Act> act = script.next(now: now);
+    return match (act) {
+        case Some(value: a): bench_act(kind: cast<float64>(a.kind), index: cast<float64>(a.index), a: a.a, b: a.b) == 1
+            ? "" : "the page has no control for an act of the script's";
+        case None: "";
+    };
+}
+
+// What a hand did on the page since the last tick, done in order. "" or why one was refused.
+unsafe fn string handed(ref Bench<AudioContext> bench) {
+    InlineArray<float64>#(4) act = [0, 0, 0, 0];
+    while (bench_next(out: addr(of: act[0])) == 1) {
+        string why = bench.apply(act: Act.make(kind: cast<int32>(act[0]), index: cast<isize>(act[1]), a: act[2], b: act[3]));
+        if (!why.isEmpty()) { return why; }
+    }
+    return "";
+}
+
+// The bench handed to the page: whether it narrows, the volume, each setting, then each source's reading.
+unsafe fn void shown(const ref Bench<AudioContext> bench) {
+    DynamicArray<float64> state = DynamicArray::<float64>.withCapacity(capacity: 2 + SETTINGS + SOURCES * 9);
+    state.add(item: bench.isNarrowing() ? 1 : 0);
+    state.add(item: bench.level());
+    isize i = 0;
+    while (i < SETTINGS) {
+        state.add(item: bench.setting(index: i));
+        i = i + 1;
+    }
+    i = 0;
+    while (i < SOURCES) {
+        Reading r = bench.read(index: i);
+        state.add(item: r.x);
+        state.add(item: r.y);
+        state.add(item: r.z);
+        state.add(item: r.on ? 1 : 0);
+        state.add(item: r.distance);
+        state.add(item: r.height);
+        state.add(item: r.bearing);
+        state.add(item: r.left);
+        state.add(item: r.right);
+        i = i + 1;
+    }
+    bench_show(state: state.dataPtr(), count: cast<int32>(state.length()));
+}
+
+// The page's own text for each source, held to the bench's reading: to its last digit, an angle to its degree. "" or the
+// first that differs.
+unsafe fn string told(const ref Bench<AudioContext> bench) {
+    InlineArray<float64>#(5) said = [0, 0, 0, 0, 0];
+    isize i = 0;
+    while (i < SOURCES) {
+        string name = sourceName(index: i);
+        if (bench_shown(index: cast<int32>(i), out: addr(of: said[0])) != 1) { return "the page says nothing of ${name}"; }
+        Reading r = bench.read(index: i);
+        InlineArray<float64>#(5) due = [r.distance, r.height, r.bearing, decibels(level: r.left), decibels(level: r.right)];
+        InlineArray<float64>#(5) by = [0.0051, 0.51, 0.51, 0.051, 0.051];
+        isize k = 0;
+        while (k < 5) {
+            float64 got = said[k];
+            float64 want = due[k];
+            if (!near(got: got, want: want, by: by[k])) { return "the page says ${got} of ${name}, where the bench reads ${want}, its value ${k}"; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+fn uint8 opened(bool checks) {
+    string route = onPage() ? "page" : "isolated";
+    string which = checks ? "check" : "play";
+    println(s: "bench: ${which}, on the ${route} route");
+    run(app: new BenchPage.make(checks: checks), pace: Pace::EveryRefresh);
+    return 0;
+}
+
+unsafe fn uint8 play() { return opened(checks: false); }
+
+unsafe fn uint8 check() { return opened(checks: true); }

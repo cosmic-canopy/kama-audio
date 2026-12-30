@@ -675,6 +675,18 @@
           },
           "code": 259243,
           "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes. A sound's two options and its record's two fields besides."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182901,
+            "sfx.js": 13994,
+            "sfx-worklet.js": 62726
+          },
+          "code": 259621,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): what its mixer's update does for a voice whose sound was set, and the law with two branches fewer; the six setters themselves are not linked, sfx calling none."
         }
       ]
     },
@@ -1296,6 +1308,17 @@
           },
           "code": 197668,
           "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes. A sound's two options and its record's two fields besides."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 183638,
+            "sfx.js": 14036
+          },
+          "code": 197674,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): what its mixer's update does for a voice whose sound was set, and the law with two branches fewer; the six setters themselves are not linked, sfx calling none."
         }
       ]
     }

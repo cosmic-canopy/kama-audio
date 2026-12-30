@@ -55,6 +55,8 @@ unsafe fn void frame(ref Mixer<AudioContext> mixer, ref Sound shot, bool fired) 
 
 [examples/loop](examples/loop) is a whole program on the graph alone, a WAV loaded, decoded and looped, and
 [examples/sfx](examples/sfx) one on the mixer, with its device, its files and its sounds' records.
+[examples/bench](examples/bench) is a page to listen by: sounds dragged around you as they play, with a placed sound's
+settings beside them.
 
 **On the web a program picks one of two builds,** by whether its page is cross-origin isolated:
 - **isolated,** one build whose memory is shared with the audio thread, with `"WASM_WORKERS": 1` and

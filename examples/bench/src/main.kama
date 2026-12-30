@@ -1,0 +1,36 @@
+// bench: a listening bench for @kama/audio's spatial sound (AUD-61, AUD-30's second part, step 7b; AGENTS.audio.md
+// decision 134): a page with the listener seen from above and four sources around it, dragged as they sound, with a
+// placed sound's settings beside them and each source's level read back in each ear (src/bench.kama). It is for an ear
+// to judge a default before goldens hold it: each part of the package's spatial sound after it adds its own control.
+//
+// - `bench play`, the web's, and what a page given no run plays: the bench on the page's own output, silent until a
+//   source is turned on. `kama run examples/bench/kama.json --target WASM -- play` opens it.
+// - `bench check`, the web's: the script's acts made as a hand makes them, through the page's own events, and what is
+//   heard after each held (src/script.kama), on the browser's output, a fake one in the gate.
+// - `bench offline`, every build's: the same script handed to the bench with no page, on an offline context.
+//
+// It is run by its own page (web/shell.html), on either of the package's web routes, as the build is: the isolated one,
+// `--target WASM`, and the page's, `--target WEB_PAGE`, which needs no headers and is given its worklet's instance.
+
+import { core::println, core::env::args, core::env::Args, offline, play, check };
+
+unsafe fn string runNamed() {
+    Args a = args();
+    Optional<string> first = a.get(at: 0);
+    return match (give first) { case Some(value: s): give s; case None: "play"; };
+}
+
+// The worklet's instance: its `main` is never run, and links none of the program's runs (the package's SPEC.md, *The
+// template*).
+@compileFor(AUDIO_WORKLET_INSTANCE)
+fn uint8 main() { return 0; }
+
+@compileFor(!AUDIO_WORKLET_INSTANCE)
+fn uint8 main() {
+    string run = runNamed();
+    if (run == "offline") { return offline(); }
+    if (run == "play") { return play(); }
+    if (run == "check") { return check(); }
+    println(s: "FAIL bench: no run named '${run}': the runs are 'play', 'check' and 'offline'");
+    return 1;
+}

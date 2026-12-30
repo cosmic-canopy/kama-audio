@@ -1,0 +1,11 @@
+// The worklet's instance of this program (`--target AUDIO_WORKLET_INSTANCE`; decision 74): the twins of the page's runs,
+// which it leaves out, as examples/sfx's says.
+file @compileFor(ARCH_WASM32, AUDIO_WORKLET_INSTANCE);
+
+export { offline, play, check };
+
+unsafe fn uint8 offline() { return 1; }
+
+unsafe fn uint8 play() { return 1; }
+
+unsafe fn uint8 check() { return 1; }

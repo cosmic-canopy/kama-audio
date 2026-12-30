@@ -275,6 +275,14 @@
           "mixer": 431230,
           "buffers": 381672,
           "why": "near sounds (AUD-60, decision 134): the default parameterCapacity is 1,440, where it was 1,280, 160 parameters of 122 B: a voice takes eight chunks of the pool for its two spreads, so a default mixer's 80 voice nodes take 1,280, and a program's own nodes keep the 160 they had. The mixer holds 9,520 B more: each voice row and each voice node its two spreads, 16 B, and each of the three sounds'."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2949852,
+          "mixer": 435350,
+          "buffers": 381672,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): each voice row and each of the three sounds carries how often its settings were set, 8 B."
         }
       ]
     },
@@ -552,6 +560,14 @@
           "mixer": 322054,
           "buffers": 381084,
           "why": "near sounds (AUD-60, decision 134): the default parameterCapacity is 1,440, where it was 1,280, 160 parameters of 122 B: a voice takes eight chunks of the pool for its two spreads, so a default mixer's 80 voice nodes take 1,280, and a program's own nodes keep the 160 they had. The mixer holds 9,520 B more: each voice row and each voice node its two spreads, 16 B, and each of the three sounds'."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2879336,
+          "mixer": 326174,
+          "buffers": 381084,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): each voice row and each of the three sounds carries how often its settings were set, 8 B."
         }
       ]
     }

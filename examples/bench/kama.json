@@ -1,0 +1,32 @@
+{
+  "name": "bench",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "kind": "executable",
+  "kama": ">=0.9.1232",
+  "description": "A listening bench for @kama/audio's spatial sound: a page with the listener seen from above, its sources dragged as they sound, a placed sound's settings beside them and each ear's level",
+  "entry": "src/main.kama",
+  "reproducible-float": true,
+  "cincludes": ["csrc"],
+  "jsLibraries": ["js/bench.js"],
+  "shellFile": "web/shell.html",
+  "emSettings": { "WASM_WORKERS": 1, "AUDIO_WORKLET": 1 },
+  "select": {
+    "TARGET": {
+      "HOST": {},
+      "WASM": {},
+      "WEB_PAGE": {
+        "triple": "wasm32-emscripten-none",
+        "assets": "instance",
+        "emSettings": { "WASM_WORKERS": 0, "AUDIO_WORKLET": 0, "ALLOW_MEMORY_GROWTH": 1 }
+      },
+      "AUDIO_WORKLET_INSTANCE": { "from": "@kama/audio" }
+    }
+  },
+  "modules": {
+    ".": { "visibility": "internal" }
+  },
+  "dependencies": {
+    "@kama/audio": { "path": "../.." }
+  }
+}

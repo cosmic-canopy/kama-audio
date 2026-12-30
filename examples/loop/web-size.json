@@ -735,6 +735,18 @@
           },
           "code": 184941,
           "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 108606,
+            "loop.js": 13877,
+            "loop-worklet.js": 62756
+          },
+          "code": 185239,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): the law of the narrowing has two branches fewer, and the loop has no mixer. Before brotli the page's wasm is 66 B less, its worklet's 68 less and its JS the same length; brotli packs the page's three 298 B worse, and the others better."
         }
       ]
     },
@@ -1411,6 +1423,17 @@
           },
           "code": 122511,
           "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 108506,
+            "loop.js": 13944
+          },
+          "code": 122450,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): the law of the narrowing has two branches fewer, and the loop has no mixer. Before brotli the page's wasm is 66 B less, its worklet's 68 less and its JS the same length; brotli packs the page's three 298 B worse, and the others better."
         }
       ]
     },
@@ -2136,6 +2159,18 @@
           },
           "code": 183597,
           "why": "near sounds (AUD-60, decision 134): a voice's two spreads, its settings and the law that narrows its pan by nearness and by height, which the audio side renders whatever a program makes."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 106846,
+            "loop.js": 13844,
+            "loop-worklet.js": 62756
+          },
+          "code": 183446,
+          "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134): the law of the narrowing has two branches fewer, and the loop has no mixer. Before brotli the page's wasm is 66 B less, its worklet's 68 less and its JS the same length; brotli packs the page's three 298 B worse, and the others better."
         }
       ]
     }

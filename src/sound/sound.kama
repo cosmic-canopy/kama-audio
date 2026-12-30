@@ -17,6 +17,9 @@
 //   and how far it narrows toward the middle near the listener and above or below it, both by default (decision 134).
 // - **A placed sound played at an emitter or a position is heard there** (decision 104), through a panner of its voice's
 //   own; played with no place, and an unplaced sound wherever it is played, is heard unplaced, as a play of no place is.
+// - **Its placing settings may be set as it plays,** its distance model and its three and its two spreads, by
+//   `setDistanceModel` to `setHeightSpread`, as its curves are: every copy shares them, and each voice of it heard at a
+//   place is set to them by its mixer's next update.
 // - **Its plays go to its bus** (decision 104): the master until `setBus(bus:)` names another of its mixer's, which every
 //   copy shares and later plays take, the voices playing keeping theirs.
 // - **Its level and its pitch may follow game parameters** (decision 133, `audio::sound::GameParameter`):
@@ -162,6 +165,7 @@ type resource SoundState {
     int64 tookAt = 0;                       // the frame its last play taken was stamped at, on its mixer's clock
     Curves levels;                          // its curves of game parameters, its level's in dB and its pitch's in cents
     Curves pitches;                         // (decision 133)
+    int64 placings = 0;                     // how often one of its placing settings was set
 
     public ctor make(Shared<MixerState, AudioMemory> mixer, Bus bus, FixedArray<Optional<KeptVariation>, AudioMemory> held,
                      FixedArray<bool, AudioMemory> spent, SoundOptions options) {
@@ -201,6 +205,15 @@ type resource SoundState {
     public const fn isize variations() { return this.held.length(); }
 
     public const fn SoundOptions options() { return this.given; }
+
+    // Its options are `options` now, which differ in a placing setting, for its plays from here on and its voices.
+    public fn void placeBy(SoundOptions options) {
+        this.given = options;
+        this.placings = this.placings + 1;
+    }
+
+    // How often one of its placing settings was set.
+    public const fn int64 placingsSet() { return this.placings; }
 
     // Whether a play of it stamped at `frame` of a clock of `rate` Hz is inside its cooldown (decision 127): less than
     // the cooldown's frames past the frame its last play taken was stamped at. Never before its first play is taken, and
@@ -328,6 +341,15 @@ type resource SoundState {
     ~SoundState() { this.mixer.giveSound(); }
 }
 
+// Whether `options`' placing settings are in a voice node's own ranges (decisions 106 and 134), so a placed voice's
+// refuses none of them.
+fn bool placingIn(SoundOptions options) {
+    return options.refDistance >= 0 && options.refDistance - options.refDistance == 0
+        && options.maxDistance > 0 && options.maxDistance - options.maxDistance == 0
+        && options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0
+        && spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread);
+}
+
 // `make`'s checks of a sound's weights' sum, `total`, and its `options` (decisions 103 to 106, 126 and 127): the refusal,
 // or none.
 fn Optional<AudioError> refusalOf(float64 total, SoundOptions options) {
@@ -345,13 +367,7 @@ fn Optional<AudioError> refusalOf(float64 total, SoundOptions options) {
         if (!(options.loopStart - options.loopStart == 0) || !(options.loopEnd - options.loopEnd == 0)) {
             return Optional::Some(value: AudioError::Range);
         }
-        // A voice node's own ranges (decisions 106 and 134), so a placed voice's refuses none of them.
-        if (!(options.refDistance >= 0 && options.refDistance - options.refDistance == 0)
-            || !(options.maxDistance > 0 && options.maxDistance - options.maxDistance == 0)
-            || !(options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0)
-            || !spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread)) {
-            return Optional::Some(value: AudioError::Range);
-        }
+        if (!placingIn(options: options)) { return Optional::Some(value: AudioError::Range); }
     return Optional::None;
 }
 
@@ -562,6 +578,53 @@ type resource Sound implements Copyable<This>(bare: give) {
     }
 
     // What a voice of it reads of its curves, each reached with a key only the package mints (`SoundState`).
+    // Its placing settings, each as its make takes it and refuses it, `Range`, changing nothing (AUD-30's second part,
+    // step 7b): kept for every copy and each play from here on, and set on each of its voices heard at a place by its
+    // mixer's next update.
+    public fn Result<Unit, AudioError> setDistanceModel(DistanceModelType distanceModel) {
+        SoundOptions o = this.state.options();
+        o.distanceModel = distanceModel;
+        return this.place(options: o);
+    }
+
+    public fn Result<Unit, AudioError> setRefDistance(float64 refDistance) {
+        SoundOptions o = this.state.options();
+        o.refDistance = refDistance;
+        return this.place(options: o);
+    }
+
+    public fn Result<Unit, AudioError> setMaxDistance(float64 maxDistance) {
+        SoundOptions o = this.state.options();
+        o.maxDistance = maxDistance;
+        return this.place(options: o);
+    }
+
+    public fn Result<Unit, AudioError> setRolloffFactor(float64 rolloffFactor) {
+        SoundOptions o = this.state.options();
+        o.rolloffFactor = rolloffFactor;
+        return this.place(options: o);
+    }
+
+    public fn Result<Unit, AudioError> setNearSpread(float64 nearSpread) {
+        SoundOptions o = this.state.options();
+        o.nearSpread = nearSpread;
+        return this.place(options: o);
+    }
+
+    public fn Result<Unit, AudioError> setHeightSpread(float64 heightSpread) {
+        SoundOptions o = this.state.options();
+        o.heightSpread = heightSpread;
+        return this.place(options: o);
+    }
+
+    private fn Result<Unit, AudioError> place(SoundOptions options) {
+        if (!placingIn(options: options)) { return Result::Err(error: AudioError::Range); }
+        this.state.placeBy(options: options);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    public const fn int64 placingsSet(MixerKey key) { return this.state.placingsSet(); }
+
     public const fn int64 curvesSet(MixerKey key) { return this.state.curvesSet(); }
 
     public const fn int64 curvesMoved(MixerKey key) { return this.state.curvesMoved(); }

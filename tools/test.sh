@@ -23,7 +23,9 @@
 #   - the examples, each rendered offline on every leg and held to its golden, and played live natively on miniaudio's
 #     null device, recorded and held to its offline render: examples/loop (decisions 88 to 90), with its costs, its
 #     player and its web routes, and examples/sfx (AUD-30's step 7), its live render replayed offline update for update,
-#     natively and on the web, on both routes in each browser.
+#     natively and on the web, on both routes in each browser;
+#   - examples/bench, the listening bench (AUD-61), its script of acts held by what is heard after each: offline on every
+#     leg, and by its page's own events on both routes in each browser.
 #
 # Every leg is held to every golden (tests/goldens/<test>.hash, decision 27): it must declare exactly the goldens on disk,
 # and match each. The goldens are never written here. A render that differs from its golden, or has none, fails its leg
@@ -287,6 +289,8 @@ step "kama check"
 "$KAMA" check examples/loop/kama.json || failed=1
 "$KAMA" pkg install examples/sfx/kama.json > /dev/null
 "$KAMA" check examples/sfx/kama.json || failed=1
+"$KAMA" pkg install examples/bench/kama.json > /dev/null
+"$KAMA" check examples/bench/kama.json || failed=1
 
 step "update-goldens refuses when the legs disagree (tools/goldens-agree.sh, on crafted records)"
 # One case: its name, what goldens-agree.sh must say and its status, then the records (ran, verdicts, lines; \n between).
@@ -1449,6 +1453,55 @@ for host in native wasm; do
                 '^sfx: live, hitched: its latest play landed [0-9]+ frames after its scripted frame, each at least its update.s step late, ' \
                 '^sfx: live, leads from -?[0-9]+ to -?[0-9]+ frames$' '^ok   sfx, live: the first ' '^sfx: live, 0 failed$'
         fi
+    done
+done
+
+# examples/bench, the listening bench (AUD-61, AUD-30's second part, step 7b): `bench offline`, its script's 13 acts
+# handed to the bench with no page, on an offline context, and what is heard after each held, on every leg. Its page is
+# held by the browser leg, at the end.
+benchHeld() {   # <log> <what> <run> <pattern>...: each pattern a line the run must print, and its 13 holds
+    local log="$1" what="$2" run="$3" pattern absent="" held
+    shift 3
+    for pattern in "^bench: $run, 0 failed\$" "$@"; do
+        grep -qE "$pattern" "$log" || absent="${absent:+$absent, }'$pattern'"
+    done
+    held="$(grep -cE "^ok   bench, $run: .*, is heard " "$log" || true)"
+    if [ -z "$absent" ] && [ "$held" = 13 ] && ! grep -q '^FAIL' "$log"; then
+        echo "ok   examples/bench, $what: its script's 13 acts, each heard as due"
+    else
+        echo "FAIL examples/bench, $what: ${absent:+it never printed $absent; }it held $held of the script's 13 acts; $(grep '^FAIL' "$log" | cut -c1-300 | head -2 | tr '\n' ' ')"
+        failed=1
+    fi
+}
+for host in native wasm; do
+    for mode in debug release; do
+        step "examples/bench, $host, $mode (bench offline)"
+        if [ "$host" = wasm ] && ! haveWasm; then
+            echo "skip no emcc or node on PATH (run from an interactive UCRT64 shell on Windows, bash -lic)"
+            continue
+        fi
+        flags=()
+        [ "$mode" = release ] && flags+=(--release)
+        to="$OUT/bench-$host-$mode/bench$EXE"
+        if [ "$host" = wasm ]; then flags+=(--target WASM); to="$OUT/bench-wasm-$mode/bench.js"; fi
+        if ! "$KAMA" build examples/bench/kama.json ${flags[@]+"${flags[@]}"} -o "$to" > "$OUT/build-bench-$host-$mode.log" 2>&1; then
+            tail -n 20 "$OUT/build-bench-$host-$mode.log"
+            echo "FAIL examples/bench, $host, $mode: it did not build"
+            failed=1
+            continue
+        fi
+        ran=("$to" offline)
+        [ "$host" = wasm ] && ran=(node "$to" offline)
+        log="$OUT/run-bench-offline-$host-$mode.log"
+        set +e
+        "${ran[@]}" 2>&1 | tr -d '\r' | tee "$log"
+        status=${PIPESTATUS[0]}
+        set -e
+        if [ "$status" != 0 ]; then
+            echo "FAIL examples/bench, $host, $mode: the run's status was $status"
+            failed=1
+        fi
+        benchHeld "$log" "offline, $host, $mode" offline
     done
 done
 
@@ -2748,6 +2801,58 @@ for route in isolated page; do
                 "^sfx: play, web, on the $route route\$" "^sfx: play at volume 0, the master's gain 0\$" \
                 '^ok   sfx, play: played to [0-9.]+ s, the scene.s end 3 s, every cue made, ' '^sfx: play, 0 failed$'
             playedThrough "$log" "the player on the web, the $route route, in $kind" sfx
+        done <<< "$browsers"
+    done
+done
+
+# examples/bench's page (AUD-61, AUD-30's second part, step 7b) in each browser, on the package's two web routes, debug
+# and release, under `kama run --headless`, on its fake output, so nothing is heard: `bench check`, the same script made
+# as a hand makes it, by the page's own events on its own controls, what is heard after each act held, and the page's text
+# held to what the bench reads.
+for route in isolated page; do
+    for mode in debug release; do
+        [ -n "$browsers" ] || break 2
+        target=WASM
+        [ "$route" = page ] && target=WEB_PAGE
+        step "examples/bench's page, the $route route, $mode, in each browser (kama run --headless --target $target -- check, on its fake output)"
+        flag=""
+        [ "$mode" = release ] && flag="--release"
+        if [ "$route" = page ]; then
+            instance="$OUT/bench-instance-$mode/bench-worklet.js"
+            rm -f "$instance" examples/bench/instance/bench-worklet.js
+            if ! "$KAMA" build examples/bench/kama.json $flag --target AUDIO_WORKLET_INSTANCE -o "$instance" \
+                    > "$OUT/build-bench-instance-$mode.log" 2>&1; then
+                tail -n 20 "$OUT/build-bench-instance-$mode.log"
+                echo "FAIL examples/bench, the page route's worklet instance, $mode: it did not build"
+                failed=1
+                continue
+            fi
+            cp "$instance" examples/bench/instance/bench-worklet.js
+        fi
+        while IFS= read -r browser; do
+            kind="$(node tools/browsers.mjs kind "$browser" | tr -d '\r')"
+            flags=()
+            while IFS= read -r f; do [ -n "$f" ] && flags+=("$f"); done < <(node tools/browsers.mjs flags "$browser" | tr -d '\r')
+            fake=()
+            while IFS= read -r f; do [ -n "$f" ] && fake+=("$f"); done < <(KAMA_AUDIO_BROWSER_OUTPUT_FAKE=1 node tools/browsers.mjs fake "$browser" | tr -d '\r')
+            if [ "${#fake[@]}" = 0 ]; then
+                echo "FAIL examples/bench's page, in $kind, $mode: tools/browsers.mjs names no fake output for it"
+                failed=1
+                continue
+            fi
+            log="$OUT/run-bench-web-$route-$kind-$mode.log"
+            echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- check"
+            set +e
+            KAMA_BROWSER="$browser" bounded "$KAMA" run examples/bench/kama.json $flag --target "$target" --headless \
+                ${flags[@]+"${flags[@]}"} "${fake[@]}" -- check 2>&1 | live | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" != 0 ]; then
+                echo "FAIL examples/bench's page, the $route route, in $kind, $mode: the run's status was $status"
+                failed=1
+            fi
+            benchHeld "$log" "its page, the $route route, in $kind, $mode" check "^bench: check, on the $route route\$" \
+                "^ok   bench, check: the page's text is what the bench reads, each source's place and levels, [1-9][0-9]* times\$"
         done <<< "$browsers"
     done
 done

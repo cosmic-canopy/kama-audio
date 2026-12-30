@@ -78,8 +78,8 @@ index of its samples' address (decision 123), the lifetime walk runs only for a 
 nodes, and an update visits only the voices and voice nodes with work. Its steps 3 to 6 are built since: virtual voices,
 a cooldown and sounds as data, the lower tier's effects, and the mix, its sends, keys, snapshots and game parameters
 (decisions 126 to 133, 2026-12-22 to 28), which sfx's scene uses. Its step 7, the rest of spatial sound, was laid out
-in eight parts on 2026-12-30 (decision 134), and its first is built: a placed sound narrowed near the listener and above
-or below it. AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
+in eight parts on 2026-12-30 (decision 134), and its first two are built: a placed sound narrowed near the listener and
+above or below it, and the listening bench, `examples/bench`, whose page an ear judges such defaults by. AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
 kyoten's pin again since 2026-12-28,** 0.9.1232, KAMA_GAPS.md's KAUD-22 worked around. 0.1.0 is on the registry (AUD-39,
 2026-12-28); 0.2.0 is on `main`, not published, with what kyoten's audio module asked for (AUD-56, `decodeSamples` and
 `BusRecord`). **That module plays through the package since 2026-12-28** (kyoten's KYR-15), so an API it uses moves with a
@@ -9035,6 +9035,16 @@ Those questions stay in kyoten's `audio.md`.
        - *sfx's golden* is recorded again, for its last step: the others are played 2 m or more from the listener, past
          the nearness's reach, and level with it, and that one is 1.47 m off once the listener has moved. With both
          spreads at 0 the scene renders its golden of before, to the bit.
+     - **Built 2026-12-30, the bench** (SPEC.md § `examples/bench`), and what it asked of the package first:
+       - *a sound's placing settings are set as it plays* (§ `audio::sound::Sound`). They were its make's alone, so a
+         slider would have been heard from the next play on, and a loop's never. Every engine's are live. They are the
+         sound's, shared by its copies as its curves are; one voice's own is not asked for yet, and would be an override
+         beside `setVoicePitch`;
+       - *its levels are its buses' meters',* so what it says is what was rendered, and a line from the head draws the
+         angle the two ears give;
+       - *it makes its own sounds,* sfx's recipe, since kama takes no `assets` from outside a project and a second copy of
+         the WAVs would be a second thing to hold;
+       - *an ear has not judged 7a's defaults yet:* nothing here plays aloud until the owner says.
 
 ## Where the truth is
 

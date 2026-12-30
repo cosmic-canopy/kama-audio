@@ -1,0 +1,106 @@
+// The bench's sounds, made by the program itself, so its page packs no file: four footsteps of 0.12 s, two shots of 0.5 s
+// and a hum, a loop of 0.5 s, each mono at 48 kHz. They are examples/sfx's own seven (its tools/make-wavs.mjs), by the
+// same recipe before its rounding to 16 bits: seeded noise, xorshift64 with shifts 13, 7 and 17, through a one-pole
+// lowpass, under an envelope that rises linearly over its attack and then falls by a fixed factor each frame; the hum's
+// is one level throughout, and `crossfade` frames past its end are faded into its first, so it loops with no seam.
+
+import {
+    std::collections::DynamicArray, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioError,
+    audio::sound::Variation,
+};
+
+export { BenchSounds };
+
+comptime isize NOISES = 7;     // four footsteps, two shots and the hum
+
+type value Noise {
+    public int64 frames = 0;
+    public uint64 seed = 1;
+    public float64 lowpass = 1;
+    public int64 attack = 0;
+    public float64 fall = 1;
+    public float64 peak = 1;
+    public int64 crossfade = 0;
+
+    public ctor make(int64 frames, uint64 seed, float64 lowpass, int64 attack, float64 fall, float64 peak) {
+        this.frames = frames;
+        this.seed = seed;
+        this.lowpass = lowpass;
+        this.attack = attack;
+        this.fall = fall;
+        this.peak = peak;
+    }
+}
+
+fn Noise noiseOf(isize index) {
+    if (index == 0) { return Noise.make(frames: 5760, seed: 3141592653589793238, lowpass: 0.06, attack: 96, fall: 0.9985, peak: 3.6); }
+    if (index == 1) { return Noise.make(frames: 5760, seed: 2718281828459045235, lowpass: 0.09, attack: 72, fall: 0.9982, peak: 2.8); }
+    if (index == 2) { return Noise.make(frames: 5760, seed: 1414213562373095048, lowpass: 0.12, attack: 120, fall: 0.9987, peak: 2.4); }
+    if (index == 3) { return Noise.make(frames: 5760, seed: 1732050807568877293, lowpass: 0.15, attack: 84, fall: 0.9984, peak: 2.2); }
+    if (index == 4) { return Noise.make(frames: 24000, seed: 6180339887498948482, lowpass: 0.6, attack: 24, fall: 0.99975, peak: 0.9); }
+    if (index == 5) { return Noise.make(frames: 24000, seed: 5772156649015328606, lowpass: 0.5, attack: 32, fall: 0.9997, peak: 0.85); }
+    Noise hum = Noise.make(frames: 24000, seed: 6931471805599453094, lowpass: 0.02, attack: 0, fall: 1, peak: 3);
+    hum.crossfade = 2400;
+    return hum;
+}
+
+fn DynamicArray<float32> samplesOf(Noise n) {
+    DynamicArray<float32> samples = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(n.frames + n.crossfade));
+    uint64 x = n.seed;
+    float64 y = 0;
+    float64 level = n.peak;
+    int64 f = 0;
+    while (f < n.frames + n.crossfade) {
+        x = x ^ (x << 13);
+        x = x ^ (x >> 7);
+        x = x ^ (x << 17);
+        float64 noise = cast<float64>(x >> 48) / 32768 - 1;
+        y = y + n.lowpass * (noise - y);
+        float64 envelope = level;
+        if (f < n.attack) { envelope = n.peak * cast<float64>(f + 1) / cast<float64>(n.attack); } else { level = level * n.fall; }
+        samples.add(item: cast<float32>(y * envelope));
+        f = f + 1;
+    }
+    f = 0;
+    while (f < n.crossfade) {
+        float32 t = cast<float32>(f) / cast<float32>(n.crossfade);
+        isize at = cast<isize>(f);
+        samples[at] = samples[at] * t + samples[at + cast<isize>(n.frames)] * (1 - t);
+        f = f + 1;
+    }
+    return samples;
+}
+
+type resource BenchSounds {
+    DynamicArray<AudioBuffer> buffers;
+
+    private ctor of(DynamicArray<AudioBuffer> buffers) { this.buffers = give buffers; }
+
+    // The seven made, or the first refusal of a buffer.
+    public unsafe ctor Result<BenchSounds, AudioError> make() {
+        DynamicArray<AudioBuffer> buffers = DynamicArray::<AudioBuffer>.empty();
+        isize i = 0;
+        while (i < NOISES) {
+            Noise n = noiseOf(index: i);
+            DynamicArray<float32> samples = samplesOf(n: n);
+            Result<AudioBuffer, AudioError> made = AudioBuffer.make(options: AudioBufferOptions.make(length: n.frames, sampleRate: 48000));
+            AudioBuffer b = match (give made) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
+            Result<Unit, AudioError> r = b.copyToChannel(source: samples.view(), channelNumber: 0, bufferOffset: 0);
+            match (r) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+            buffers.add(item: give b);
+            i = i + 1;
+        }
+        return Result::Ok(value: BenchSounds.of(buffers: give buffers));
+    }
+
+    // The noises `first` on, `count` of them, each a variation as likely as another.
+    public fn DynamicArray<Variation> variations(isize first, isize count) {
+        DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+        isize i = 0;
+        while (i < count) {
+            list.add(item: Variation.make(buffer: copy this.buffers[first + i], weight: 1));
+            i = i + 1;
+        }
+        return list;
+    }
+}

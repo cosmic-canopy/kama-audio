@@ -1,0 +1,15 @@
+// The page's runs where there is no page: refused by name.
+file @compileFor(!ARCH_WASM32);
+
+import { core::println };
+
+export { play, check };
+
+fn uint8 refused(const ref string run) {
+    println(s: "FAIL bench: '${run}' is a page's: kama run examples/bench/kama.json --target WASM -- ${run}");
+    return 1;
+}
+
+unsafe fn uint8 play() { return refused(run: "play"); }
+
+unsafe fn uint8 check() { return refused(run: "check"); }

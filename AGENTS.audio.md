@@ -1911,8 +1911,9 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *AUD-59 is filed:* a page of the page route links the mixer that only its worklet instance runs. Found by what one
            sound adds to kyoten's hello cube, 174,636 B after brotli in the page and 62,631 for the instance.
        - **Next:**
-         0. **KYR-15's kyoten half comes first** (the owner, 2026-12-28): kyoten's FIRST-SLICE.md § Where it stands says
-            where it is. Step 7 below waits for it.
+         0. *KYR-15's kyoten half came first* (the owner, 2026-12-28), and its first version is done since 2026-12-29:
+            kyoten's FPS demo is heard, natively and on the page. Step 7 below no longer waits. AUD-60, a near sound's
+            width, was filed from it, and is asked with step 7's parts.
          1. **AUD-30's second part, step 7, the rest of spatial sound** (ROADMAP_DETAIL.md § AUD-30): cones; air
             absorption, a lowpass by distance on step 5's biquad; Doppler, `playbackRate` and `detune` a-rate, reading
             the velocities 6e2 set; head-relative sounds; occlusion and transmission as filters the program sets; the

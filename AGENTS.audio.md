@@ -1913,19 +1913,31 @@ natively. What it built is SPEC.md; how, session by session, follows.
            the build succeeds at 1,819 B with no far side in it.
          - *AUD-59 is filed:* a page of the page route links the mixer that only its worklet instance runs. Found by what one
            sound adds to kyoten's hello cube, 174,636 B after brotli in the page and 62,631 for the instance.
+       - **At the session of 2026-12-30** (the owner: "lets start the next session"; the plan approved, and two questions
+         answered, decision 134): AUD-30's step 7 laid out in eight parts (`5292009`; ROADMAP_DETAIL.md § AUD-30, RESEARCH.md
+         § 24.12), and three of them built, test-first.
+         - *7a, a near sound's width* (`813dd26`; AUD-60, retired): `nearSpread` and `heightSpread`, on for a mixer's placed
+           sounds. 11 cases; 67 mutations, all caught. AUD-60 was filed for nearness alone, which would have left the
+           footstep it was filed for 16 dB to one side: height is what mends it.
+         - *7b, the listening bench* (`ee115fb` and `3f9ad4c`; AUD-61, retired): `examples/bench`, and a sound's placing
+           settings set as it plays. 69 mutations, all caught, four of them only once a case or the script was sharpened,
+           and one line of the mixer that did nothing taken out.
+         - *7c, a voice held at its `maxDistance`,* and a curve by distance (`9cc960e`). 5 cases; 30 mutations, all caught.
+         - *The bench has been heard by nobody yet.* What each default does is measured, and how it sounds is the owner's to
+           say: `kama run examples/bench/kama.json --target WASM -- play`, once they say something may play.
+         - *kyoten takes 7a and 7b* (its `e5cc2fa`), and 7c with its next bump.
+         - *kama's newest that day,* 0.9.1402: every KAUD entry's repro answers as KAMA_GAPS.md says. No bump.
        - **Next:**
-         0. *KYR-15's kyoten half came first* (the owner, 2026-12-28), and its first version is done since 2026-12-29:
-            kyoten's FPS demo is heard, natively and on the page. Step 7 below no longer waits. AUD-60, a near sound's
-            width, was filed from it, and is asked with step 7's parts.
-            *Heard by the owner on headphones, 2026-12-30:* the engine's sounds from left to right, natively ("sounded
-            great"). They then asked, for later, for a view from above with the listener and its sources drawn and
-            dragged: AUD-61, whose place in the order is asked when step 7 is laid out.
-         1. **AUD-30's second part, step 7, the rest of spatial sound** (ROADMAP_DETAIL.md § AUD-30): cones; air
-            absorption, a lowpass by distance on step 5's biquad; Doppler, `playbackRate` and `detune` a-rate, reading
-            the velocities 6e2 set; head-relative sounds; occlusion and transmission as filters the program sets; the
-            inverse and exponential models held at `maxDistance`, and a distance curve; and several listeners. It is
-            laid out first, from the peers at source as step 6 was (RESEARCH.md § 24.10), and what is the owner's to
-            choose is asked as each part comes.
+         0. *The start:* read CI on `9cc960e`, the first run to hold this session's work, since each push cancelled the one
+            before it and GitHub gave them no runner; and record its Linux job's instruction counts, the loop's and sfx's
+            (`node tools/loop-cost.mjs instructions record`), which 7a raised by about 0.2 % in a container here.
+         1. *The owner's ear on the bench,* on headphones: a sound dragged past the head, close; the footsteps with the
+            narrowing off and on; and `nearSpread` and `heightSpread` moved. 7a's defaults, 2 and 1, stay or move by it,
+            before more is built on them.
+         2. **AUD-30's step 7, from 7d on** (ROADMAP_DETAIL.md § AUD-30, step 7): cones; then one filter a voice, air
+            absorption and occlusion; Doppler; head-relative sounds and several listeners; and sfx's uses. Each adds its
+            control to the bench, and asks the owner what is theirs to choose as it comes. A voice has one parameter place
+            spare: 7d needs three, so it measures the pool again first (decision 134).
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

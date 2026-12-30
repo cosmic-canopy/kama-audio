@@ -8994,6 +8994,29 @@ Those questions stay in kyoten's `audio.md`.
        - *each is held by what it does:* the scene rendered without one use must first differ from the scene at the cue
          that use is first heard at, on the side it is for, so a golden recorded again is not all that says it works.
 
+134. **Decided on 2026-12-30: a mixer's placed sound narrows as it nears the listener and as it rises or falls from the
+     ears, by default, and a listening bench is built right after it** (AUD-30's step 7, AUD-60 and AUD-61; decisions 3,
+     28, 105, 106, 118 and 119; RESEARCH.md § 24.12). Two questions, asked once step 7 was laid out from the peers. The
+     owner took both recommendations.
+     - **The problem.** Equal power pans by the azimuth alone, so a footstep 1.6 m below the listener and 20 cm to the
+       right is heard in the right ear alone, as one across a street is. A game's own footsteps, a voice at one's
+       shoulder and anything overhead are heard so, and a sound passing close by flips from one ear to the other in a
+       frame.
+     - **The rule:** a pan is narrowed toward the middle by two things, each a sound's setting:
+       - *nearness,* from none at twice the sound's `refDistance` to the middle at the listener, FMOD Studio's default;
+       - *height,* by the square of the sine of the sound's elevation, Wwise's runtime's default, so one straight above or
+         below is in the middle whatever its distance.
+
+       Both are on by default for a mixer's placed sounds, and a sound sets or turns off either. The level by distance is
+       unchanged. AUD-60 was filed for nearness alone, which leaves that footstep 16 dB to the right.
+     - **`PannerNode` stays Web Audio's exactly** (decision 3): the rules are a voice node's, off unless its options ask,
+       so its render is still held to the bit to the three nodes it stands for.
+     - **Turned down:** both rules off until a sound asks, Unreal's way, where every game meets the hard-panned footstep
+       first; and nearness alone.
+     - **The bench comes next,** a small first form: a page with the listener seen from above, a few sources dragged as they
+       sound, and these two settings. Each later part of step 7 adds its own, so a default taken from a peer or a formula
+       is heard before goldens are built on it. Turned down: at the step's end, and later than it.
+
 ## Where the truth is
 
 - **This repository's documents, each to one purpose:**

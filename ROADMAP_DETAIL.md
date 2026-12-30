@@ -378,13 +378,30 @@ kyoten's fps example (KYR-65).
        its reason. FEATURES: those four rows and Meters built, with sfx's budget. *Built 2026-12-28, and step 6 with it
        (SPEC.md § `examples/sfx`): five of the owner's choosing, six by the harness's count, which renders the scene
        without each and holds what it does.*
-  7. **The rest of spatial sound:** cones; air absorption, a low-pass by distance on step 5's biquad; Doppler, with
-     `playbackRate` and `detune` a-rate; head-relative sounds (the 2D-to-3D blend is step 2's, decision 118);
-     occlusion and transmission as filters the program sets; the inverse and exponential models held at
-     `maxDistance`, and a curve; several listeners, each sound heard by the nearest. FEATURES: Cones, Air absorption,
-     Doppler, Head-relative sounds, Occlusion and transmission, Distance attenuation, Listener.
-     Asked with its layout: a near sound's width (AUD-60), and when the listening bench is built (AUD-61), which would
-     let each of these be heard as it is changed.
+  7. **The rest of spatial sound.** FEATURES: Spread and size, Distance attenuation, Cones, Air absorption, Occlusion and
+     transmission, Doppler, Head-relative sounds, Listener. The 2D-to-3D blend is step 2's (decision 118).
+     Laid out on 2026-12-30 (decision 134; RESEARCH.md § 24.12), in eight parts, each test-first and proved by mutation;
+     what is the owner's to choose is asked as each part comes:
+     - **7a. a near sound's width** (AUD-60): a voice's pan narrowed toward the middle by its nearness, from twice its
+       `refDistance`, and by its height, by the sine of its elevation squared, both on by default for a mixer's placed
+       sounds, `PannerNode` unchanged. FEATURES: Spread and size, its first rungs.
+     - **7b. the listening bench** (AUD-61): `examples/bench`, a page with the listener from above and a few sources dragged
+       as they sound, 7a's settings beside them and what each does read back, held by scripted drags on fake outputs. Each
+       part after it adds its own setting.
+     - **7c. the distance models held at `maxDistance`,** the inverse and the exponential ones, for a voice, Web Audio's
+       ignoring it; and a curve by distance, which 6e1's built-in distance gives a sound's level already, held by a case
+       and a record. FEATURES: Distance attenuation.
+     - **7d. cones:** Web Audio's three on `PannerNode` and on a voice, an emitter's facing, and FMOD's cone angle and
+       orientations as built-in parameters (decision 133). FEATURES: Cones.
+     - **7e. a voice's filter:** one low-pass a voice carries, its cutoff the lower of what air absorption asks by distance
+       and what the program sets for an occluded sound, with occlusion's level. Asked: whether air absorption is on by
+       default. FEATURES: Air absorption, Occlusion and transmission.
+     - **7f. Doppler,** `playbackRate` and `detune` a-rate for it, from the velocities 6e2 set, a virtual voice's clock at
+       the pitch it would have. Asked: its default strength. FEATURES: Doppler.
+     - **7g. head-relative sounds, and several listeners.** Asked: a sound heard by the nearest listener alone, or FMOD
+       Studio's gain of the nearest and pan of all in range. FEATURES: Head-relative sounds, Listener.
+     - **7h. sfx's uses, asked,** as 6f's were: its golden recorded again and its records raised, each with its reason.
+       Every row above built then.
   8. **Codecs and resampling:** Vorbis and Opus in Ogg (AUD-21); the voices' resampling ladder, cubic and band-limited
      (AUD-23), each sound's default rung asked first; a whole buffer's conversion (AUD-24); and whether a buffer holds
      16-bit samples, asked once the fps's samples' memory is measured. FEATURES: Vorbis, Opus in Ogg, Playback rate and

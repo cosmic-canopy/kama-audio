@@ -3967,3 +3967,62 @@ From the pages § 24.10 read, `.scratch/aud30-mix/peers/` and, for Wwise's enume
 - **A value reached over time:** FMOD's seek modulator, a rate in parts of the parameter's range a second up to 25, or
   instant, one rate or one up and one down, its default not given, and skipped where a call asks (`ignoreseekspeed`);
   Wwise's `SetRTPCValue` takes a duration and a shape for one change.
+
+### 24.12 The rest of spatial sound, as the peers have it (2026-12-30; AUD-30's second part, step 7, decision 134)
+
+From the pages and sources §§ 24.9 and 24.10 saved: `.scratch/aud30-step5e/peers/` and `.scratch/aud30-mix/peers/`,
+miniaudio's `third_party/miniaudio/miniaudio.h`, and Godot's `audio_stream_player_3d.cpp` at `1d0a6fe`. Unread: how
+FMOD's panner turns a sound size into an extent, Wwise's page of its spread curve and what its default is, and Unreal's
+own blend inside its non-spatialized radius, whose page says "interpolated".
+
+- **A near sound's width.**
+  - **FMOD Studio's spatializer narrows by default.** Its envelopment is *Auto*, which "sets min extent to 0 degrees and
+    sets sound size to twice the spatializer's min distance property, and is usually sufficient to prevent event
+    instances from suddenly 'flipping' from one side of the listener to the other when they pass the listener at close
+    range"; *User* takes a sound size and a least extent, and *Off* neither. Core's pan DSP has the same three.
+  - **Wwise's runtime widens a sound by its height by default:** `AkBehavioralPositioningData::enableHeightSpread`, true
+    at its make, gives a sound placed onto speakers in a plane "a minimum spread value based on their elevation angle,
+    equal to sin(elevation)\*\*2" (`AkCommonDefs.h` 263 and 273). A sound's spread, 0 to 1, is a value of its own beside
+    it.
+  - **Unreal** has a non-spatialized radius, set for each attenuation: within it a sound goes from placed to unplaced,
+    "ending with a 100% bleed at the sound's origin", for "preventing sudden, and jarring jumps in the spatial position of
+    a sound when close to the source", with a start, an end and a way to map it to the speakers.
+  - **Unity**'s spread is an angle, 0 by default, or a curve by distance, for a stereo or multichannel sound's channels.
+  - **Godot** and **miniaudio** have neither. Godot's stereo pan is of the direction on the listener's plane, its height
+    left out, as Web Audio's azimuth is; miniaudio's is each speaker's dot product with the direction in space, so a
+    sound below is near the middle by that alone, and one at the listener's side is not.
+  - **What each rule does to a footstep,** worked with this package's pan law and a pan narrowed in proportion
+    (right less left, each 1.6 m below the ears):
+
+    | | no rule | nearness, twice a reference distance of 1 | height | both |
+    |---|---|---|---|---|
+    | the listener's own foot, 0.2 m aside | the right alone | 16.3 dB | 0.2 dB | 0.2 dB |
+    | another's, 1 m to the right | the right alone | 27.0 dB | 4.0 dB | 3.7 dB |
+    | another's, 2 m to the right | the right alone | the right alone | 10.0 dB | 10.0 dB |
+    | a voice at the ears' height, 0.5 m to the right | the right alone | 3.5 dB | the right alone | 3.5 dB |
+
+    Nearness alone, as AUD-60 was filed, does not answer the footstep it was filed for: the foot is 1.6 m away.
+- **The distance models past `maxDistance`.** FMOD's inverse "stops attenuating" there, and its inverse tapered falls to
+  silence at it; miniaudio clamps every model's distance to its two bounds (`ma_attenuation_inverse` and its two others);
+  Unity's logarithmic one ignores it; Godot multiplies by `1 − d / max_distance`. A curve: FMOD Core's points or callback,
+  Unity's drawn over the distance, Wwise's and Unreal's, each by a designer.
+- **Cones.** FMOD's inside and outside angles and an outside volume, 360°, 360° and 1, linear between the angles; miniaudio's
+  the same three, linear in the angle's cosine, for a sound and for the listener; Godot's one angle, 45°, past which its
+  filter takes 12 dB more, off by default. Unreal has a cone only as a shape its distance is measured from. Web Audio's
+  `coneInnerAngle`, `coneOuterAngle` and `coneOuterGain` are 360, 360 and 0, linear in the angle.
+- **Air absorption.** Godot's is on by default: a high shelf at 5 kHz, as deep as −24 dB as the distance's gain falls.
+  Unreal's is off by default: a low-pass and a high-pass, each between two cutoffs over two distances, on a log scale
+  where asked. FMOD Core's distance filter, a band-pass, is off unless the system is made with it. Unity's is a low-pass
+  component's curve by distance.
+- **Occlusion.** Unreal's is a trace the engine makes, then a low-pass cutoff, a volume and a time to move between; FMOD's
+  Core takes a direct and a reverb factor from 0 to 1, from the program or its own geometry; Unity and Godot have none.
+- **Doppler.** By OpenAL's formula in miniaudio, `(c − k·v_l) / (c − k·v_s)`, `c` 343.3 and `k` 1 by default. FMOD Core's
+  level is 0 to 5 and 1 by default; Unity's level is a source's, 0 none. Godot's tracking is off by default, its speed of
+  sound 343, its ratio held within 1/8 and 8. Unreal's is a node of a sound cue. FMOD Core does none with more than one
+  listener, and Studio takes the closest's.
+- **Several listeners.** miniaudio's sound is heard by the closest, or by one it is pinned to. FMOD Studio's gain is the
+  closest's and its pan every listener's in range, each weighed by how near it is, with a weight a listener and a mask an
+  event; its automatic parameters are the closest's. Godot takes, speaker by speaker, the loudest of its listeners'.
+  Unity has one.
+- **Head-relative.** FMOD's `FMOD_3D_HEADRELATIVE` and miniaudio's `ma_positioning_relative`: a sound's position is measured
+  from the listener, turning with it.

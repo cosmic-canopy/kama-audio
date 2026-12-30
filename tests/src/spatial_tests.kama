@@ -20,7 +20,7 @@ import { Tally, takes, timeOf, rendered, golden, idAt, refusedIn, downMixedIn, f
          std::math::acos, std::math::sqrt, std::math::pow };
 
 export { spatialTests, heldOf, sampleIn, holdsNear, waveOf, waveAt, rampThrough, rampedAt, Vec, azimuthOf, panFrame,
-         distanceGainOf };
+         distanceGainOf, modelNumber };
 
 // ---- the reference, from the spec's formulas in float64 ---------------------------------------------------------------
 
@@ -370,11 +370,13 @@ unsafe fn string gainAhead(DistanceModelType model, float64 near, float64 most, 
                      what: "model ${n}, ref ${near}, max ${most}, rolloff ${rolloff}, at ${d}");
 }
 
-// Each model's gain by the spec's formula, at distances under, inside and past its range.
+// Each model's gain by the spec's formula, at distances under, inside and past its range, "inverse" and "exponential" going
+// on down past their maxDistance.
 unsafe fn string distanceModels() {
     string why = gainAhead(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 4);
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 0.5); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 2, most: 10000, rolloff: 0.5, d: 6); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 1, most: 5, rolloff: 1, d: 20); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 0, most: 10000, rolloff: 1, d: 3); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Inverse, near: 0, most: 10000, rolloff: 1, d: 0); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 1, d: 4); }
@@ -386,6 +388,7 @@ unsafe fn string distanceModels() {
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Linear, near: 10, most: 2, rolloff: 1, d: 4); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 8); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 1); }
+    if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 2, most: 8, rolloff: 1.5, d: 30); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 3); }
     if (why.isEmpty()) { why = gainAhead(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 0); }
     return why;
@@ -427,6 +430,7 @@ unsafe fn string publicGains() {
     string why = publicGain(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 4);
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 0.5); }
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Inverse, near: 2, most: 10000, rolloff: 0.5, d: 6); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Inverse, near: 1, most: 5, rolloff: 1, d: 20); }
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Inverse, near: 0, most: 10000, rolloff: 1, d: 3); }
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 1, d: 4); }
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 2, d: 4); }
@@ -436,6 +440,7 @@ unsafe fn string publicGains() {
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Linear, near: 10, most: 2, rolloff: 1, d: 4); }
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 8); }
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Exponential, near: 2, most: 10000, rolloff: 1.5, d: 1); }
+    if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Exponential, near: 2, most: 8, rolloff: 1.5, d: 30); }
     if (why.isEmpty()) { why = publicGain(model: DistanceModelType::Exponential, near: 0, most: 10000, rolloff: 1, d: 3); }
     return why;
 }

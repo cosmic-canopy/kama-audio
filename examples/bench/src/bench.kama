@@ -22,7 +22,7 @@ import {
     BenchSounds,
 };
 
-export { Bench, Act, Reading, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, NEAR, HEIGHT, REF, ROLLOFF,
+export { Bench, Act, Reading, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, NEAR, HEIGHT, REF, ROLLOFF, MOST,
          sourceName, mixerOptions };
 
 comptime isize SOURCES = 4;
@@ -40,7 +40,12 @@ comptime isize NEAR = 0;
 comptime isize HEIGHT = 1;
 comptime isize REF = 2;
 comptime isize ROLLOFF = 3;
-comptime isize SETTINGS = 4;
+comptime isize MOST = 4;
+comptime isize SETTINGS = 5;
+
+// Its sounds' maxDistance at first, in metres: farther off than its page holds a source, so nothing is held by it until a
+// hand brings it in, as by the package's own 10,000.
+comptime float64 FARTHEST = 10;
 
 type value Act {
     public int32 kind = MOVE;
@@ -149,7 +154,7 @@ type resource Bench<C: BaseAudioContext> {
     DynamicArray<Emitter> emitters;    // where each is
     DynamicArray<Source> sources;
     GameParameter lower;          // what lowers the hum overhead, never moved
-    InlineArray<float64>#(4) set;     // each setting as set, whether the narrowing is on or off
+    InlineArray<float64>#(5) set;     // each setting as set, whether the narrowing is on or off
     bool narrows = true;
     float64 volume = 1;
 
@@ -161,7 +166,7 @@ type resource Bench<C: BaseAudioContext> {
         this.sources = give sources;
         this.lower = give lower;
         SoundOptions given = SoundOptions.make();
-        this.set = [given.nearSpread, given.heightSpread, given.refDistance, given.rolloffFactor];
+        this.set = [given.nearSpread, given.heightSpread, given.refDistance, given.rolloffFactor, FARTHEST];
     }
 
     // The four sources over `mixer`, each off where it starts; or the first refusal.
@@ -180,6 +185,7 @@ type resource Bench<C: BaseAudioContext> {
         while (i < SOURCES) {
             SoundOptions so = SoundOptions.make();
             so.placed = true;
+            so.maxDistance = FARTHEST;
             so.fade = 0.05;
             if (every[i] == 0) { so.loop = true; so.gain = 0.5; }
             DynamicArray<Variation> list = noises.variations(first: first[i], count: count[i]);
@@ -268,7 +274,8 @@ type resource Bench<C: BaseAudioContext> {
             if (index == NEAR) { r = this.sounds[i].setNearSpread(nearSpread: this.narrows ? value : 0); }
             else if (index == HEIGHT) { r = this.sounds[i].setHeightSpread(heightSpread: this.narrows ? value : 0); }
             else if (index == REF) { r = this.sounds[i].setRefDistance(refDistance: value); }
-            else { r = this.sounds[i].setRolloffFactor(rolloffFactor: value); }
+            else if (index == ROLLOFF) { r = this.sounds[i].setRolloffFactor(rolloffFactor: value); }
+            else { r = this.sounds[i].setMaxDistance(maxDistance: value); }
             match (r) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
             i = i + 1;
         }

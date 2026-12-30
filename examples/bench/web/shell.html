@@ -74,6 +74,8 @@
         <input type="range" id="set2" min="0.1" max="10" step="0.1"><output for="set2"></output></div>
       <div class="row"><label for="set3">How fast it fades<small>rolloffFactor</small></label>
         <input type="range" id="set3" min="0" max="4" step="0.1"><output for="set3"></output></div>
+      <div class="row"><label for="set4">No quieter past<small>maxDistance, in m: the dotted ring</small></label>
+        <input type="range" id="set4" min="0.1" max="10" step="0.1"><output for="set4"></output></div>
     </section>
   </aside>
 </main>
@@ -81,7 +83,7 @@
   (function () {
     // The acts' kinds and the state's order, src/bench.kama's and src/page.kama's.
     const MOVE = 0, RAISE = 1, SOUND = 2, SET = 3, NARROW = 4, VOLUME = 5;
-    const SETTINGS = 4, HEAD = 2 + SETTINGS, EACH = 9;
+    const SETTINGS = 5, HEAD = 2 + SETTINGS, EACH = 9;
     const PER_METRE = 80, MID = 320, HIT = 22;
     const TINTS = ['#e69f00', '#56b4e9', '#ff7f6b', '#3fc79a'];
     const SILENT = -999;
@@ -249,6 +251,7 @@
       for (const r of [1, 2, 3]) { ring(r, '#353b44', []); g.fillText(`${r} m`, MID, MID + r * PER_METRE + 14); }
       const reach = state[2] * state[4];
       if (state[0] !== 0 && reach > 0) ring(reach, '#8ab4f8', [5, 5]);
+      ring(state[6], '#8b929c', [1, 5]);
       g.fillText('ahead', MID, 16);
       // Where each is heard: its angle by the pan's own law, from its level in each ear.
       for (let i = 0; i < rows.length; i++) {

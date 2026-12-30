@@ -15,7 +15,7 @@
 //   AUD-18); then the make's own, as every node's, and `TooManyParameters` when the pool has too few free. The checks,
 //   the make's assigns and the attributes are `audio::graph`'s placing, which a voice shares (decision 119).
 // - **Its distance's gain is a function too,** `distanceGain`, so a program can weigh a sound by how it will be heard
-//   before a panner renders it. The cones come with their row.
+//   before a panner renders it; a voice's is `heldDistanceGain`, held at its `maxDistance`. The cones come with their row.
 
 import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
          audio::graph::distanceGain as modelGain, audio::graph::placeRefusal, audio::graph::placeAssigns,
@@ -37,8 +37,8 @@ type enum DistanceModelType { Linear, Inverse, Exponential; }
 // The gain a panner's distance model gives at `distance` from the listener (Web Audio's § Distance Effects), with its
 // `refDistance`, `maxDistance` and `rolloffFactor`, "linear"'s rolloffFactor clamped to [0, 1]: what the render
 // multiplies by, worked here in float64 from the values given, where the render rounds the panner's to float32. For a
-// program that weighs a sound by how it will be heard before a panner renders it, as the upper tier's steal does. Any
-// value is taken, as the formula's: the panner's setters refuse a setting out of range.
+// program that weighs a sound by how it will be heard before a panner renders it. Any value is taken, as the formula's: the
+// panner's setters refuse a setting out of range.
 fn float64 distanceGain(DistanceModelType model, float64 distance, float64 refDistance, float64 maxDistance,
                         float64 rolloffFactor) {
     return modelGain(model: modelValue(model: model), distance: distance, near: refDistance, most: maxDistance,

@@ -88,7 +88,7 @@
 import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
          audio::MeterOptions,
-         audio::AudioListener, audio::distanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Vantage,
+         audio::AudioListener, audio::heldDistanceGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Vantage,
          audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::GLIDE, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Curve, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
          audio::mix::DrivenParams,
@@ -1020,11 +1020,11 @@ fn float64 distanceOf(float32 x, float32 y, float32 z, float32 lx, float32 ly, f
     return sqrt(x: dx * dx + dy * dy + dz * dz);
 }
 
-// A level `heard` placed `distance` from the listener, as `sound`'s panner hears it: times the gain its distance
-// settings give there (`distanceGain`), worked in float64.
+// A level `heard` placed `distance` from the listener, as `sound`'s voice is heard there: times the gain its distance
+// settings give (`heldDistanceGain`), worked in float64.
 fn float32 heardAtDistance(const ref Sound sound, float32 heard, float64 distance) {
-    float64 g = distanceGain(model: sound.distanceModel(), distance: distance, refDistance: sound.refDistance(),
-                             maxDistance: sound.maxDistance(), rolloffFactor: sound.rolloffFactor());
+    float64 g = heldDistanceGain(model: sound.distanceModel(), distance: distance, refDistance: sound.refDistance(),
+                                 maxDistance: sound.maxDistance(), rolloffFactor: sound.rolloffFactor());
     return cast<float32>(cast<float64>(heard) * g);
 }
 

@@ -1312,7 +1312,8 @@ type resource Engine {
     }
 
     // What the source `ps` places is panned by besides where it is (`PanRules`), its attributes' values at the quantum's
-    // first frame, which hold through it, since they change only by an `Assign` (decision 106); a panner has no spreads.
+    // first frame, which hold through it, since they change only by an `Assign` (decision 106); a panner has no spreads
+    // and is not held at its `maxDistance`.
     @noheap fn PanRules rulesOf(ref InlineArray<int64>#(22) ps) {
         PanRules by = PanRules.make();
         by.model = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(DISTANCE_MODEL)], frame: this.clock);
@@ -1321,6 +1322,7 @@ type resource Engine {
         by.rolloff = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(ROLLOFF_FACTOR)], frame: this.clock);
         int64 spread = ps[PLACED + cast<isize>(NEAR_SPREAD)];
         if (spread < 0) { return by; }
+        by.holds = true;
         by.nearSpread = this.automation.valueAt(parameter: spread, frame: this.clock);
         by.heightSpread = this.automation.valueAt(parameter: ps[PLACED + cast<isize>(HEIGHT_SPREAD)], frame: this.clock);
         return by;

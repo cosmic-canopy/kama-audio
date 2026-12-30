@@ -31,7 +31,7 @@ import { Tally, named, takes, refuses, countedIn, filledOf, readyIn, playRefused
          audio::sound::SoundOptions, audio::sound::StealRule, audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter,
          audio::sound::EmitterOptions, std::collections::DynamicArray };
 
-export { emitterTests };
+export { emitterTests, stereoOf, placedMixer, placedOptions, soundIn, voiceOf, sameAs, weighedAt };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 

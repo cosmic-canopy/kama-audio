@@ -16,7 +16,7 @@ import { Tally, takes, refuses, named, timeOf, filledOf, readyIn, flushSends, sa
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice,
          std::collections::DynamicArray, std::collections::ConstView, std::math::sqrt, std::math::log10, std::random::Rng };
 
-export { nearTests };
+export { nearTests, voiceIn, placedWhole, spaceOf };
 
 // ---- the reference ------------------------------------------------------------------------------------------------------
 

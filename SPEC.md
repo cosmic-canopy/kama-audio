@@ -2335,10 +2335,10 @@ Web Audio's § Spatialization/Panning, in `audio::graph`'s `spatial.kama` and th
   0. `rolloffFactor` is clamped to its model's nominal range, [0, 1] for "linear", in every case, as the spec says and
   Gecko does (Chromium leaves it unclamped where the two distances are equal).
 - **`distanceGain(model:, distance:, refDistance:, maxDistance:, rolloffFactor:)` answers that gain,** a `float64` worked
-  from the values given, for a program that weighs a sound by how it will be heard before a panner renders it, as the
-  upper tier's steal does (§ Limits and stealing). It takes any value, as the formula's, a panner's setters refusing
-  a setting out of range; the render computes with the panner's settings rounded to float32. No browser has it: Web
-  Audio computes the gain inside the panner alone.
+  from the values given, for a program that weighs a sound by how it will be heard before a panner renders it. It takes
+  any value, as the formula's, a panner's setters refusing a setting out of range; the render computes with the panner's
+  settings rounded to float32. No browser has it: Web Audio computes the gain inside the panner alone. A voice's is
+  `heldDistanceGain` (§ A voice in one node, Held at its `maxDistance`).
 - **Every parameter is a-rate:** the pan is computed once for a quantum in which none of the twelve that place the
   source and the listener moves, as Chromium computes once while none has sample-accurate values, and at every frame
   otherwise. The attributes, which only a setter changes, hold through a quantum. Each sample is computed in float64
@@ -2401,9 +2401,10 @@ panner's render):
 - in nodes of one channel, the stereo output carried down-mixed and counted once a quantum;
 - a gain made in a freed panner's slot takes all four channels of a quad source, the panner's bound gone;
 - each model's gain within, under and past its range, at a `refDistance` of 0, at the listener with it, at equal
-  distances with `rolloffFactor` 0.25 and 3, and with `refDistance` above `maxDistance`;
+  distances with `rolloffFactor` 0.25 and 3, and with `refDistance` above `maxDistance`; and by "inverse" and by
+  "exponential" going on down past a `maxDistance` of 5 and of 8;
 - a setter's attribute is the render's from the quantum it lands in;
-- `distanceGain`, at 13 of those places, within 10^−12 of the reference and what a panner there renders, written red
+- `distanceGain`, at 15 of those places, within 10^−12 of the reference and what a panner there renders, written red
   first against a stub answering 1 (§ Proved by mutation, The distance in a steal);
 - the listener moved, turned to face +x, upside down, facing (1, 0, −2) with the source exactly on its right, where
   the dot product rounds past 1, and facing −z with its up leaning forward, (0, 1, 1), made square to it;
@@ -3026,6 +3027,8 @@ three nodes stay, for a program that builds its own graph.
   `setHeightSpread(heightSpread:)`. They are attributes, as the panner's five are: set by a command and never automated,
   each getter answering the exact value set. `nearSpread` is finite and at least 0, `heightSpread` from 0 to 1, and any
   other is `Range`, changing nothing.
+- **Past its `maxDistance()` it is no quieter,** by any distance model, where a panner is by "linear" alone (decision
+  134; Held at its `maxDistance`, below).
 - **`spatialBlend()` blends it from unpanned to placed** (decision 118), as Unity's `spatialBlend` and FMOD's 3D level
   do. It is a-rate, 0 by default, with a `minValue()` of 0 and a `maxValue()` of 1. A value outside them is taken, as
   Web Audio takes any value, and the render clamps the value it uses.
@@ -3106,6 +3109,24 @@ none, 0, which is the middle:
   worked with its bearing, once a quantum at rest: `examples/sfx`'s scene 60,965,164 instructions a second of audio,
   where it was 60,826,832, counted in a container on aarch64 Linux on the pin.
 
+### Held at its `maxDistance`
+
+**Past its `maxDistance` a voice keeps the level it has there,** by every distance model (AUD-30's step 7c, decision 134;
+RESEARCH.md § 24.12). Web Audio's "linear" stops there, and its "inverse" and "exponential" ignore the attribute and go on
+down for ever, so a sound meant to be heard across a level has no setting that says so. A voice's distance is taken as its
+`maxDistance` past it, for those two, as FMOD's inverse rolloff and miniaudio's three models do.
+- **`PannerNode` is Web Audio's,** and goes on down.
+- **"linear" is its formula's,** which holds at the farther of its two distances, so a `maxDistance` nearer than its
+  `refDistance` means what it does to a panner. For the other two such a one holds the voice at its full level.
+- **`heldDistanceGain(model:, distance:, refDistance:, maxDistance:, rolloffFactor:)` answers the gain a voice has,** a
+  `float64`, as `distanceGain` answers a panner's. A mixer weighs a placed voice by it, in a steal, in the order of a
+  frame's starts and in going virtual (§ Limits and stealing).
+- **At the default `maxDistance` of 10,000 nothing nearer changes.**
+- **A curve by distance takes the models' place** with a `rolloffFactor` of 0, which leaves every model at 1 for a
+  `refDistance` above 0: a gain curve by a `Distance` parameter is then the sound's whole level by distance
+  (§ Game parameters), any points, in code and in its record, as Unity's custom rolloff, Unreal's custom attenuation
+  and Wwise's curves are.
+
 ### Tested
 
 `tests/src/voice_node_tests.kama`, the `voice-node` and `spatial-blend` cases, nine of them, each scene drawn at
@@ -3115,7 +3136,8 @@ settings, the listener moved, and its start, offset, duration, stop, fade, pause
 Web Audio's defaults. The six render cases were seen red against a voice rendered as a bare buffer source; the three
 of its make and calls, green on their first run, and the sharpenings the mutations asked for were proved by mutation
 (§ Proved by mutation, A voice in one node):
-- `voice-node`: at a blend of 1, on 60 seeds, a voice holds a buffer source into a gain into a panner to the bit,
+- `voice-node`: at a blend of 1, on 60 seeds, none past the `maxDistance` that would hold it, a voice holds a buffer
+  source into a gain into a panner to the bit,
   every channel and every frame, its calls' answers, its end, its playhead, its start and its context's counts the
   chain's; 56 of the 60 sound, and fewer than 45 fails the case;
 - `voice-node`: at a blend of 0, on the same seeds, a buffer source into a gain, the same way;
@@ -3154,6 +3176,21 @@ refusals, were proved by mutation (§ Proved by mutation, How near and height na
   defaults within 1 dB in each ear; with both off, in the right ear alone; by nearness alone 16.3 dB to the right; and by
   the defaults again as at first, so a voice node keeps nothing of the plays between;
 - a sound's spreads out of range are `Range` at its make.
+
+`tests/src/held_tests.kama`, five of the `distance` cases. Four were seen red against a `heldDistanceGain` that held
+nothing; the curve's, green on its first run, is proved by mutation (§ Proved by mutation, A voice held at its
+`maxDistance`):
+- a voice 14 ways, each model within its `maxDistance`, at it and past it, at the default, with its two distances the wrong
+  way round and with a `refDistance` of 0, is heard at the gain written out for each, within 10^−6;
+- one going from 2 off to 10 in a quantum, its `maxDistance` 5, holds from the frame it crosses it, every frame as due;
+- `heldDistanceGain` answers the same 14, within 10^−12;
+- a placed voice at 7 m, its sound's `maxDistance` 4, is weighed at a quarter, between plays 1 % either side of it, and an
+  exponential one the same way;
+- a sound with a `rolloffFactor` of 0 and a gain curve of three points by its distance is heard at eight distances at its
+  curve's level alone, and to the bit the same from its record.
+
+That a panner is not held is the `distance` cases' above, each with a place past its `maxDistance` by "inverse" and by
+"exponential".
 
 ## The upper tier: `audio::sound`
 
@@ -6740,8 +6777,9 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   map of 80 pixels a metre, each dragged as it sounds; for each its switch, its height from the ears, its distance,
   elevation and bearing, and its level in each ear; a line from the head to where each is heard; a switch that turns the
   narrowing near and above or below off and on, for hearing the two against each other; `nearSpread`, drawn as a ring,
-  `heightSpread`, `refDistance` and `rolloffFactor`, set on every source's sound at once; and the volume. Each later
-  part of step 7 adds its own.
+  `heightSpread`, `refDistance`, `rolloffFactor` and `maxDistance`, a ring too, set on every source's sound at once; and
+  the volume. Each later part of step 7 adds its own. Its `maxDistance` is 10 m at first, where a sound's is 10,000: past
+  the map's edge, so it holds nothing until a hand brings it in.
 - **Its sources** (`src/bench.kama`) are placed sounds, each with its own emitter, and its own bus with a meter: footsteps
   0.2 m to the right of the listener and 1.6 below, one every 0.5 s; a hum, a loop, 2 m to the left; shots, one a second,
   ahead on the right; and the hum again 3 m overhead, lowered six semitones by a pitch curve. Each is off until its
@@ -6754,12 +6792,15 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
 - **An `Act` is what a hand does,** four numbers: a source moved, raised, or turned on or off; a setting set; the
   narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
   takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
-- **It is held by a script of 16 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how much
-  louder it is in the right ear, within 0.15 dB of a number worked from the pan's law apart from the package, or in one ear
-  alone, or silent. The footstep is 0.17 dB to the right, in the right ear alone with the narrowing off, and 0.17 again
-  with it on; the overhead hum 0.52, and silent once off. The hum dragged from the left past the listener to 0.5 m on the
-  right is 3.50, raised 0.5 m 2.44, and dragged 0.5 m ahead at that height 1.99; then with a `heightSpread` of 0 3.01, with
-  a `refDistance` of 0.5 6.42, and with a `nearSpread` of 0 7.66; and with the volume at 0 it is silent.
+- **It is held by a script of 18 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how
+  much louder it is in the right ear, within 0.15 dB of a number worked from the pan's law apart from the package, or in
+  one ear alone, or silent. The footstep is 0.17 dB to the right, in the right ear alone with the narrowing off, and
+  0.17 again with it on; the overhead hum 0.52, and silent once off. The hum dragged from the left past the listener to
+  0.5 m on the right is 3.50, and 7.96 dB louder than 2.5 m off, raised 0.5 m 2.44, and dragged 0.5 m ahead at that
+  height 1.99; then with a `heightSpread` of 0 3.01, with a `refDistance` of 0.5 6.42, and with a `nearSpread` of 0
+  7.66. Two settings leave it where it is and are heard in its level alone, its mean power over its loop within 0.4 dB,
+  since a page reads it at its own refreshes: 0.87 m off, a `maxDistance` of 0.6 makes it 3.19 dB louder than it was,
+  and a `rolloffFactor` of 0 1.58 more. With the volume at 0 it is silent.
   - `bench offline` hands them to the bench over an offline context, with no page, on every leg;
   - `bench check` makes each as a hand does, by the page's own events on its own controls, so each comes back through the
     page, and holds the page's text for each source to the bench's reading each time the page writes it, ten times a
@@ -9874,3 +9915,24 @@ What they changed:
   narrowing or the volume sent as another.
 - **The page's words** (5): the ears crossed, one place said for the distance, above for below, two angles crossed on the
   way, and the text never written.
+
+### A voice held at its `maxDistance` (AUD-30's second part, step 7c, decision 134, 2026-12-30)
+
+Four of the five cases (`tests/src/held_tests.kama`) were red against a stub that held nothing. The fifth, a curve by
+distance alone, was green on its first run, the package having had it since step 6e1, and is proved here.
+
+**26 mutations: 26 caught** (by the cases of `held_tests.kama`, `spatial_tests.kama` and `voice_node_tests.kama`, natively
+in debug).
+
+What they changed:
+- **The hold** (9): none; "linear" held too, which its formula does at its farther distance; "inverse" alone, or
+  "exponential"; at the `refDistance`; nearer than the `maxDistance` in place of past it; not where the two are the wrong way
+  round; a `refDistance` past it; and not at the default.
+- **Who is held** (4): a panner, by its rules or by its order in the engine; no voice; and each as the other.
+- **What a voice is panned by** (4): its two distances swapped, its distance, its rolloff or its model lost.
+- **What `heldDistanceGain` answers** (4), the same four.
+- **What a mixer weighs by** (3): its `maxDistance`, its `refDistance` or its rolloff the default.
+- **A curve alone** (2): a rolloff of 0 left at 1 as its voice is placed, or as its record is read.
+
+**And 4 of the bench's two settings: 4 caught** (`.scratch/bench/mutate.py`): neither set, one set as the other, and a bench
+that begins with a `maxDistance` that holds, which was missed until the drag past the listener held how much louder it is.

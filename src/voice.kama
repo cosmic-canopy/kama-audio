@@ -11,6 +11,8 @@
 // - **Its level is `gain()`,** a gain node's `gain`: a-rate, 1 by default, unbounded.
 // - **Its place is a panner's** (decisions 105 and 106): its position and orientation, six a-rate parameters, and its
 //   five attributes, each with the panner's refusals, written once in `audio::graph`'s placing.
+// - **Past its `maxDistance()` it is no quieter** (decision 134), by any distance model, where Web Audio's "inverse" and
+//   "exponential", a panner's, go on down. `heldDistanceGain` answers the gain it has at a distance.
 // - **Placed, it may narrow toward the middle** (decision 134), past Web Audio's: by `nearSpread()`, its nearness, from
 //   none at that many `refDistance`s from the listener to the middle at it, and by `heightSpread()`, as much of the
 //   square of its elevation's sine, so all of it one straight above or below is in the middle. Both are 0 by default, off,
@@ -24,7 +26,8 @@
 //   the panner at 1 with no spread, every frame and every channel, the same float32 steps in the same order.
 // - **A voice has no input and one output.**
 
-import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
+import { audio::graph::heldGain, audio::graph::modelValue,
+         audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink, audio::graph::ContextKey,
          audio::graph::Looping, audio::graph::VOICE_GAIN, audio::graph::VOICE_BLEND, audio::graph::VOICE_PLACE,
          audio::graph::finite, audio::graph::playbackFinite,
          audio::graph::placeRefusal, audio::graph::placeAssigns, audio::graph::assignPlace, audio::graph::panningModelOf,
@@ -36,7 +39,16 @@ import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink,
          BaseAudioContext, AudioError, AudioParam, AudioBuffer, AudioBufferSourceOptions, PannerOptions, PanningModelType,
          DistanceModelType };
 
-export { VoiceNode, VoiceOptions };
+export { VoiceNode, VoiceOptions, heldDistanceGain };
+
+// The gain a voice's distance model gives at `distance` from the listener, held at its `maxDistance`: past it, the gain
+// there, by every model, where a panner's "inverse" and "exponential" go on down (`distanceGain`). For a program that
+// weighs a sound by how a voice will be heard, as a mixer does; worked, and taking any value, as `distanceGain` is.
+fn float64 heldDistanceGain(DistanceModelType model, float64 distance, float64 refDistance, float64 maxDistance,
+                            float64 rolloffFactor) {
+    return heldGain(model: modelValue(model: model), distance: distance, near: refDistance, most: maxDistance,
+                    rolloff: rolloffFactor);
+}
 
 // Where the voice's panner parameters begin, as a panner's attributes' calls take it.
 comptime int32 PLACE = cast<int32>(VOICE_PLACE);

@@ -15,12 +15,14 @@
 //   distances are equal.
 // - **A voice's pan may be narrowed,** past Web Audio (decision 134): its azimuth, folded in front, times what its two
 //   spreads leave it (`widthOf`), before the law, so its power and its distance's gain are as they were.
+// - **A voice's distance is held at its `maxDistance`,** past Web Audio (decision 134), whose "inverse" and "exponential"
+//   go on down past it (`heldGain`).
 // - **The cones come with their rung:** at their defaults, 360 degrees inside and out, the cone gain is 1, so the
 //   panner's orientation changes nothing yet.
 
 import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::math::pow };
 
-export { Vec3, Pan, PanRules, panOf, stereoPanOf, distanceGain, distanceTo, azimuthOf, elevationOf };
+export { Vec3, Pan, PanRules, panOf, stereoPanOf, distanceGain, heldGain, distanceTo, azimuthOf, elevationOf };
 
 comptime float64 PI = 3.141592653589793;
 
@@ -132,6 +134,13 @@ type value Bearing {
     return pow(x: d / near, y: -rolloff);
 }
 
+// A voice's gain at `distance` (decision 134): `distanceGain`'s, "inverse" and "exponential" held past `most` at what they
+// are there; "linear" holds by its formula, at the farther of its two distances, which `most` need not be.
+@noheap fn float64 heldGain(float64 model, float64 distance, float64 near, float64 most, float64 rolloff) {
+    float64 d = model != 0 && distance > most ? most : distance;
+    return distanceGain(model: model, distance: d, near: near, most: most, rolloff: rolloff);
+}
+
 // One frame's pan (Web Audio's § Equal-power Panning, then § Distance Effects, and its StereoPannerNode's own, the same
 // law): a mono input `x` goes out as `x * left` and `x * right`. A stereo one, panned to the left (`leftSide`, an
 // azimuth or a pan at or below 0), keeps its left and adds its right times `left`, and its right is times `right`; on
@@ -164,12 +173,14 @@ type value Pan {
 }
 
 // What a source is panned by besides where it is, its attributes' values: a panner's distance model and its three
-// (`distanceGain`), and a voice's two spreads (`widthOf`), 0 for a panner.
+// (`distanceGain`), whether it `holds` past the last of them, as a voice does (`heldGain`), and a voice's two spreads
+// (`widthOf`), 0 for a panner.
 type value PanRules {
     public float64 model = 1;
     public float64 near = 1;
     public float64 most = 10000;
     public float64 rolloff = 1;
+    public bool holds = false;
     public float64 nearSpread = 0;
     public float64 heightSpread = 0;
 
@@ -206,7 +217,9 @@ type value PanRules {
         x = azimuth / 90;
     }
     Pan pan = Pan.at(x: x, leftSide: azimuth <= 0);
-    pan.gain = distanceGain(model: by.model, distance: at.distance, near: by.near, most: by.most, rolloff: by.rolloff);
+    pan.gain = by.holds
+        ? heldGain(model: by.model, distance: at.distance, near: by.near, most: by.most, rolloff: by.rolloff)
+        : distanceGain(model: by.model, distance: at.distance, near: by.near, most: by.most, rolloff: by.rolloff);
     return pan;
 }
 

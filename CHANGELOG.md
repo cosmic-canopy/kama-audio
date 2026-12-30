@@ -7,6 +7,14 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A placed sound past its `maxDistance` is no quieter by any distance model (decision 134, 2026-12-30).
+  - **Changed: "inverse" and "exponential" hold there,** for a `VoiceNode` and for a mixer's placed sounds, which are
+    weighed so too. They ignored it, as Web Audio's do. At the default `maxDistance`, 10,000, nothing nearer changes.
+    `PannerNode` is Web Audio's, unchanged.
+  - `heldDistanceGain(model:, distance:, refDistance:, maxDistance:, rolloffFactor:)` answers a voice's gain at a
+    distance, beside `distanceGain`, a panner's.
+  - A curve by distance in a model's place is a gain curve by a `Distance` parameter with a `rolloffFactor` of 0.
+
 - A sound's placing settings may be set as it plays (2026-12-30): `Sound.setDistanceModel`, `setRefDistance`,
   `setMaxDistance`, `setRolloffFactor`, `setNearSpread` and `setHeightSpread`, each `Range` where its make refuses the
   value. Every copy shares what was set, and its voices playing at a place are set to it by the mixer's next update.

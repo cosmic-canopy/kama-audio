@@ -1,0 +1,255 @@
+// distance, a voice's: held at its `maxDistance`, and a curve in a distance model's place (AUD-30's second part, step 7c;
+// AGENTS.audio.md decision 134).
+// - Past its `maxDistance` a voice is no quieter by any model: "inverse" and "exponential" hold there, where a panner's,
+//   Web Audio's, go on down (`spatial_tests.kama`), and "linear" does by its formula.
+// - `heldDistanceGain` answers the gain a voice there has, and a mixer weighs a placed voice by it.
+// - A sound's level by a curve of its distance is that curve alone with a `rolloffFactor` of 0, in code and from its
+//   record.
+// - Each is held to a reference written here from the rule in float64, on the spec's own formulas.
+
+import { Tally, takes, readyIn, timeOf, filledOf, holdsNear, distanceGainOf, modelNumber, voiceIn, placedWhole, spaceOf,
+         stereoOf, placedMixer, placedOptions, soundIn, weighedAt, voiceOf, builtIn, between2, sameAs, Shelf,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::RenderRequest, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::AudioParam,
+         audio::heldDistanceGain,
+         audio::sound::Mixer, audio::sound::Sound, audio::sound::SoundOptions, audio::sound::SoundRecord, audio::sound::Voice,
+         audio::sound::GameParameter, audio::sound::ParameterType, audio::sound::CurvePoint,
+         std::collections::DynamicArray, std::serialization::text::json::deserializeJsonBuffer, std::math::cos, std::math::pow };
+
+export { heldTests };
+
+comptime float64 AHEAD = 0.7853981633974483;   // straight ahead, half way through the pan's quarter turn
+
+// ---- the reference ------------------------------------------------------------------------------------------------------
+
+// The gain `d` off by the rule: the spec's, its distance no more than `most` but for "linear", 0, whose formula holds it
+// at the farther of its two.
+fn float64 heldGainOf(int32 model, float64 d, float64 near, float64 most, float64 rolloff) {
+    float64 at = model != 0 && d > most ? most : d;
+    return distanceGainOf(model: model, d: at, near: near, most: most, rolloff: rolloff);
+}
+
+// A voice's distance settings, how far off it is, and the gain due there, said outright.
+type value Far {
+    public DistanceModelType model = DistanceModelType::Inverse;
+    public float64 near = 1;
+    public float64 most = 10000;
+    public float64 rolloff = 1;
+    public float64 d = 1;
+    public float64 due = 1;
+
+    public ctor of(DistanceModelType model, float64 near, float64 most, float64 rolloff, float64 d, float64 due) {
+        this.model = model;
+        this.near = near;
+        this.most = most;
+        this.rolloff = rolloff;
+        this.d = d;
+        this.due = due;
+    }
+}
+
+// Each model short of its maxDistance, at it and past it, at its default, with its two distances the wrong way round, and
+// with a refDistance of 0.
+fn DynamicArray<Far> fars() {
+    DynamicArray<Far> list = DynamicArray::<Far>.empty();
+    list.add(item: Far.of(model: DistanceModelType::Inverse, near: 1, most: 5, rolloff: 1, d: 4, due: 0.25));
+    list.add(item: Far.of(model: DistanceModelType::Inverse, near: 1, most: 5, rolloff: 1, d: 5, due: 0.2));
+    list.add(item: Far.of(model: DistanceModelType::Inverse, near: 1, most: 5, rolloff: 1, d: 20, due: 0.2));
+    list.add(item: Far.of(model: DistanceModelType::Inverse, near: 2, most: 8, rolloff: 0.5, d: 100, due: 0.4));
+    list.add(item: Far.of(model: DistanceModelType::Inverse, near: 6, most: 2, rolloff: 1, d: 20, due: 1));
+    list.add(item: Far.of(model: DistanceModelType::Inverse, near: 0, most: 5, rolloff: 1, d: 20, due: 0));
+    list.add(item: Far.of(model: DistanceModelType::Inverse, near: 1, most: 10000, rolloff: 1, d: 40000, due: 0.0001));
+    list.add(item: Far.of(model: DistanceModelType::Exponential, near: 2, most: 8, rolloff: 1.5, d: 4, due: 0.3535533905932738));
+    list.add(item: Far.of(model: DistanceModelType::Exponential, near: 2, most: 8, rolloff: 1.5, d: 30, due: 0.125));
+    list.add(item: Far.of(model: DistanceModelType::Exponential, near: 6, most: 2, rolloff: 1, d: 20, due: 1));
+    list.add(item: Far.of(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 1, d: 4, due: 0.6666666666666666));
+    list.add(item: Far.of(model: DistanceModelType::Linear, near: 1, most: 10, rolloff: 0.5, d: 20, due: 0.5));
+    list.add(item: Far.of(model: DistanceModelType::Linear, near: 10, most: 2, rolloff: 1, d: 4, due: 0.75));
+    list.add(item: Far.of(model: DistanceModelType::Linear, near: 10, most: 2, rolloff: 1, d: 20, due: 0));
+    return give list;
+}
+
+// ---- cases --------------------------------------------------------------------------------------------------------------
+
+// The render of a quantum of a voice of a mono 1 straight ahead at `f`, or with `passing` going 8 further off in it; or none.
+unsafe fn Optional<AudioBuffer> heardAhead(Far f, bool passing, ref string why) {
+    Optional<OfflineAudioContext> got = spaceOf(quanta: 1);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { why = "the context was refused"; return Optional::None; } };
+    VoiceOptions o = placedWhole();
+    o.panner.distanceModel = f.model;
+    o.panner.refDistance = f.near;
+    o.panner.maxDistance = f.most;
+    o.panner.rolloffFactor = f.rolloff;
+    o.panner.positionZ = cast<float32>(-f.d);
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Optional<VoiceNode> rv = voiceIn(context: context, options: o, stereo: false, l: 1, r: 0);
+    VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { why = "the voice was refused"; return Optional::None; } };
+    if (passing) {
+        AudioParam z = v.positionZ();
+        why = takes(r: z.setValueAtTime(value: cast<float32>(-f.d), startTime: 0), what: "where it begins");
+        if (why.isEmpty()) { why = takes(r: z.linearRampToValueAtTime(value: cast<float32>(-f.d - 8), endTime: timeOf(frame: 128)), what: "its way past"); }
+        if (!why.isEmpty()) { return Optional::None; }
+    }
+    context.update();
+    Optional<AudioBuffer> b = readyIn(r: r);
+    if (b.isNone()) { why = "the render was not ready"; }
+    return b;
+}
+
+// Each of them is heard at the gain due, which the reference works out too, so it is not held to itself alone.
+unsafe fn string heldEach() {
+    DynamicArray<Far> list = fars();
+    isize k = 0;
+    while (k < list.length()) {
+        Far f = list[k];
+        int32 n = modelNumber(m: f.model);
+        string what = "model ${n}, ref ${f.near}, max ${f.most}, rolloff ${f.rolloff}, at ${f.d}";
+        float64 worked = heldGainOf(model: n, d: f.d, near: f.near, most: f.most, rolloff: f.rolloff);
+        float64 off = worked - f.due;
+        if (off > 1e-12 || off < -1e-12) { return "${what}: the reference said ${worked} where ${f.due} was due"; }
+        string why = "";
+        Optional<AudioBuffer> rb = heardAhead(f: f, passing: false, why: why);
+        if (!why.isEmpty()) { return "${what}: ${why}"; }
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+        why = holdsNear(b: b, channel: 0, frame: 64, want: cos(x: AHEAD) * f.due, what: what);
+        if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: 64, want: cos(x: AHEAD) * f.due, what: what); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// One going from 2 off to 10 in a quantum, its maxDistance 5, falls to a fifth where it crosses it and stays, each frame as
+// due.
+unsafe fn string heldAsItPasses() {
+    string why = "";
+    Far f = Far.of(model: DistanceModelType::Inverse, near: 1, most: 5, rolloff: 1, d: 2, due: 0.5);
+    Optional<AudioBuffer> rb = heardAhead(f: f, passing: true, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    int64 k = 0;
+    while (k < 128) {
+        float64 d = 2.0 + cast<float64>(k) / 16.0;
+        float64 g = heldGainOf(model: 1, d: d, near: 1, most: 5, rolloff: 1);
+        why = holdsNear(b: b, channel: 0, frame: k, want: cos(x: AHEAD) * g, what: "${d} off");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// `heldDistanceGain` answers each one's gain.
+fn string saidEach() {
+    DynamicArray<Far> list = fars();
+    isize k = 0;
+    while (k < list.length()) {
+        Far f = list[k];
+        int32 n = modelNumber(m: f.model);
+        float64 got = heldDistanceGain(model: f.model, distance: f.d, refDistance: f.near, maxDistance: f.most, rolloffFactor: f.rolloff);
+        float64 off = got - f.due;
+        if (off > 1e-12 || off < -1e-12) {
+            return "model ${n}, ref ${f.near}, max ${f.most}, rolloff ${f.rolloff}, at ${f.d}: it was ${got}, not ${f.due}";
+        }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A placed voice past its sound's maxDistance is weighed as it is heard, held there: inverse to 4 m at 7 m, a quarter; and
+// exponential from 2 m to 4 at 8 m, 2^-1.5.
+unsafe fn string weighedHeld() {
+    SoundOptions o = placedOptions();
+    o.maxDistance = 4;
+    string why = weighedAt(options: o, x: 2, y: 3, z: 6, want: 0.25, what: "inverse to 4 m, at 7 m");
+    if (!why.isEmpty()) { return why; }
+    SoundOptions ex = placedOptions();
+    ex.distanceModel = DistanceModelType::Exponential;
+    ex.refDistance = 2;
+    ex.maxDistance = 4;
+    ex.rolloffFactor = 1.5;
+    return weighedAt(options: ex, x: 0, y: 0, z: 8, want: cast<float32>(0.35355339059327373), what: "exponential from 2 m to 4, at 8 m");
+}
+
+// ---- a curve in the model's place ---------------------------------------------------------------------------------------
+
+comptime isize STOPS = 8;
+
+// A placed sound of 0.5, its level by its distance alone, 0 dB to 2 m, -12 at 10 and -40 from 20, played ahead at each of
+// `stops` for a quantum: its render. Read from its record with `data`, and made in code without.
+unsafe fn Optional<AudioBuffer> curved(bool data, const ref InlineArray<float32>#(8) stops, ref string why) {
+    OfflineAudioContextOptions co = stereoOf(length: cast<int64>(STOPS) * 128);
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: co, emitters: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Distance, why: why);
+    GameParameter far = match (give rp) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<Sound> made = Optional::None;
+    if (data) {
+        Shelf shelf = Shelf.make();
+        Optional<AudioBuffer> half = filledOf(frames: 128, value: 0.5);
+        match (give half) { case Some(value: x): shelf.putBuffer(name: "half", buffer: give x); case None: { why = "the buffer was refused"; } };
+        shelf.putParameter(name: "far", parameter: copy far);
+        Result<SoundRecord, Owned<Error>> read = deserializeJsonBuffer::<SoundRecord>(src: "{\"placed\":true,\"rolloffFactor\":0,\"nearSpread\":0,\"heightSpread\":0,\"variations\":[{\"name\":\"half\"}],\"gainCurves\":[{\"parameter\":\"far\",\"points\":[{\"at\":2,\"to\":0},{\"at\":10,\"to\":-12},{\"at\":20,\"to\":-40}]}]}", strict: true);
+        SoundRecord record = match (give read) { case Ok(value: x): give x; case Err(error: e): { why = "the record was not read"; return Optional::None; } };
+        Result<Sound, AudioError> rs = Sound.fromRecord(mixer: m, record: record, assets: shelf);
+        made = match (give rs) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+    } else {
+        SoundOptions o = placedOptions();
+        o.rolloffFactor = 0;
+        Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 128, value: 0.5, options: o);
+        made = match (give rs) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+    }
+    Sound s = match (give made) { case Some(value: x): give x; case None: { why = "the sound was refused"; return Optional::None; } };
+    if (!data) {
+        DynamicArray<CurvePoint> points = between2(at: 2, to: 0, at2: 10, to2: -12);
+        points.add(item: CurvePoint.of(at: 20, to: -40));
+        why = takes(r: s.setGainCurve(parameter: far, points: points.view()), what: "the curve");
+    }
+    if (!why.isEmpty()) { return Optional::None; }
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    isize k = 0;
+    while (k < STOPS) {
+        Voice v = voiceOf(r: m.playAtPosition(sound: s, x: 0, y: 0, z: -stops[k]), why: why, what: "the play at stop ${k}");
+        if (!why.isEmpty()) { return Optional::None; }
+        m.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> b = readyIn(r: r);
+    if (b.isNone()) { why = "the render was not ready"; }
+    return b;
+}
+
+// Each stop is heard at its curve's level and no other: under its first point, at each, between them, and past its last;
+// and to the bit the same from its record.
+unsafe fn string curvedEach() {
+    InlineArray<float32>#(8) stops = [1, 2, 6, 10, 15, 20, 60, 0.25];
+    InlineArray<float64>#(8) decibels = [0, 0, -6, -12, -26, -40, -40, 0];
+    string why = "";
+    Optional<AudioBuffer> rb = curved(data: false, stops: stops, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    isize k = 0;
+    while (k < STOPS) {
+        float64 want = 0.5 * cos(x: AHEAD) * pow(x: 10.0, y: decibels[k] / 20.0);
+        int64 at = cast<int64>(k) * 128 + 64;
+        why = holdsNear(b: b, channel: 0, frame: at, want: want, what: "${stops[k]} m off");
+        if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: at, want: want, what: "${stops[k]} m off"); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    Optional<AudioBuffer> rd = curved(data: true, stops: stops, why: why);
+    if (!why.isEmpty()) { return "from its record: ${why}"; }
+    AudioBuffer d = match (give rd) { case Some(value: x): give x; case None: { return "no render"; } };
+    why = sameAs(got: d, want: b, frames: cast<int64>(STOPS) * 128);
+    return why.isEmpty() ? "" : "from its record: ${why}";
+}
+
+unsafe fn void heldTests(ref Tally t) {
+    t.verdict(name: "distance: a voice past its maxDistance is no quieter, by every model", why: heldEach());
+    t.verdict(name: "distance: one that crosses its maxDistance in a quantum holds from the frame it does", why: heldAsItPasses());
+    t.verdict(name: "distance: heldDistanceGain answers the gain a voice is heard at there", why: saidEach());
+    t.verdict(name: "distance: a placed voice past its sound's maxDistance is weighed as it is heard", why: weighedHeld());
+    t.verdict(name: "distance: a curve by its distance, its rolloffFactor 0, is a sound's whole level, and the same from its record",
+              why: curvedEach());
+}

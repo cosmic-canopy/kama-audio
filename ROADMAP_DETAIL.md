@@ -392,7 +392,8 @@ kyoten's fps example (KYR-65).
        settings set as it plays (§ `audio::sound::Sound`).*
      - **7c. the distance models held at `maxDistance`,** the inverse and the exponential ones, for a voice, Web Audio's
        ignoring it; and a curve by distance, which 6e1's built-in distance gives a sound's level already, held by a case
-       and a record. FEATURES: Distance attenuation.
+       and a record. FEATURES: Distance attenuation. *Built 2026-12-30 (SPEC.md § A voice in one node, Held at its
+       `maxDistance`).*
      - **7d. cones:** Web Audio's three on `PannerNode` and on a voice, an emitter's facing, and FMOD's cone angle and
        orientations as built-in parameters (decision 133). FEATURES: Cones.
      - **7e. a voice's filter:** one low-pass a voice carries, its cutoff the lower of what air absorption asks by distance

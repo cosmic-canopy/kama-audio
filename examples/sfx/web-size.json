@@ -699,6 +699,18 @@
           },
           "code": 259709,
           "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134), a line of it taken out that no case could miss: the wasm is 16 B smaller before brotli, which packs it a little worse."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 182814,
+            "sfx.js": 13967,
+            "sfx-worklet.js": 62803
+          },
+          "code": 259584,
+          "why": "a voice held at its maxDistance by every distance model (AUD-30's step 7c, decision 134): the hold in the pan's law and in what the mixer weighs a voice by."
         }
       ]
     },
@@ -1342,6 +1354,17 @@
           },
           "code": 197848,
           "why": "a sound's placing settings set as it plays (AUD-30's step 7b, decision 134), a line of it taken out that no case could miss: the wasm is 16 B smaller before brotli, which packs it a little worse."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 183622,
+            "sfx.js": 14036
+          },
+          "code": 197658,
+          "why": "a voice held at its maxDistance by every distance model (AUD-30's step 7c, decision 134): the hold in the pan's law and in what the mixer weighs a voice by."
         }
       ]
     }

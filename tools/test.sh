@@ -1456,20 +1456,20 @@ for host in native wasm; do
     done
 done
 
-# examples/bench, the listening bench (AUD-61, AUD-30's second part, step 7b): `bench offline`, its script's 16 acts
+# examples/bench, the listening bench (AUD-61, AUD-30's second part, step 7b): `bench offline`, its script's 18 acts
 # handed to the bench with no page, on an offline context, and what is heard after each held, on every leg. Its page is
 # held by the browser leg, at the end.
-benchHeld() {   # <log> <what> <run> <pattern>...: each pattern a line the run must print, and its 15 holds
+benchHeld() {   # <log> <what> <run> <pattern>...: each pattern a line the run must print, and its 17 holds
     local log="$1" what="$2" run="$3" pattern absent="" held
     shift 3
     for pattern in "^bench: $run, 0 failed\$" "$@"; do
         grep -qE "$pattern" "$log" || absent="${absent:+$absent, }'$pattern'"
     done
     held="$(grep -cE "^ok   bench, $run: .*, is heard " "$log" || true)"
-    if [ -z "$absent" ] && [ "$held" = 15 ] && ! grep -q '^FAIL' "$log"; then
-        echo "ok   examples/bench, $what: its script's 15 holds, each heard as due"
+    if [ -z "$absent" ] && [ "$held" = 17 ] && ! grep -q '^FAIL' "$log"; then
+        echo "ok   examples/bench, $what: its script's 17 holds, each heard as due"
     else
-        echo "FAIL examples/bench, $what: ${absent:+it never printed $absent; }it held $held of the script's 15 holds; $(grep '^FAIL' "$log" | cut -c1-300 | head -2 | tr '\n' ' ')"
+        echo "FAIL examples/bench, $what: ${absent:+it never printed $absent; }it held $held of the script's 17 holds; $(grep '^FAIL' "$log" | cut -c1-300 | head -2 | tr '\n' ' ')"
         failed=1
     fi
 }

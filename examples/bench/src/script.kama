@@ -1,32 +1,44 @@
 // What the bench is held to: a script of acts, one after another, and what is heard of a source once each has settled,
-// its level in each ear as the bench reads it. Its numbers were worked from the rule apart from the package (SPEC.md § A voice in
-// one node, How near and height narrow it), so the settings, the drags and the meters are held together.
+// its level in each ear as the bench reads it. Its numbers were worked from the rules apart from the package (SPEC.md § A
+// voice in one node, How near and height narrow it, and § The panner's render), so the settings, the drags and the meters
+// are held together.
 //
 // The offline run hands the acts to the bench itself (src/offline.kama); the page's check makes each as a hand does,
 // through the page's own events (src/webcheck.kama), so what the page sends is held too.
 
 import {
     core::println, std::collections::DynamicArray, std::math::log10, audio::BaseAudioContext,
-    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, NEAR, HEIGHT, REF,
+    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, NEAR, HEIGHT, REF, ROLLOFF, MOST,
 };
 
 export { Script };
 
 comptime float64 SETTLE = 0.7;       // the seconds of the context's clock an act is given before it is read
+comptime float64 AROUND = 0.5;       // the last of them, the hum's loop once: its mean power there is the same each time round
+comptime float64 RISE = 0.4;         // how near a rise is to what was due, in dB: a page reads the loop at its own refreshes
 comptime float64 ONLY = 999;         // the right ear alone
 comptime float64 SILENT = 1000;      // neither
 comptime float64 NOTHING = 1001;     // nothing to hold: the next act's first half
 
-// One act, then what source `source` is heard as: how much louder in the right ear, in dB, or one of the three above.
+// One act, then what source `source` is heard as: how much louder in the right ear, in dB, or one of the three above; and,
+// where it says, how much louder in all than when it was last heard.
 type value Step {
     public Act act;
     public isize source = 0;
     public float64 lean = 0;
+    public float64 rise = NOTHING;
 
     public ctor make(Act act, isize source, float64 lean) {
         this.act = act;
         this.source = source;
         this.lean = lean;
+    }
+
+    public ctor louder(Act act, isize source, float64 lean, float64 rise) {
+        this.act = act;
+        this.source = source;
+        this.lean = lean;
+        this.rise = rise;
     }
 }
 
@@ -44,13 +56,16 @@ fn DynamicArray<Step> written() {
     // again, half a metre ahead too, at the height it has.
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 1, a: 1, b: 0), source: 1, lean: NOTHING));
     s.add(item: Step.make(act: Act.make(kind: MOVE, index: 1, a: -2.5, b: 0), source: 1, lean: -ONLY));
-    s.add(item: Step.make(act: Act.make(kind: MOVE, index: 1, a: 0.5, b: 0), source: 1, lean: 3.502));
+    s.add(item: Step.louder(act: Act.make(kind: MOVE, index: 1, a: 0.5, b: 0), source: 1, lean: 3.502, rise: 7.959));
     s.add(item: Step.make(act: Act.make(kind: RAISE, index: 1, a: 0.5, b: 0), source: 1, lean: 2.444));
     s.add(item: Step.make(act: Act.make(kind: MOVE, index: 1, a: 0.5, b: -0.5), source: 1, lean: 1.986));
     // The settings, each as it sounds.
     s.add(item: Step.make(act: Act.make(kind: SET, index: HEIGHT, a: 0, b: 0), source: 1, lean: 3.013));
     s.add(item: Step.make(act: Act.make(kind: SET, index: REF, a: 0.5, b: 0), source: 1, lean: 6.424));
     s.add(item: Step.make(act: Act.make(kind: SET, index: NEAR, a: 0, b: 0), source: 1, lean: 7.656));
+    // Those of its distance, which leave it where it is: 0.866 off, held as at 0.6, then as near as its refDistance.
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: MOST, a: 0.6, b: 0), source: 1, lean: 7.656, rise: 3.188));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: ROLLOFF, a: 0, b: 0), source: 1, lean: 7.656, rise: 1.584));
     // The shots, where they start, the settings as set: 3 to the right, 1.5 up and 2 ahead, a bearing of 56.3 degrees.
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 2, a: 1, b: 0), source: 2, lean: 10.378));
     s.add(item: Step.make(act: Act.make(kind: VOLUME, index: 0, a: 0, b: 0), source: 1, lean: SILENT));
@@ -66,7 +81,8 @@ fn string actName(Act act) {
     float64 v = act.a;
     if (act.index == NEAR) { return "by a nearSpread of ${v}"; }
     if (act.index == HEIGHT) { return "by a heightSpread of ${v}"; }
-    return "by a refDistance of ${v}";
+    if (act.index == REF) { return "by a refDistance of ${v}"; }
+    return act.index == MOST ? "by a maxDistance of ${v}" : "by a rolloffFactor of ${v}";
 }
 
 fn bool within(float64 got, float64 want, float64 by) { return got - want <= by && want - got <= by; }
@@ -103,6 +119,9 @@ type resource Script<C: BaseAudioContext> {
     isize at = 0;
     bool handed = false;
     float64 since = 0;
+    float64 power = 0;                               // the source due's, both ears', summed over `AROUND`
+    float64 reads = 0;
+    InlineArray<float64>#(4) loud = [SILENT; (4)];   // each source's mean there, in dB, when it was last heard
     int32 failed = 0;
 
     public ctor make() { this.steps = written(); }
@@ -116,14 +135,20 @@ type resource Script<C: BaseAudioContext> {
         if (this.done() || this.handed) { return Optional::None; }
         this.handed = true;
         this.since = now;
+        this.power = 0;
+        this.reads = 0;
         Step s = this.steps[this.at];
         return Optional::Some(value: s.act);
     }
 
     // Once the act handed over has settled, what is heard is held to what was due, and said.
     public fn void hold(const ref Bench<C> bench, float64 now, const ref string run) {
-        if (this.done() || !this.handed || now - this.since < SETTLE) { return; }
+        if (this.done() || !this.handed || now - this.since < SETTLE - AROUND) { return; }
         Step s = this.steps[this.at];
+        Reading r = bench.read(index: s.source);
+        this.power = this.power + r.left * r.left + r.right * r.right;
+        this.reads = this.reads + 1;
+        if (now - this.since < SETTLE) { return; }
         string what = actName(act: s.act);
         string name = bench.nameOf(index: s.source);
         this.handed = false;
@@ -134,8 +159,19 @@ type resource Script<C: BaseAudioContext> {
             return;
         }
         if (s.lean == NOTHING) { return; }
-        float64 got = leanOf(r: bench.read(index: s.source));
+        float64 got = leanOf(r: r);
         string heard = heardAs(lean: got);
+        float64 mean = 10 * log10(x: this.power / this.reads + 0.000000000001);
+        float64 rise = mean - this.loud[s.source];
+        this.loud[s.source] = mean;
+        if (s.rise != NOTHING) {
+            heard = heard + ", and ${rise} dB louder than it was";
+            if (!within(got: rise, want: s.rise, by: RISE)) {
+                this.failed = this.failed + 1;
+                println(s: "FAIL bench, ${run}: ${name}, ${what}, is heard ${heard}, where ${s.rise} louder was due");
+                return;
+            }
+        }
         if (within(got: got, want: s.lean, by: 0.15)) {
             println(s: "ok   bench, ${run}: ${name}, ${what}, is heard ${heard}");
         } else {

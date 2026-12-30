@@ -120,6 +120,9 @@ fn Scene sceneOf(uint64 seed) {
     if (rng.chance(p: 0.7)) {
         s.near = between(rng: rng, lo: 0.2, hi: 3);
         s.most = s.near + between(rng: rng, lo: 0.5, hi: 40);
+        // Past it, "inverse" and "exponential" hold a voice and not a panner (decision 134; held_tests.kama): it is no
+        // nearer than the scene goes, 8.8 m.
+        if (s.model != 0 && s.most < 9) { s.most = 9; }
         s.rolloff = between(rng: rng, lo: 0, hi: 2);
     }
     if (rng.chance(p: 0.3)) {

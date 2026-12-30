@@ -78,8 +78,9 @@ index of its samples' address (decision 123), the lifetime walk runs only for a 
 nodes, and an update visits only the voices and voice nodes with work. Its steps 3 to 6 are built since: virtual voices,
 a cooldown and sounds as data, the lower tier's effects, and the mix, its sends, keys, snapshots and game parameters
 (decisions 126 to 133, 2026-12-22 to 28), which sfx's scene uses. Its step 7, the rest of spatial sound, was laid out
-in eight parts on 2026-12-30 (decision 134), and its first two are built: a placed sound narrowed near the listener and
-above or below it, and the listening bench, `examples/bench`, whose page an ear judges such defaults by. AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
+in eight parts on 2026-12-30 (decision 134), and its first three are built: a placed sound narrowed near the listener and
+above or below it; the listening bench, `examples/bench`, whose page an ear judges such defaults by; and a voice held at
+its `maxDistance` by every distance model, a curve by distance beside it. AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
 kyoten's pin again since 2026-12-28,** 0.9.1232, KAMA_GAPS.md's KAUD-22 worked around. 0.1.0 is on the registry (AUD-39,
 2026-12-28); 0.2.0 is on `main`, not published, with what kyoten's audio module asked for (AUD-56, `decodeSamples` and
 `BusRecord`). **That module plays through the package since 2026-12-28** (kyoten's KYR-15), so an API it uses moves with a
@@ -9045,6 +9046,18 @@ Those questions stay in kyoten's `audio.md`.
        - *it makes its own sounds,* sfx's recipe, since kama takes no `assets` from outside a project and a second copy of
          the WAVs would be a second thing to hold;
        - *an ear has not judged 7a's defaults yet:* nothing here plays aloud until the owner says.
+     - **Built 2026-12-30, a voice held at its `maxDistance`** (step 7c; SPEC.md § A voice in one node, Held at its
+       `maxDistance`), as the audit of 2026-12-16 had it:
+       - *a voice's alone,* as its spreads are: `PannerNode` goes on down, and the case that holds a voice to a panner by
+         the bit now draws no scene past the `maxDistance` that would part them;
+       - *always, with no setting to ask for it:* a sound sets a `maxDistance` for this and nothing else, since "inverse"
+         and "exponential" make no other use of it, and the default, 10,000, is past any level. Turned down: a switch
+         beside it, which every sound that sets one would have to set too;
+       - *`heldDistanceGain`* is a function of its own beside `distanceGain`, which stays Web Audio's formula, so neither
+         answers for the other's node;
+       - *a curve by distance* is 6e1's gain curve by a `Distance` parameter with a `rolloffFactor` of 0, held by a case and
+         from a record. Turned down: a fourth `DistanceModelType` with its points beside it, the same thing said twice, and
+         Web Audio's enum with a name the browsers lack.
 
 ## Where the truth is
 

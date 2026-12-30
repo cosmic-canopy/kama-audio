@@ -120,7 +120,7 @@ type value SoundOptions {
     public bool placed = false;        // whether a play given a place is heard there, through a panner: none by default
     public DistanceModelType distanceModel = DistanceModelType::Inverse;   // a placed voice's panner's, Web Audio's
     public float64 refDistance = 1;       // the distance it is heard at its own level within, from 0
-    public float64 maxDistance = 10000;   // past which it is no quieter, "linear"'s alone, above 0
+    public float64 maxDistance = 10000;   // past which it is no quieter, above 0
     public float64 rolloffFactor = 1;     // how fast it falls off, from 0
     public float64 nearSpread = 2;        // the refDistances off within which it narrows to the middle at the listener, 0 off (decision 134)
     public float64 heightSpread = 1;      // how far its height narrows it, times its elevation's sine squared, 0 off to 1

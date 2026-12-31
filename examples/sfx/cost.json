@@ -1263,6 +1263,20 @@
           58770009
         ],
         "why": "CI's Linux job on 89e0917 (run 52922615956), 18,265 fewer, with a voice narrowed wherever it is and from half its refDistance (AUD-30's step 7, decision 136): one more product in a voice's width, and other pans in the scene. Which of the two took them off was not told apart."
+      },
+      {
+        "date": "2026-12-31",
+        "kama": "0.9.1232+g94f35abb",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          58858079,
+          58858079,
+          58858079
+        ],
+        "why": "CI's Linux job on 06dc7a7 (run 53033466447), 88,070 more: 750 for the frames rendered, stored each quantum, as the loop's; and about 233 an update, 375 of them a second of audio, where the mixer works its pace and each voice playing asks whether its sound bends in pitch (AUD-30's step 7f, decision 137), the two not told apart. The scene sets no factor and its golden is unchanged."
       }
     ]
   }

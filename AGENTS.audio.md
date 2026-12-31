@@ -1980,14 +1980,23 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *The bench has it:* its slider, and **Fly past**, a source going by at a speed and a distance set. Its script is 38 acts.
          - *What it costs a sound that does not ask:* sfx's web code 3,746 B more on the page route and 3,910 isolated, and 24,600 B
            more of its mixer's memory, 48 in each of its 512 voices; the loop's 576 B more, 549 and 128 by route, and 8 of its
-           context. sfx's golden is the same to the bit. Its instructions are CI's to count.
+           context. sfx's golden is the same to the bit. Of instructions a second of
+           audio, the loop's render executes 750 more, 2 a quantum, and sfx's 88,070, 0.15 %, counted by CI's Linux job.
          - *The gate:* `tools/test.sh` on 0.9.1232 in its three parts, every one of its 84 steps in one of them: all passed but the
            nine costs above, over their records then and recorded since. The tests are 1,252 cases natively and 1,229 on wasm.
+         - *Two faults of the tests, found by CI's Mac job,* neither the package's. A page case of `landing()` turned a frame into
+           seconds at 48,000 where the context ran at 44,100, as Firefox's fake output did here: it failed 12 runs of 12 on that
+           output, and none of 12 once it read the context's own rate. And nine of the ten debug browser runs were ended at 300 s
+           before their page opened: `kama run` compiles the program each time, C file by C file (kyoten's KY-102), 116 s here,
+           3 to 4 s of it 7f's, and the bound counts it. Those runs have 900 s now (`BOUNDED_SECONDS`).
+         - *Worth doing:* the tests' three page programs built once a mode and served by `tools/route-page.mjs`, where `kama run`
+           builds them ten times. Here that is 7 builds of 116 s in debug and 7 of about 46 s in release.
          - *kama's newest that day,* 0.9.1420: every KAUD entry's repro answers as KAMA_GAPS.md says, and `kama check` passes. No
            bump.
        - **Next:**
-         0. *The start:* read CI's run on the newest push. The one before 7f, on `701a204` (run 52958223544), is green on all three
-            jobs. Its Linux job counts sfx's and the loop's instructions with 7f in: record them with its reason.
+         0. *The start:* read CI's run on the newest push. The one on 7f itself, `06dc7a7` (run 53033466447), failed its Linux job by
+            the two instruction counts alone, recorded since; its Windows job passed; and its Mac job failed by the two faults of
+            the tests above, mended since. The push of both is the one to read.
          1. **AUD-30's step 7, from 7g on** (ROADMAP_DETAIL.md § AUD-30, step 7): head-relative sounds and several listeners, which
             opens with a question for the owner; and sfx's uses, the FEATURES rows that name sfx, asked too.
          2. *The owner's ear on the bend,* on the bench: nobody has heard it yet.

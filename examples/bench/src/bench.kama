@@ -248,6 +248,7 @@ type resource Source {
                 if (this.cents < this.low) { this.low = this.cents; }
             }
         }
+        if (to < 0) { this.cents = 0; }   // so the next to sound says no pitch until it is read twice
         if (dt > 0 || to < 0) {
             this.head = to;
             this.headAt = now;

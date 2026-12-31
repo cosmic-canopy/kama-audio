@@ -2061,6 +2061,11 @@ fi
 # Firefox losing a page's first audio stream was found (RESEARCH.md § 18.3, the end): seen twice on 2026-12-06, in none of
 # 262 runs on 2026-12-07, then caught by this on its first run. A failed Firefox run whose graph log shows it is named
 # Firefox's own fault (tools/firefox-stall.sh), and still fails.
+#
+# The bound is 300 s, or BOUNDED_SECONDS. `kama run` compiles its program first, every time, one C file after another
+# (kyoten's KY-102), and the bound counts that: the tests' debug build is 116 s of it on a Mac mini M4 and near 300 s on
+# the hosted Mac, where on 2026-12-31 nine of the ten debug runs were ended before their page had opened. So the tests' own
+# runs are given 900 s, and a page that hangs is found that much later.
 bounded() {
     perl -e '
         my $secs = shift;
@@ -2071,7 +2076,7 @@ bounded() {
         alarm $secs;
         waitpid($pid, 0);
         exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
-    ' 300 "$@"
+    ' "${BOUNDED_SECONDS:-300}" "$@"
 }
 # The browsers the leg names (tools/browsers.mjs): KAMA_BROWSERS_INSTALLED=0 leaves Edge and Chrome as installed out,
 # since they run as a player's, on a real GPU, which a hosted runner has none of (kyoten's web-and-native.md § Decided,
@@ -2395,7 +2400,7 @@ for mode in debug release; do
             [ "$kind" = firefox ] && mozLog="timestamp,MediaTrackGraph:4"
             echo "-- kama run, $browser, $mode, $placed${flags[*]:+ ${flags[*]}}${fake[*]:+ ${fake[*]}}${rule[*]:+ ${rule[*]}} -- $name $kind${fakeArg[*]:+ ${fakeArg[*]}}"
             set +e
-            KAMA_BROWSER="$browser" BOUNDED_GROUP="$ev/group" MOZ_LOG="$mozLog" MOZ_LOG_FILE="$ev/graph" \
+            KAMA_BROWSER="$browser" BOUNDED_GROUP="$ev/group" BOUNDED_SECONDS=900 MOZ_LOG="$mozLog" MOZ_LOG_FILE="$ev/graph" \
                 bounded "$KAMA" run tests/kama.json $flag ${define[@]+"${define[@]}"} --target "$target" \
                 --headless ${flags[@]+"${flags[@]}"} ${fake[@]+"${fake[@]}"} ${rule[@]+"${rule[@]}"} \
                 -- "$name" "$kind" ${fakeArg[@]+"${fakeArg[@]}"} 2>&1 | live | tee "$log"

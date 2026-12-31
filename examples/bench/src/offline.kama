@@ -11,7 +11,7 @@ import {
 export { offline };
 
 comptime int64 PER_UPDATE = 512;   // the frames an update renders, a game's at 94 a second
-comptime int64 LENGTH = 1200000;   // 25 s, longer than the script
+comptime int64 LENGTH = 1440000;   // 30 s, longer than the script
 
 fn uint8 failedAs(const ref string why) {
     println(s: "FAIL bench, offline: ${why}");

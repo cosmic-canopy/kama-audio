@@ -6963,12 +6963,16 @@ The listening bench (AUD-61; AUD-30's second part, step 7b; decision 134): a pag
 its settings changed as it plays. `kama run examples/bench/kama.json --target WASM -- play` opens it. It is a program of
 its own, `examples/bench/kama.json`, on the package by path, for either of its web routes, as `examples/sfx` is.
 - **What is on it** (`web/shell.html`): the listener seen from above, facing up the page, and four sources around it on a
-  map of 80 pixels a metre, each dragged as it sounds; for each its switch, its height from the ears, its distance,
-  elevation and bearing, and its level in each ear; a line from the head to where each is heard; a switch that turns the
+  map that reaches 4 m, 40 or 200, each dragged as it sounds; for each its switch, its height from the ears, which way it
+  faces, a wall put before it or taken away, its distance, elevation and bearing, and its level in each ear; a line from the
+  head to where each is heard; a switch that turns the
   narrowing near and above or below off and on, for hearing the two against each other; `nearSpread`, drawn as a ring,
-  `heightSpread`, `refDistance`, `rolloffFactor` and `maxDistance`, a ring too, set on every source's sound at once; and
-  the volume. Each later part of step 7 adds its own. Its `maxDistance` is 10 m at first, where a sound's is 10,000: past
-  the map's edge, so it holds nothing until a hand brings it in.
+  `heightSpread`, `refDistance`, `rolloffFactor`, `maxDistance`, a ring too, the cone's three, drawn at each source, and
+  `airAbsorption`, set on every source's sound at once; the level and the cutoff a wall leaves, for every source behind one;
+  and the volume. Each later part of step 7 adds its own. Its `maxDistance` is 10 m at first, where a sound's is 10,000: past
+  the nearest map's edge, so it holds nothing there until a hand brings it in, and a source dragged 100 m off on a wider map is
+  as loud as one 10 m off, so what the air takes of it is heard. Its `airAbsorption` is 1, and its `coneOuterGain` 0.25, which
+  is heard once a hand gives the sounds a cone.
 - **Its sources** (`src/bench.kama`) are placed sounds, each with its own emitter, and its own bus with a meter: footsteps
   0.2 m to the right of the listener and 1.6 below, one every 0.5 s; a hum, a loop, 2 m to the left; shots, one a second,
   ahead on the right; and the hum again 3 m overhead, lowered six semitones by a pitch curve. Each is off until its
@@ -6978,10 +6982,11 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   - A source's level is what its bus's meter reads, an RMS over 0.1 s, so the page says what the audio side rendered and
     works out nothing itself. A source played again and again is silent between its plays, so its loudest over its period
     is held.
-- **An `Act` is what a hand does,** four numbers: a source moved, raised, or turned on or off; a setting set; the
+- **An `Act` is what a hand does,** four numbers: a source moved, raised, turned on or off, turned to face another way, or put
+  behind a wall; a setting set; the
   narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
   takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
-- **It is held by a script of 18 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how
+- **It is held by a script of 30 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how
   much louder it is in the right ear, within 0.15 dB of a number worked from the pan's law apart from the package, or in
   one ear alone, or silent. The footstep is 0.17 dB to the right, in the right ear alone with the narrowing off, and
   0.17 again with it on; the overhead hum 0.52, and silent once off. The hum dragged from the left past the listener to
@@ -6989,7 +6994,12 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   height 1.99; then with a `heightSpread` of 0 3.01, with a `refDistance` of 0.5 6.42, and with a `nearSpread` of 0
   7.66. Two settings leave it where it is and are heard in its level alone, its mean power over its loop within 0.4 dB,
   since a page reads it at its own refreshes: 0.87 m off, a `maxDistance` of 0.6 makes it 3.19 dB louder than it was,
-  and a `rolloffFactor` of 0 1.58 more. With the volume at 0 it is silent.
+  and a `rolloffFactor` of 0 1.58 more. Then it is as loud at any distance, and twelve acts are heard in its level alone: a
+  `coneInnerAngle` of 60, facing 106° off the listener, 4.17 dB quieter; facing 35° off 3.94 louder, and 145° off 7.17 quieter; a
+  `coneOuterAngle` of 120 4.64 quieter still; a `coneOuterGain` of 1 whole again; behind a wall 11.23 quieter, by a cutoff of
+  100 Hz 3.63 more, by a level of 1 10.46 louder, and with no wall 4.40 more; 190 m off 0.23 quieter, by an `airAbsorption` of 10
+  1.68 more, and by 0 1.92 louder. What each filter leaves of the hum is its loop's own power through a filter worked apart
+  from the package. With the volume at 0 it is silent.
   - `bench offline` hands them to the bench over an offline context, with no page, on every leg;
   - `bench check` makes each as a hand does, by the page's own events on its own controls, so each comes back through the
     page, and holds the page's text for each source to the bench's reading each time the page writes it, ten times a
@@ -10045,16 +10055,6 @@ What they changed:
   a replay reading its own meter.
 - **The harness's own:** each use not left out, or another in its place.
 
-### How near and height narrow a voice (AUD-60, AUD-30's second part, step 7a, decision 134, 2026-12-30)
-
-The `near` cases (`tests/src/near_tests.kama`) were red against a stub that took both spreads and narrowed nothing.
-
-**67 mutations: 67 caught** (`.scratch/near/mutate.py`, by the cases of `near`, the voice node's, `pool`, a sound's
-record, the panner's, `emitters` and the goldens, natively in debug), none missed. Two were dropped before the run as the
-same program: the reach taken as in it, where both sides answer a width of 1, and the two spreads' places in the pool
-exchanged everywhere. The law had two branches that no case could turn red, a spread of 0 passed over and a pan of no
-spread left alone: each answers what the law answers without it, to the bit, so both were taken out.
-
 ### A cone, and which way a sound faces (AUD-30's second part, step 7d, decision 135, 2026-12-30)
 
 The `panner`, `voice-node` and `facing` cases of a cone (`tests/src/cone_tests.kama`, `tests/src/facing_tests.kama`) were red
@@ -10111,6 +10111,16 @@ What they changed:
   the occlusion not weighed, or given to a sound that is not placed; and a unit not finite.
 - **The emitter's, the record's and the sound's** (5): an occlusion not asked, its time not kept, a field not carried in or out, and a
   range not asked.
+
+### How near and height narrow a voice (AUD-60, AUD-30's second part, step 7a, decision 134, 2026-12-30)
+
+The `near` cases (`tests/src/near_tests.kama`) were red against a stub that took both spreads and narrowed nothing.
+
+**67 mutations: 67 caught** (`.scratch/near/mutate.py`, by the cases of `near`, the voice node's, `pool`, a sound's
+record, the panner's, `emitters` and the goldens, natively in debug), none missed. Two were dropped before the run as the
+same program: the reach taken as in it, where both sides answer a width of 1, and the two spreads' places in the pool
+exchanged everywhere. The law had two branches that no case could turn red, a spread of 0 passed over and a pan of no
+spread left alone: each answers what the law answers without it, to the bit, so both were taken out.
 
 What they changed:
 - **The law** (14): the reach not by `refDistance`, by it alone, or doubled; the width within it 0, squared, not held at

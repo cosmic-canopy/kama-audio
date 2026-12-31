@@ -181,7 +181,7 @@ unsafe fn string handed(ref Bench<AudioContext> bench) {
 
 // The bench handed to the page: whether it narrows, the volume, each setting, then each source's reading.
 unsafe fn void shown(const ref Bench<AudioContext> bench) {
-    DynamicArray<float64> state = DynamicArray::<float64>.withCapacity(capacity: 2 + SETTINGS + SOURCES * 9);
+    DynamicArray<float64> state = DynamicArray::<float64>.withCapacity(capacity: 2 + SETTINGS + SOURCES * 11);
     state.add(item: bench.isNarrowing() ? 1 : 0);
     state.add(item: bench.level());
     isize i = 0;
@@ -201,6 +201,8 @@ unsafe fn void shown(const ref Bench<AudioContext> bench) {
         state.add(item: r.bearing);
         state.add(item: r.left);
         state.add(item: r.right);
+        state.add(item: r.faces);
+        state.add(item: r.walled ? 1 : 0);
         i = i + 1;
     }
     bench_show(state: state.dataPtr(), count: cast<int32>(state.length()));

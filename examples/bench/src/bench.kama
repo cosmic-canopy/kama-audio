@@ -6,14 +6,15 @@
 //   a loop; shots, one every second; and the hum again overhead, half an octave lower, so the two are told
 //   apart. Each is silent until it is turned on.
 // - **An `Act` is what a hand does,** a page's (js/bench.js) or a script's (src/script.kama): a source moved, raised,
-//   turned on or off; a placed sound's setting set, on every source's sound at once, as they play; its narrowing near
+//   turned on or off, turned to face another way, or put behind a wall; what a wall does, a level and a low-pass's cutoff; a
+//   placed sound's setting set, on every source's sound at once, as they play; its narrowing near
 //   and above or below turned off, so it is panned by its bearing alone, and back on; and the master's volume.
 // - **A `Reading` is what the bench says of a source:** where it is from the listener, and how loud it is in each ear,
 //   its bus's meter read after its level, so it is the audio side's word and not the settings' worked out again. One
 //   played again and again is silent between its plays, so its loudest over its period is held, and reads steadily.
 
 import {
-    std::collections::DynamicArray, std::math::sqrt, std::math::asin, std::math::atan2,
+    std::collections::DynamicArray, std::math::sin, std::math::cos, std::math::sqrt, std::math::asin, std::math::atan2,
     audio::AudioError, audio::BaseAudioContext, audio::MeterNode, audio::MeterOptions,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Sound, audio::sound::SoundOptions,
     audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions,
@@ -22,7 +23,8 @@ import {
     BenchSounds,
 };
 
-export { Bench, Act, Reading, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, NEAR, HEIGHT, REF, ROLLOFF, MOST,
+export { Bench, Act, Reading, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST,
+         INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL,
          sourceName, mixerOptions };
 
 comptime isize SOURCES = 4;
@@ -34,6 +36,8 @@ comptime int32 SOUND = 2;    // source `index` on, `a` 1, or off, 0
 comptime int32 SET = 3;      // setting `index` to `a`
 comptime int32 NARROW = 4;   // the narrowing on, `a` 1, or off, 0
 comptime int32 VOLUME = 5;   // the master's gain to `a`
+comptime int32 FACE = 6;     // source `index` to face `a` degrees round to the right of ahead
+comptime int32 WALL = 7;     // source `index` behind a wall, `a` 1, or not, 0
 
 // The settings, by an act's `index`.
 comptime isize NEAR = 0;
@@ -41,11 +45,22 @@ comptime isize HEIGHT = 1;
 comptime isize REF = 2;
 comptime isize ROLLOFF = 3;
 comptime isize MOST = 4;
-comptime isize SETTINGS = 5;
+comptime isize INNER = 5;
+comptime isize OUTER = 6;
+comptime isize OUTSIDE = 7;
+comptime isize AIR = 8;
+comptime isize THROUGH = 9;    // a wall's level
+comptime isize DULL = 10;      // and its cutoff, in Hz
+comptime isize SETTINGS = 11;
 
-// Its sounds' maxDistance at first, in metres: farther off than its page holds a source, so nothing is held by it until a
-// hand brings it in, as by the package's own 10,000.
+comptime float64 DEGREES = 57.29577951308232;
+
+// Its sounds' maxDistance at first, in metres: farther off than its page's nearest map holds a source, so nothing is held by it
+// there until a hand brings it in, as by the package's own 10,000; and on its wider maps a source far off is as loud as one
+// here, so what the air leaves of it can be heard.
 comptime float64 FARTHEST = 10;
+
+comptime float64 OUTSIDE_AT_FIRST = 0.25;   // its sounds' coneOuterGain, heard once a hand gives them a cone
 
 type value Act {
     public int32 kind = MOVE;
@@ -71,6 +86,8 @@ type value Reading {
     public float64 bearing = 0;   // its azimuth, in degrees, 0 ahead and 90 on the right
     public float64 left = 0;      // its RMS in each ear, linear, held over its period
     public float64 right = 0;
+    public float64 faces = 0;     // which way it faces, in degrees round to the right of ahead
+    public bool walled = false;
 
     public ctor make() {}
 }
@@ -154,7 +171,9 @@ type resource Bench<C: BaseAudioContext> {
     DynamicArray<Emitter> emitters;    // where each is
     DynamicArray<Source> sources;
     GameParameter lower;          // what lowers the hum overhead, never moved
-    InlineArray<float64>#(5) set;     // each setting as set, whether the narrowing is on or off
+    InlineArray<float64>#(11) set;    // each setting as set, whether the narrowing is on or off
+    InlineArray<float64>#(4) faces;   // which way each source faces, in degrees
+    InlineArray<bool>#(4) walled;     // and whether it is behind a wall
     bool narrows = true;
     float64 volume = 1;
 
@@ -166,7 +185,11 @@ type resource Bench<C: BaseAudioContext> {
         this.sources = give sources;
         this.lower = give lower;
         SoundOptions given = SoundOptions.make();
-        this.set = [given.nearSpread, given.heightSpread, given.refDistance, given.rolloffFactor, FARTHEST];
+        // No cone but for its level behind, the air's own part, and a wall that a hand has yet to put up.
+        this.set = [given.nearSpread, given.heightSpread, given.refDistance, given.rolloffFactor, FARTHEST, given.coneInnerAngle,
+                    given.coneOuterAngle, OUTSIDE_AT_FIRST, 1, 0.3, 800];
+        this.faces = [0, 115, -125, 0];
+        this.walled = [false; (4)];
     }
 
     // The four sources over `mixer`, each off where it starts; or the first refusal.
@@ -186,6 +209,8 @@ type resource Bench<C: BaseAudioContext> {
             SoundOptions so = SoundOptions.make();
             so.placed = true;
             so.maxDistance = FARTHEST;
+            so.coneOuterGain = OUTSIDE_AT_FIRST;
+            so.airAbsorption = 1;
             so.fade = 0.05;
             if (every[i] == 0) { so.loop = true; so.gain = 0.5; }
             DynamicArray<Variation> list = noises.variations(first: first[i], count: count[i]);
@@ -219,7 +244,14 @@ type resource Bench<C: BaseAudioContext> {
         points.add(item: CurvePoint.of(at: 0, to: -600));
         Result<Unit, AudioError> curved = sounds[3].setPitchCurve(parameter: lower, points: points.view());
         match (curved) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
-        return Result::Ok(value: Bench.of(mixer: give m, sounds: give sounds, emitters: give emitters, sources: give sources, lower: give lower));
+        Bench<C> bench = Bench.of(mixer: give m, sounds: give sounds, emitters: give emitters, sources: give sources, lower: give lower);
+        i = 0;
+        while (i < SOURCES) {
+            Result<Unit, AudioError> r = bench.face(index: i, degrees: bench.faces[i]);
+            match (r) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+            i = i + 1;
+        }
+        return Result::Ok(value: give bench);
     }
 
     public fn ref C context() { return this.mixer.context(); }
@@ -236,7 +268,7 @@ type resource Bench<C: BaseAudioContext> {
     public fn string apply(Act act) {
         if (!(act.a - act.a == 0) || !(act.b - act.b == 0)) { return "an act's value is not a number"; }
         isize kinds = act.kind == SET ? SETTINGS : SOURCES;
-        if (act.kind < MOVE || act.kind > VOLUME || act.index < 0 || act.index >= kinds) { return "an act the bench has no part for"; }
+        if (act.kind < MOVE || act.kind > WALL || act.index < 0 || act.index >= kinds) { return "an act the bench has no part for"; }
         Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
         if (act.kind == MOVE) {
             float32 y = this.emitters[act.index].positionY();
@@ -257,6 +289,11 @@ type resource Bench<C: BaseAudioContext> {
             this.narrows = act.a != 0;
             r = this.setAll(index: NEAR, value: this.set[NEAR]);
             match (r) { case Ok(value: u): { r = this.setAll(index: HEIGHT, value: this.set[HEIGHT]); } case Err(error: e): {} };
+        } else if (act.kind == FACE) {
+            r = this.face(index: act.index, degrees: act.a);
+        } else if (act.kind == WALL) {
+            this.walled[act.index] = act.a != 0;
+            r = this.occlude(index: act.index, gain: this.set[THROUGH], frequency: this.set[DULL]);
         } else {
             Bus master = this.mixer.master();
             r = master.setGain(gain: cast<float32>(act.a));
@@ -265,8 +302,20 @@ type resource Bench<C: BaseAudioContext> {
         return match (r) { case Ok(value: u): ""; case Err(error: e): e.message(); };
     }
 
-    // Setting `index` of every source's sound to `value`, a spread to 0 while the narrowing is off; or the refusal of the
-    // first, which every one would answer.
+    // Source `index` turned to face `degrees` round to the right of ahead, level.
+    private fn Result<Unit, AudioError> face(isize index, float64 degrees) {
+        this.faces[index] = degrees;
+        return this.emitters[index].setOrientation(x: cast<float32>(sin(x: degrees / DEGREES)), y: 0, z: cast<float32>(-cos(x: degrees / DEGREES)));
+    }
+
+    // Source `index` heard through a wall of `gain` and `frequency` where it is behind one, and with nothing before it if not.
+    private fn Result<Unit, AudioError> occlude(isize index, float64 gain, float64 frequency) {
+        bool behind = this.walled[index];
+        return this.emitters[index].setOcclusion(gain: behind ? gain : 1, frequency: behind ? frequency : 20000);
+    }
+
+    // Setting `index` of every source to `value`, its sound's or the wall's before it, a spread to 0 while the narrowing is off;
+    // or the refusal of the first, which every one would answer.
     private fn Result<Unit, AudioError> setAll(isize index, float64 value) {
         isize i = 0;
         while (i < SOURCES) {
@@ -275,7 +324,13 @@ type resource Bench<C: BaseAudioContext> {
             else if (index == HEIGHT) { r = this.sounds[i].setHeightSpread(heightSpread: this.narrows ? value : 0); }
             else if (index == REF) { r = this.sounds[i].setRefDistance(refDistance: value); }
             else if (index == ROLLOFF) { r = this.sounds[i].setRolloffFactor(rolloffFactor: value); }
-            else { r = this.sounds[i].setMaxDistance(maxDistance: value); }
+            else if (index == MOST) { r = this.sounds[i].setMaxDistance(maxDistance: value); }
+            else if (index == INNER) { r = this.sounds[i].setConeInnerAngle(coneInnerAngle: value); }
+            else if (index == OUTER) { r = this.sounds[i].setConeOuterAngle(coneOuterAngle: value); }
+            else if (index == OUTSIDE) { r = this.sounds[i].setConeOuterGain(coneOuterGain: value); }
+            else if (index == AIR) { r = this.sounds[i].setAirAbsorption(airAbsorption: value); }
+            else if (index == THROUGH) { r = this.occlude(index: i, gain: value, frequency: this.set[DULL]); }
+            else { r = this.occlude(index: i, gain: this.set[THROUGH], frequency: value); }
             match (r) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
             i = i + 1;
         }
@@ -308,7 +363,7 @@ type resource Bench<C: BaseAudioContext> {
         return why;
     }
 
-    // What there is to say of source `index`: where it is from the listener, at 0, 0, 0 facing ahead, and what its level
+    // What there is to say of source `index`: which way it faces, whether a wall is before it, where it is from the listener, at 0, 0, 0 facing ahead, and what its level
     // was at the last update.
     public const fn Reading read(isize index) {
         Reading r = Reading.make();
@@ -317,11 +372,12 @@ type resource Bench<C: BaseAudioContext> {
         r.z = cast<float64>(this.emitters[index].positionZ());
         r.on = this.sources[index].isOn();
         r.distance = sqrt(x: r.x * r.x + r.y * r.y + r.z * r.z);
-        float64 degrees = 57.29577951308232;
         if (r.distance > 0) {
-            r.height = asin(x: r.y / r.distance) * degrees;
-            r.bearing = atan2(y: r.x, x: -r.z) * degrees;
+            r.height = asin(x: r.y / r.distance) * DEGREES;
+            r.bearing = atan2(y: r.x, x: -r.z) * DEGREES;
         }
+        r.faces = this.faces[index];
+        r.walled = this.walled[index];
         r.left = this.sources[index].leftLevel();
         r.right = this.sources[index].rightLevel();
         return r;

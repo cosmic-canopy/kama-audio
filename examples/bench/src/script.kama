@@ -1,14 +1,15 @@
 // What the bench is held to: a script of acts, one after another, and what is heard of a source once each has settled,
 // its level in each ear as the bench reads it. Its numbers were worked from the rules apart from the package (SPEC.md § A
-// voice in one node, How near and height narrow it, and § The panner's render), so the settings, the drags and the meters
-// are held together.
+// voice in one node, and § The panner's render), so the settings, the drags and the meters are held together; and what a
+// filter leaves of the hum, from its loop's own power through the filter, worked apart from the package too.
 //
 // The offline run hands the acts to the bench itself (src/offline.kama); the page's check makes each as a hand does,
 // through the page's own events (src/webcheck.kama), so what the page sends is held too.
 
 import {
     core::println, std::collections::DynamicArray, std::math::log10, audio::BaseAudioContext,
-    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, NEAR, HEIGHT, REF, ROLLOFF, MOST,
+    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST, INNER, OUTER, OUTSIDE,
+    AIR, THROUGH, DULL,
 };
 
 export { Script };
@@ -68,6 +69,21 @@ fn DynamicArray<Step> written() {
     s.add(item: Step.louder(act: Act.make(kind: SET, index: ROLLOFF, a: 0, b: 0), source: 1, lean: 7.656, rise: 1.584));
     // The shots, where they start, the settings as set: 3 to the right, 1.5 up and 2 ahead, a bearing of 56.3 degrees.
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 2, a: 1, b: 0), source: 2, lean: 10.378));
+    // The hum again, as loud at any distance by the settings above, 45 degrees to the right and 0.5 up: which way it faces.
+    // It faced 115 degrees, 106.2 off the listener; then 35.3, for it is above; then 144.7.
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: INNER, a: 60, b: 0), source: 1, lean: 7.656, rise: -4.167));
+    s.add(item: Step.louder(act: Act.make(kind: FACE, index: 1, a: -135, b: 0), source: 1, lean: 7.656, rise: 3.935));
+    s.add(item: Step.louder(act: Act.make(kind: FACE, index: 1, a: 45, b: 0), source: 1, lean: 7.656, rise: -7.174));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: OUTER, a: 120, b: 0), source: 1, lean: 7.656, rise: -4.635));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: OUTSIDE, a: 1, b: 0), source: 1, lean: 7.656, rise: 12.041));
+    // Behind a wall, then by what the wall does; and then 189.5 m off, by the air, and by ten times as much of it.
+    s.add(item: Step.louder(act: Act.make(kind: WALL, index: 1, a: 1, b: 0), source: 1, lean: 7.656, rise: -11.228));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: DULL, a: 100, b: 0), source: 1, lean: 7.656, rise: -3.627));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: THROUGH, a: 1, b: 0), source: 1, lean: 7.656, rise: 10.458));
+    s.add(item: Step.louder(act: Act.make(kind: WALL, index: 1, a: 0, b: 0), source: 1, lean: 7.656, rise: 4.397));
+    s.add(item: Step.louder(act: Act.make(kind: MOVE, index: 1, a: 134, b: -134), source: 1, lean: 7.656, rise: -0.234));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 10, b: 0), source: 1, lean: 7.656, rise: -1.683));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 0, b: 0), source: 1, lean: 7.656, rise: 1.917));
     s.add(item: Step.make(act: Act.make(kind: VOLUME, index: 0, a: 0, b: 0), source: 1, lean: SILENT));
     return s;
 }
@@ -79,21 +95,41 @@ fn string actName(Act act) {
     if (act.kind == NARROW) { return act.a != 0 ? "narrowed again" : "with no narrowing"; }
     if (act.kind == VOLUME) { return "with the master at 0"; }
     float64 v = act.a;
+    if (act.kind == FACE) { return "facing ${v} degrees"; }
+    if (act.kind == WALL) { return act.a != 0 ? "behind a wall" : "with no wall"; }
     if (act.index == NEAR) { return "by a nearSpread of ${v}"; }
     if (act.index == HEIGHT) { return "by a heightSpread of ${v}"; }
     if (act.index == REF) { return "by a refDistance of ${v}"; }
-    return act.index == MOST ? "by a maxDistance of ${v}" : "by a rolloffFactor of ${v}";
+    if (act.index == ROLLOFF) { return "by a rolloffFactor of ${v}"; }
+    if (act.index == MOST) { return "by a maxDistance of ${v}"; }
+    if (act.index == INNER) { return "by a coneInnerAngle of ${v}"; }
+    if (act.index == OUTER) { return "by a coneOuterAngle of ${v}"; }
+    if (act.index == OUTSIDE) { return "by a coneOuterGain of ${v}"; }
+    if (act.index == AIR) { return "by an airAbsorption of ${v}"; }
+    return act.index == THROUGH ? "by a wall's level of ${v}" : "by a wall's cutoff of ${v} Hz";
 }
 
 fn bool within(float64 got, float64 want, float64 by) { return got - want <= by && want - got <= by; }
 
-// Whether `bench` shows that `act` was done: a drag to within the page's pixel, 1/80 m.
+// A pixel of the page's map that reaches `v`, in metres: of the one 4 m from the listener to its edge, 40 or 200.
+fn float64 pixel(float64 v) {
+    float64 far = v < 0 ? -v : v;
+    if (far < 4) { return 0.015; }
+    return far < 40 ? 0.15 : 0.75;
+}
+
+// Whether `bench` shows that `act` was done: a drag to within the page's pixel.
 fn bool shows<C: BaseAudioContext>(const ref Bench<C> bench, Act act) {
     if (act.kind == NARROW) { return bench.isNarrowing() == (act.a != 0); }
     if (act.kind == SET) { return within(got: bench.setting(index: act.index), want: act.a, by: 0.0001); }
     if (act.kind == VOLUME) { return within(got: bench.level(), want: act.a, by: 0.0001); }
     Reading r = bench.read(index: act.index);
-    if (act.kind == MOVE) { return within(got: r.x, want: act.a, by: 0.013) && within(got: r.z, want: act.b, by: 0.013); }
+    if (act.kind == MOVE) {
+        float64 by = pixel(v: act.a) > pixel(v: act.b) ? pixel(v: act.a) : pixel(v: act.b);
+        return within(got: r.x, want: act.a, by: by) && within(got: r.z, want: act.b, by: by);
+    }
+    if (act.kind == FACE) { return within(got: r.faces, want: act.a, by: 0.0001); }
+    if (act.kind == WALL) { return r.walled == (act.a != 0); }
     if (act.kind == RAISE) { return within(got: r.y, want: act.a, by: 0.0001); }
     return r.on == (act.a != 0);
 }

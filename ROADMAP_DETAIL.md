@@ -400,7 +400,9 @@ kyoten's fps example (KYR-65).
        decision 135).*
      - **7e. a voice's filter:** one low-pass a voice carries, its cutoff the lower of what air absorption asks by distance
        and what the program sets for an occluded sound, with occlusion's level. Asked: whether air absorption is on by
-       default. FEATURES: Air absorption, Occlusion and transmission.
+       default. FEATURES: Air absorption, Occlusion and transmission. *Built 2026-12-30, off by default (SPEC.md § A voice in
+       one node, What muffles it; § Emitters and the listener; decision 135). Left to rows of their own: a curve over the
+       filter's cutoff (AUD-62), and an occlusion of the direct sound alone (AUD-63).*
      - **7f. Doppler,** `playbackRate` and `detune` a-rate for it, from the velocities 6e2 set, a virtual voice's clock at
        the pitch it would have. Asked: its default strength. FEATURES: Doppler.
      - **7g. head-relative sounds, and several listeners.** Asked: a sound heard by the nearest listener alone, or FMOD

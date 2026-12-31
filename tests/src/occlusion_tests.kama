@@ -1,0 +1,573 @@
+// occlusion and air-absorption, a mixer's (AUD-30's second part, step 7e; AGENTS.audio.md decision 135): what the program
+// says stands between an emitter and the listener, and the sounds the air takes the highs of.
+// - A voice at an emitter is heard through its occlusion, a level and a low-pass's cutoff, from its first frame, and glides
+//   to one set as it plays from the mixer's next update, as a voice node by hand is, to the bit; one at a bare position is
+//   open, and an unplaced one as it is. A voice whose emitter was dropped goes on behind what it was last set to.
+// - A sound's `airAbsorption` is by its distance in metres, the mixer's units over `unitsPerMetre`.
+// - A voice is weighed by its occlusion's level, in a steal and as it goes virtual.
+// - Only what differs is sent, and only to a placed voice, and what a full backlog refuses is tried again at the next update.
+
+import { sentIn, Tally, named, takes, refuses, noted, readyIn, holdsNear, placedOptions, placedMixer, stereoOf, soundIn, voiceOf, voicedMixer, playsAs,
+         letGoEmitter, playRefused, sameAs, updated, underWay, Axis, put, anywhere, f32, placedWhole, sampleIn, emitterIn,
+         Through, heardThrough, held, noiseRun, bufferFrom,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioDestinationNode, audio::AudioParam,
+         audio::GainNode, audio::RenderRequest, audio::VoiceNode, audio::VoiceOptions, audio::sound::Mixer,
+         audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound, audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Emitter,
+         audio::sound::EmitterOptions, audio::sound::Voice, std::collections::DynamicArray, std::random::Rng };
+
+export { occlusionTests };
+
+comptime float64 HALF = 0.7071067811865476;   // each side of a source straight ahead
+
+// ---- parts ---------------------------------------------------------------------------------------------------------------
+
+// `frames` frames of the noise every sound here is.
+unsafe fn Optional<AudioBuffer> noiseOf(int64 frames) {
+    DynamicArray<float64> x = noiseRun(seed: 11, frames: frames, period: 0);
+    return bufferFrom(l: x, r: x, channels: 1, rate: 48000);
+}
+
+unsafe fn Optional<Sound> noiseIn(ref Mixer<OfflineAudioContext> mixer, int64 frames, SoundOptions options, ref string why) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = noiseOf(frames: frames);
+    match (give b) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
+    Result<Sound, AudioError> r = Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string n = named(e: e); why = "the sound was ${n}"; return Optional::None; }
+    };
+}
+
+// A placed sound's options, the air taking `air` of what it takes.
+fn SoundOptions airOf(float64 air) {
+    SoundOptions o = placedOptions();
+    o.airAbsorption = air;
+    return o;
+}
+
+// An emitter's options at `x`, 0, `z`, behind `gain` and `frequency`.
+fn EmitterOptions behind(float32 x, float32 z, float64 gain, float64 frequency) {
+    EmitterOptions o = EmitterOptions.make();
+    o.positionX = x;
+    o.positionZ = z;
+    o.occlusionGain = gain;
+    o.occlusionFrequency = frequency;
+    return o;
+}
+
+fn Optional<Emitter> madeAs(ref Mixer<OfflineAudioContext> mixer, EmitterOptions options, ref string why) {
+    Result<Emitter, AudioError> r = Emitter.make(mixer: mixer, options: options);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string n = named(e: e); why = "the emitter was ${n}"; return Optional::None; }
+    };
+}
+
+// A context of 5,120 frames rendering.
+unsafe fn Optional<OfflineAudioContext> handContext(ref Optional<RenderRequest> request) {
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: stereoOf(length: 5120));
+    OfflineAudioContext c = match (give made) { case Ok(value: x): give x; case Err(error: w): { return Optional::None; } };
+    Result<RenderRequest, AudioError> hs = c.startRendering();
+    request = match (give hs) { case Ok(value: q): Optional::Some(value: give q); case Err(error: w): Optional::None; };
+    return Optional::Some(value: give c);
+}
+
+// A voice node by hand of `options`, started at once on `frames` frames of the noise, looped.
+unsafe fn Optional<VoiceNode> handVoice(ref OfflineAudioContext context, VoiceOptions options, int64 frames) {
+    VoiceOptions o = options;
+    o.source.loop = true;
+    Optional<AudioBuffer> rb = noiseOf(frames: frames);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Result<VoiceNode, AudioError> made = VoiceNode.make(context: context, options: o);
+    VoiceNode v = match (give made) { case Ok(value: n): give n; case Err(error: e): { return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    string why = "";
+    noted(why: why, r: v.setBuffer(buffer: give b), what: "");
+    noted(why: why, r: v.connect(destination: d), what: "");
+    noted(why: why, r: v.start(when: 0, offset: 0, duration: Optional::None), what: "");
+    if (!why.isEmpty()) { return Optional::None; }
+    return Optional::Some(value: give v);
+}
+
+// "" when the mixer's render and the one by hand are the same, or why not.
+unsafe fn string bothAs(ref RenderRequest r, ref Optional<RenderRequest> hand, uint64 seed) {
+    Optional<AudioBuffer> rg = readyIn(r: r);
+    AudioBuffer got = match (give rg) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    Optional<AudioBuffer> rw = match (hand) { case Some(value: h): readyIn(r: h); case None: Optional::None; };
+    AudioBuffer want = match (give rw) { case Some(value: x): give x; case None: { return "the render by hand was not ready"; } };
+    string why = sameAs(got: got, want: want, frames: 5120);
+    return why.isEmpty() ? "" : "seed ${seed}: ${why}";
+}
+
+// ---- as a voice node by hand is -------------------------------------------------------------------------------------------
+
+// A looping voice at an emitter in a mixer of `units` a metre, the emitter moved, given what stands before it and the seconds
+// it glides over at random before 30 updates, the first between the play and the update that starts it, its sound's air
+// absorption set at random before some, then given another and dropped: it renders to the bit as a voice node by hand given
+// the same at the same updates, the air's as much as `units` leaves of it.
+unsafe fn string asByHand(uint64 seed, float64 units) {
+    Rng rng = Rng.fromSeed(seed: seed);
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = mixerOf(units: units);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions so = airOf(air: 9 * units);
+    so.loop = true;
+    Optional<Sound> rs = noiseIn(mixer: m, frames: 480, options: so, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = madeAs(mixer: m, options: behind(x: 1, z: -2, gain: 0.9, frequency: 9000), why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    noted(why: why, r: e.setOcclusion(gain: 0.5, frequency: 3000), what: "an occlusion before its start");
+    // By hand.
+    Optional<RenderRequest> hr = Optional::None;
+    Optional<OfflineAudioContext> rc = handContext(request: hr);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the context by hand was refused"; } };
+    VoiceOptions vo = placedWhole();
+    vo.panner.positionX = 1;
+    vo.panner.positionZ = -2;
+    vo.airAbsorption = 9;
+    vo.occlusionGain = 0.5;
+    vo.occlusionFrequency = 3000;
+    Optional<VoiceNode> rv = handVoice(context: c, options: vo, frames: 480);
+    VoiceNode hand = match (give rv) { case Some(value: x): give x; case None: { return "the voice by hand was refused"; } };
+    Axis at = Axis.of(x: 1, y: 0, z: -2);
+    int32 sets = 0;
+    int32 u = 0;
+    while (u < 30) {
+        if (u > 0 && rng.chance(p: 0.3)) {
+            // Never so quiet that the mixer makes it virtual.
+            float64 gain = rng.chance(p: 0.3) ? 1 : 0.1 + 0.9 * rng.nextFloat();
+            float64 frequency = rng.chance(p: 0.3) ? 20000 : 100 + 8000 * rng.nextFloat();
+            noted(why: why, r: e.setOcclusion(gain: gain, frequency: frequency), what: "an occlusion");
+            noted(why: why, r: hand.setOcclusionGain(occlusionGain: gain), what: "an occlusion by hand");
+            noted(why: why, r: hand.setOcclusionFrequency(occlusionFrequency: frequency), what: "an occlusion by hand");
+            sets = sets + 1;
+        }
+        if (u > 0 && rng.chance(p: 0.15)) {
+            float64 time = 0.02 * rng.nextFloat();
+            noted(why: why, r: e.setOcclusionTime(occlusionTime: time), what: "an occlusion's time");
+            noted(why: why, r: hand.setOcclusionTime(occlusionTime: time), what: "an occlusion's time by hand");
+        }
+        if (u > 0 && rng.chance(p: 0.2)) {
+            float64 air = rng.chance(p: 0.3) ? 0 : 40 * rng.nextFloat();
+            noted(why: why, r: s.setAirAbsorption(airAbsorption: air * units), what: "a sound's setAirAbsorption");
+            noted(why: why, r: hand.setAirAbsorption(airAbsorption: air * units / units), what: "setAirAbsorption by hand");
+        }
+        if (u > 0 && rng.chance(p: 0.2)) {
+            Axis far = anywhere(rng: rng);
+            Axis to = Axis.of(x: far.x * 0.125, y: far.y * 0.125, z: far.z * 0.125);
+            put(emitter: e, at: to, why: why);
+            AudioParam px = hand.positionX();
+            AudioParam py = hand.positionY();
+            AudioParam pz = hand.positionZ();
+            if (to.x != at.x) { noted(why: why, r: px.linearRampToValue(value: f32(v: to.x), duration: 0.01), what: "a move by hand"); }
+            if (to.y != at.y) { noted(why: why, r: py.linearRampToValue(value: f32(v: to.y), duration: 0.01), what: "a move by hand"); }
+            if (to.z != at.z) { noted(why: why, r: pz.linearRampToValue(value: f32(v: to.z), duration: 0.01), what: "a move by hand"); }
+            at = to;
+        }
+        m.update();
+        c.update();
+        u = u + 1;
+    }
+    noted(why: why, r: e.setOcclusion(gain: 0.75, frequency: 1500), what: "the last occlusion");
+    noted(why: why, r: hand.setOcclusionGain(occlusionGain: 0.75), what: "the last occlusion by hand");
+    noted(why: why, r: hand.setOcclusionFrequency(occlusionFrequency: 1500), what: "the last occlusion by hand");
+    letGoEmitter(emitter: give e);
+    while (u < 40) {
+        m.update();
+        c.update();
+        u = u + 1;
+    }
+    if (!why.isEmpty()) { return "seed ${seed}: ${why}"; }
+    if (sets < 3) { return "seed ${seed} set the occlusion ${sets} times, where at least 3 were due"; }
+    return bothAs(r: r, hand: hr, seed: seed);
+}
+
+fn Optional<OfflineAudioContext> bareContext(int64 length) {
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: stereoOf(length: length));
+    return match (give made) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// As `placedMixer`, of 5,120 frames and `units` a metre.
+fn Optional<Mixer<OfflineAudioContext>> mixerOf(float64 units) {
+    MixerOptions o = MixerOptions.make();
+    o.voiceCapacity = 4;
+    o.fadeCapacity = 2;
+    o.soundCapacity = 4;
+    o.emitterCapacity = 4;
+    o.unitsPerMetre = units;
+    Optional<OfflineAudioContext> rc = bareContext(length: 5120);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give c, options: o);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+unsafe fn string eachAsByHand() {
+    uint64 seed = 1;
+    while (seed <= 16) {
+        string why = asByHand(seed: seed, units: seed % 2 == 0 ? 1 : 100);
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// ---- each play its own ------------------------------------------------------------------------------------------------------
+
+// Eight plays one after another on a mixer's one voice node, each of 256 frames: of a sound the air takes nothing of, one it
+// takes fifty times its part of and an unplaced one, at an emitter 1 ahead behind a wall, at one there with nothing before it
+// and at that position with none. Each is heard from its first frame as it is due, its node keeping nothing of the play before.
+unsafe fn string eachPlayItsOwn() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Sound> r0 = noiseIn(mixer: m, frames: 256, options: airOf(air: 0), why: why);
+    Sound clear = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> r1 = noiseIn(mixer: m, frames: 256, options: airOf(air: 50), why: why);
+    Sound far = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    SoundOptions flat = airOf(air: 50);
+    flat.placed = false;
+    Optional<Sound> r2 = noiseIn(mixer: m, frames: 256, options: flat, why: why);
+    Sound nowhere = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r3 = madeAs(mixer: m, options: behind(x: 0, z: -1, gain: 0.25, frequency: 500), why: why);
+    Emitter wall = match (give r3) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r4 = madeAs(mixer: m, options: behind(x: 0, z: -1, gain: 1, frequency: 20000), why: why);
+    Emitter open = match (give r4) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<Through> due = DynamicArray::<Through>.empty();
+    Through walled = Through.behind(gain: 0.25, cutoff: 500, time: 0.1);
+    int32 k = 0;
+    while (k < 8) {
+        if (k == 0) { Voice v = voiceOf(r: m.playAt(sound: clear, emitter: wall), why: why, what: "play 0"); due.add(item: walled); }
+        if (k == 1) { Voice v = voiceOf(r: m.playAtPosition(sound: clear, x: 0, y: 0, z: -1), why: why, what: "play 1"); due.add(item: Through.make()); }
+        if (k == 2) { Voice v = voiceOf(r: m.playAt(sound: far, emitter: wall), why: why, what: "play 2"); due.add(item: walled); }
+        if (k == 3) { Voice v = voiceOf(r: m.playAt(sound: far, emitter: open), why: why, what: "play 3"); due.add(item: Through.air(metres: 50)); }
+        if (k == 4) { Voice v = voiceOf(r: m.playAt(sound: clear, emitter: open), why: why, what: "play 4"); due.add(item: Through.make()); }
+        if (k == 5) { Voice v = voiceOf(r: m.playAt(sound: nowhere, emitter: wall), why: why, what: "play 5"); due.add(item: Through.make()); }
+        if (k == 6) { Voice v = voiceOf(r: m.playAtPosition(sound: far, x: 0, y: 0, z: -1), why: why, what: "play 6"); due.add(item: Through.air(metres: 50)); }
+        if (k == 7) { Voice v = voiceOf(r: m.playAt(sound: clear, emitter: wall), why: why, what: "play 7"); due.add(item: walled); }
+        updated(mixer: m, n: 4);
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    DynamicArray<float64> x = noiseRun(seed: 11, frames: 256, period: 0);
+    isize i = 0;
+    while (i < 8) {
+        DynamicArray<float64> want = heardThrough(x: x, steps: held(at: due[i], quanta: 2), rate: 48000);
+        int64 f = 0;
+        while (f < 512) {
+            float64 side = i == 5 ? 1 : HALF;
+            why = holdsNear(b: b, channel: 0, frame: cast<int64>(i) * 512 + f, want: f < 256 ? side * want[cast<isize>(f)] : 0, what: "play ${i}");
+            if (!why.isEmpty()) { return why; }
+            f = f + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+
+// ---- weighed by its level ---------------------------------------------------------------------------------------------------
+
+// In a full mixer of two voices of a sound, both 1 off, the older open and the newer behind a level of a quarter, a play at
+// 0.5 takes the newer's place; and with each set the other way about since the last update, the older's. A play behind a
+// quarter is TooManyVoices beside two at 0.5, and with nothing before it takes one's place.
+unsafe fn string weighedBehind(bool changed) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Sound> rs = noiseIn(mixer: m, frames: 4096, options: placedOptions(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    SoundOptions half = SoundOptions.make();
+    half.gain = 0.5;
+    Optional<Sound> rf = noiseIn(mixer: m, frames: 4096, options: half, why: why);
+    Sound flat = match (give rf) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r1 = madeAs(mixer: m, options: behind(x: 1, z: 0, gain: 1, frequency: 20000), why: why);
+    Emitter first = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r2 = madeAs(mixer: m, options: behind(x: -1, z: 0, gain: 0.25, frequency: 20000), why: why);
+    Emitter second = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+    Voice a = voiceOf(r: m.playAt(sound: s, emitter: first), why: why, what: "the play with nothing before it");
+    m.update();
+    Voice b = voiceOf(r: m.playAt(sound: s, emitter: second), why: why, what: "the play behind a quarter");
+    m.update();
+    if (changed) {
+        noted(why: why, r: first.setOcclusion(gain: 0.25, frequency: 20000), what: "the first's occlusion");
+        noted(why: why, r: second.setOcclusion(gain: 1, frequency: 20000), what: "the second's occlusion");
+    }
+    Voice c = voiceOf(r: m.play(sound: flat), why: why, what: "a play at 0.5");
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: a, want: !changed, what: "the older voice"); }
+    if (why.isEmpty()) { why = playsAs(mixer: m, voice: b, want: changed, what: "the newer voice"); }
+    if (!why.isEmpty()) { return why; }
+    Optional<Mixer<OfflineAudioContext>> ro = voicedMixer(voices: 2);
+    Mixer<OfflineAudioContext> o = match (give ro) { case Some(value: x): give x; case None: { return "the second mixer was refused"; } };
+    Optional<Sound> ru = noiseIn(mixer: o, frames: 4096, options: placedOptions(), why: why);
+    Sound u = match (give ru) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rg = noiseIn(mixer: o, frames: 4096, options: half, why: why);
+    Sound g = match (give rg) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> r3 = madeAs(mixer: o, options: behind(x: 1, z: 0, gain: 0.25, frequency: 20000), why: why);
+    Emitter third = match (give r3) { case Some(value: x): give x; case None: { return why; } };
+    Voice d = voiceOf(r: o.play(sound: g), why: why, what: "a play at 0.5");
+    Voice e = voiceOf(r: o.play(sound: g), why: why, what: "a second play at 0.5");
+    o.update();
+    if (why.isEmpty()) { why = playRefused(r: o.playAt(sound: u, emitter: third), want: "TooManyVoices", what: "a play behind a quarter"); }
+    if (why.isEmpty()) { why = takes(r: third.setOcclusion(gain: 1, frequency: 20000), what: "the third's occlusion"); }
+    Voice f = voiceOf(r: o.playAt(sound: u, emitter: third), why: why, what: "a play with nothing before it");
+    if (why.isEmpty()) { why = playsAs(mixer: o, voice: d, want: false, what: "the older voice at 0.5"); }
+    return why;
+}
+
+// A looping voice behind a level of 0: virtual, silent; and heard whole once there is nothing before it.
+unsafe fn string virtualBehind() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 4096), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions so = placedOptions();
+    so.loop = true;
+    Result<Sound, AudioError> rs = soundIn(mixer: m, frames: 128, value: 0.5, options: so);
+    Sound s = match (give rs) { case Ok(value: x): give x; case Err(error: w): { return "the sound was refused"; } };
+    Optional<Emitter> re = madeAs(mixer: m, options: behind(x: 0, z: -1, gain: 0, frequency: 300), why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    updated(mixer: m, n: 8);
+    if (!why.isEmpty()) { return why; }
+    if (!m.playing(voice: v) || !m.isVirtual(voice: v)) { return "behind a level of 0 it was not virtual"; }
+    why = takes(r: e.setOcclusion(gain: 1, frequency: 20000), what: "setOcclusion");
+    m.update();
+    if (m.isVirtual(voice: v)) { return "with nothing before it it was virtual still"; }
+    updated(mixer: m, n: 23);
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 1024) {
+        if (sampleIn(b: b, channel: 0, frame: f) != 0) { return "behind a level of 0 it was heard at frame ${f}"; }
+        f = f + 1;
+    }
+    f = 3072;
+    while (f < 4096) {
+        why = holdsNear(b: b, channel: 0, frame: f, want: 0.5 * HALF, what: "with nothing before it");
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// ---- what is sent -----------------------------------------------------------------------------------------------------------
+
+// With room in the backlog for `room` commands at the update that carries it, an emitter given another cutoff before quantum 3,
+// and another level with `both`: its voice is as one by hand given what `room` leaves room for there, the level first, and the
+// rest a quantum later. Where the level was set as it was, it takes no command.
+unsafe fn string sentInto(int32 room, bool both) {
+    string why = "";
+    OfflineAudioContextOptions co = stereoOf(length: 5120);
+    co.ringCapacity = 256;
+    co.backlogCapacity = 64;
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: co, emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions so = placedOptions();
+    so.loop = true;
+    Optional<Sound> rs = noiseIn(mixer: m, frames: 480, options: so, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = madeAs(mixer: m, options: behind(x: 0, z: -1, gain: 0.5, frequency: 4000), why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<RenderRequest> rr = underWay(mixer: m, why: why);
+    RenderRequest r = match (give rr) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    Result<GainNode, AudioError> rf = GainNode.make(context: m.context());
+    GainNode filler = match (give rf) { case Ok(value: x): give x; case Err(error: w): { return "the filler gain was refused"; } };
+    Optional<RenderRequest> hr = Optional::None;
+    Optional<OfflineAudioContext> rc = handContext(request: hr);
+    OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the context by hand was refused"; } };
+    VoiceOptions vo = placedWhole();
+    vo.panner.positionZ = -1;
+    vo.occlusionGain = 0.5;
+    vo.occlusionFrequency = 4000;
+    Optional<VoiceNode> rv = handVoice(context: c, options: vo, frames: 480);
+    VoiceNode hand = match (give rv) { case Some(value: x): give x; case None: { return "the voice by hand was refused"; } };
+    // The filler's sets that fill the backlog at quantum 2, then as many less `room` at quantum 3.
+    int32 fills = 0;
+    int32 k = 0;
+    while (k < 40) {
+        if (k == 2) {
+            bool full = false;
+            while (!full) {
+                AudioParam p = filler.gain();
+                Result<Unit, AudioError> f = p.setValue(value: 0.5);
+                full = match (f) { case Ok(value: u): false; case Err(error: w): true; };
+                if (!full) { fills = fills + 1; }
+            }
+        }
+        if (k == 3) {
+            int32 i = 0;
+            while (i < fills - room) {
+                AudioParam p = filler.gain();
+                noted(why: why, r: p.setValue(value: 0.5), what: "a filler's set");
+                i = i + 1;
+            }
+            noted(why: why, r: e.setOcclusion(gain: both ? 0.9 : 0.5, frequency: 900), what: "setOcclusion");
+        }
+        int32 first = both ? 1 : 0;   // the commands before the cutoff's
+        if (both && k == (room > 0 ? 3 : 4)) { noted(why: why, r: hand.setOcclusionGain(occlusionGain: 0.9), what: "the level by hand"); }
+        if (k == (room > first ? 3 : 4)) { noted(why: why, r: hand.setOcclusionFrequency(occlusionFrequency: 900), what: "the cutoff by hand"); }
+        m.update();
+        c.update();
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    why = bothAs(r: r, hand: hr, seed: cast<uint64>(room));
+    return why.isEmpty() ? "" : "with room for ${room} commands, both ${both}: ${why}";
+}
+
+// A play at an emitter, its make's commands and its start's taken: what an occlusion set since sends at the next update, a level and
+// a cutoff where its sound is placed, and nothing where it is not.
+unsafe fn string sentWhere(bool placed) {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 1024), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Sound> rs = noiseIn(mixer: m, frames: 480, options: placed ? placedOptions() : SoundOptions.make(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = madeAs(mixer: m, options: behind(x: 0, z: -1, gain: 0.5, frequency: 4000), why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
+    int32 u = 0;
+    while (u < 2) {
+        int32 sent = 0;
+        if (u == 1) { noted(why: why, r: e.setOcclusion(gain: 0.25, frequency: 900), what: "setOcclusion"); }
+        m.update();
+        bool more = true;
+        while (more) {
+            Optional<string> next = sentIn(context: m.context());
+            more = next.isSome();
+            if (more && u == 1) { sent = sent + 1; }
+        }
+        if (!why.isEmpty()) { return why; }
+        int32 due = placed ? 2 : 0;
+        if (u == 1 && sent != due) { return "placed ${placed}, an occlusion sent ${sent} commands, where ${due} were due"; }
+        u = u + 1;
+    }
+    return "";
+}
+
+unsafe fn string sendsWhatDiffers() {
+    string why = sentInto(room: 2, both: true);
+    if (why.isEmpty()) { why = sentInto(room: 1, both: true); }
+    if (why.isEmpty()) { why = sentInto(room: 0, both: true); }
+    if (why.isEmpty()) { why = sentInto(room: 1, both: false); }
+    if (why.isEmpty()) { why = sentInto(room: 0, both: false); }
+    if (why.isEmpty()) { why = sentWhere(placed: true); }
+    if (why.isEmpty()) { why = sentWhere(placed: false); }
+    return why;
+}
+
+// ---- what is set ------------------------------------------------------------------------------------------------------------
+
+// An emitter is open until made or set otherwise, 1, 20,000 and 0.1, answered as set to the double; an occlusion out of range is
+// Range at a make and a set, and changes nothing.
+unsafe fn string anEmittersOwn() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 128), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    Optional<Emitter> r0 = emitterIn(mixer: m, why: why);
+    Emitter plain = match (give r0) { case Some(value: x): give x; case None: { return why; } };
+    if (plain.occlusionGain() != 1 || plain.occlusionFrequency() != 20000 || plain.occlusionTime() != 0.1) { return "a plain emitter was not open over 0.1 s"; }
+    EmitterOptions eo = behind(x: 0, z: 0, gain: 0.3, frequency: 1234.5);
+    eo.occlusionTime = 0.7;
+    Optional<Emitter> r1 = madeAs(mixer: m, options: eo, why: why);
+    Emitter e = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+    if (e.occlusionGain() != 0.3 || e.occlusionFrequency() != 1234.5 || e.occlusionTime() != 0.7) { return "an emitter's occlusion was another than its options'"; }
+    why = takes(r: e.setOcclusion(gain: 0, frequency: 45678.9), what: "setOcclusion(0, 45678.9)");
+    if (why.isEmpty() && (e.occlusionGain() != 0 || e.occlusionFrequency() != 45678.9 || e.occlusionTime() != 0.7)) { why = "setOcclusion set another"; }
+    if (why.isEmpty()) { why = takes(r: e.setOcclusion(gain: 1, frequency: 0.1), what: "setOcclusion(1, 0.1)"); }
+    if (why.isEmpty()) { why = takes(r: e.setOcclusionTime(occlusionTime: 0), what: "setOcclusionTime(0)"); }
+    if (!why.isEmpty()) { return why; }
+    float64 zero = 0;
+    float64 inf = 1.0 / zero;
+    InlineArray<float64>#(4) gains = [-0.001, 1.001, -inf, zero / zero];
+    InlineArray<float64>#(4) cutoffs = [0, inf, -1, zero / zero];
+    InlineArray<float64>#(4) times = [-0.001, inf, 1000000000000, zero / zero];
+    isize k = 0;
+    while (k < 4) {
+        why = refuses(r: e.setOcclusion(gain: gains[k], frequency: 500), want: "Range", what: "level ${k}");
+        if (why.isEmpty()) { why = refuses(r: e.setOcclusion(gain: 0.5, frequency: cutoffs[k]), want: "Range", what: "cutoff ${k}"); }
+        if (why.isEmpty()) { why = refuses(r: e.setOcclusionTime(occlusionTime: times[k]), want: "Range", what: "time ${k}"); }
+        if (!why.isEmpty()) { return why; }
+        int32 which = 0;
+        while (which < 3) {
+            EmitterOptions o = EmitterOptions.make();
+            if (which == 0) { o.occlusionGain = gains[k]; }
+            if (which == 1) { o.occlusionFrequency = cutoffs[k]; }
+            if (which == 2) { o.occlusionTime = times[k]; }
+            Result<Emitter, AudioError> r = Emitter.make(mixer: m, options: o);
+            string n = match (give r) { case Ok(value: v): "taken"; case Err(error: w): named(e: w); };
+            if (n != "Range") { return "an emitter made with refusal ${k} of its ${which} was ${n}, where Range was due"; }
+            which = which + 1;
+        }
+        k = k + 1;
+    }
+    if (e.occlusionGain() != 1 || e.occlusionFrequency() != 0.1 || e.occlusionTime() != 0) { return "a refusal changed the emitter's occlusion"; }
+    return "";
+}
+
+// A sound's air absorption is 0 by default, or its options', every copy's as last set; one below 0 or not finite is Range at a
+// make and a set, and changes nothing. A mixer's units a metre are 1 by default, and none above 0 and finite is NotSupported.
+unsafe fn string aSoundsAndAMixers() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 128), emitters: 4);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
+    SoundOptions given = SoundOptions.make();
+    if (given.airAbsorption != 0) { return "SoundOptions' air absorption was ${given.airAbsorption}, not 0"; }
+    Optional<Sound> rs = noiseIn(mixer: m, frames: 128, options: airOf(air: 1.3), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Sound other = copy s;
+    if (other.airAbsorption() != 1.3) { return "a sound's air absorption was another than its options'"; }
+    why = takes(r: other.setAirAbsorption(airAbsorption: 0), what: "setAirAbsorption(0)");
+    if (why.isEmpty()) { why = takes(r: other.setAirAbsorption(airAbsorption: 7.7), what: "setAirAbsorption(7.7)"); }
+    if (!why.isEmpty()) { return why; }
+    float64 zero = 0;
+    float64 inf = 1.0 / zero;
+    InlineArray<float64>#(4) bad = [-0.001, inf, -inf, zero / zero];
+    InlineArray<float64>#(5) units = [0, -1, inf, -inf, zero / zero];
+    isize k = 0;
+    while (k < 4) {
+        why = refuses(r: s.setAirAbsorption(airAbsorption: bad[k]), want: "Range", what: "absorption ${k}");
+        if (!why.isEmpty()) { return why; }
+        Optional<Sound> r = noiseIn(mixer: m, frames: 128, options: airOf(air: bad[k]), why: why);
+        if (why != "the sound was Range") { return "a sound made with absorption ${k}: ${why}, where Range was due"; }
+        why = "";
+        k = k + 1;
+    }
+    if (s.airAbsorption() != 7.7) { return "a sound's air absorption was not as last set on its copy"; }
+    MixerOptions plain = MixerOptions.make();
+    if (plain.unitsPerMetre != 1) { return "MixerOptions' units a metre were ${plain.unitsPerMetre}, not 1"; }
+    k = 0;
+    while (k < 5) {
+        Optional<OfflineAudioContext> rc = bareContext(length: 512);
+        OfflineAudioContext c = match (give rc) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+        MixerOptions o = MixerOptions.make();
+        o.unitsPerMetre = units[k];
+        Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> r = Mixer.make(context: give c, options: o);
+        string n = match (give r) { case Ok(value: x): "made"; case Err(error: w): named(e: w.error()); };
+        if (n != "NotSupported") { return "a mixer of units ${k} was ${n}, not NotSupported"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+unsafe fn void occlusionTests(ref Tally t) {
+    t.verdict(name: "occlusion: moved, occluded and absorbed at random, a voice at an emitter is a voice node by hand's, to the bit, its emitter dropped too",
+              why: eachAsByHand());
+    t.verdict(name: "occlusion: plays one after another on one voice node are each behind their own from their first frame, and a position is open",
+              why: eachPlayItsOwn());
+    t.verdict(name: "occlusion: a voice and a play are weighed as their occlusions leave them", why: weighedBehind(changed: false));
+    t.verdict(name: "occlusion: a voice is weighed as its emitter's was last set, before an update sends it", why: weighedBehind(changed: true));
+    t.verdict(name: "occlusion: a voice behind a level of 0 is virtual, and heard once there is nothing before it", why: virtualBehind());
+    t.verdict(name: "occlusion: what differs alone is sent, and what has no room is tried again at the next update", why: sendsWhatDiffers());
+    t.verdict(name: "occlusion: an emitter is open by default, answers as set, and is Range out of range", why: anEmittersOwn());
+    t.verdict(name: "air-absorption: a sound's is 0 by default, answered as set, and Range out of range; a mixer's units are a metre's, NotSupported out of range",
+              why: aSoundsAndAMixers());
+}

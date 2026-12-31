@@ -96,6 +96,7 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, DISTANCE_MODEL,
          REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, VOICE_CONED, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE, Pan,
+         Vec3, distanceTo, muffles, muffle, clearMuffling,
          PanRules, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
          std::math::pow, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, BIQUAD_HEAD, BIQUAD_CHANNELS,
          BIQUAD_COMPUTED, Coefficients, computedFrequency, coefficientsOf, biquadStep, COMPRESSOR_THRESHOLD,
@@ -207,6 +208,9 @@ type value EngineNode {
     // Whether the node is a source at rest (decision 120): not started, or ended, so it renders nothing, whatever its
     // buffer, its playback and its parameters are.
     @noheap public const fn bool rests() { return this.kind.isSource() && (this.start < 0 || this.ended); }
+
+    // Whether it, a voice, has anything to muffle, or has been muffled and is not yet clear of it (decision 135).
+    @noheap public unsafe const fn bool muffled() { return muffles(kept: this.state); }
 
     // A source's level at `frame` by its fade (decision 107): 1 before it or with none, level × (n − k) / n at k frames
     // into its n, and 0 past its end.
@@ -908,8 +912,11 @@ type resource Engine {
                     // will, been stopped, or, released, been held by its pause for good (decision 113). Ended, it is
                     // silent from the next quantum on, held or not, as Chromium's finished source.
                     if (plays) {
+                        // A voice that may be muffled is paused and faded after its filter, so neither leaves the filter's
+                        // tail cut where it ends (`muffling.kama`).
+                        bool later = levels && n.muffled();
                         if (!n.ended) {
-                            bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop);
+                            bool done = this.renderBuffer(slot: slot, start: n.start, stop: n.stop, pauses: !later);
                             bool shelved = n.released && this.players[slot].heldFrom(frame: this.clock + QUANTUM);
                             if (n.start >= 0 && (done || shelved || (n.stop >= 0 && n.stop <= this.clock + QUANTUM))) {
                                 EngineNode now = n;
@@ -921,9 +928,9 @@ type resource Engine {
                                 if (n.released) { this.walkDue = true; }
                             }
                         }
-                        if (n.fadeFrom >= 0) { this.applyFade(slot: slot, n: n); }
+                        if (n.fadeFrom >= 0 && !later) { this.applyFade(slot: slot, n: n); }
                         // A voice's level and place, after its fade, as a gain and a panner after their source.
-                        if (levels && !this.outputs[slot].silent) { this.levelAndPlace(slot: slot, n: n); }
+                        if (levels && !this.outputs[slot].silent) { this.levelAndPlace(slot: slot, n: n, muffled: later); }
                     }
                 }
                 case None: { }
@@ -992,7 +999,8 @@ type resource Engine {
     // advance the read index by the fraction times the rate. Answers whether it has played what it will: its buffer's
     // end, its start going backwards, or its duration, which counts what it plays at its rate (Web Audio's prose: a
     // source that is not looping ends when its buffer has played).
-    @noheap unsafe fn bool renderBuffer(int64 slot, int64 start, int64 stop) {
+    // With `pauses` it is levelled by its pause (`applyPause`), which a voice that may be muffled is after its filter.
+    @noheap unsafe fn bool renderBuffer(int64 slot, int64 start, int64 stop, bool pauses) {
         if (start < 0 || start >= this.clock + QUANTUM) { return false; }
         Player p = this.players[slot];
         if (p.buffer == 0) { return false; }
@@ -1134,7 +1142,7 @@ type resource Engine {
         if (folded && played) { this.downMixedCount = this.downMixedCount + 1; }
         this.outputs[slot].channels = channels;
         this.outputs[slot].silent = false;
-        if (!open) { this.applyPause(slot: slot, p: p); }
+        if (!open && pauses) { this.applyPause(slot: slot, p: p); }
         return done;
     }
 
@@ -1188,6 +1196,14 @@ type resource Engine {
             }
             i = i + 1;
         }
+    }
+
+    // A muffled voice's pause and fade, after its filter: its block's channels, as `applyPause` and `applyFade` would have
+    // levelled them before it.
+    @noheap fn void applyEnds(int64 slot, const ref EngineNode n) {
+        Player p = this.players[slot];
+        if (!p.steadyAt(frame: this.clock, level: 1)) { this.applyPause(slot: slot, p: p); }
+        if (n.fadeFrom >= 0) { this.applyFade(slot: slot, n: n); }
     }
 
     // The playhead's step a frame for the buffer source in `slot` this quantum: its two parameters at the quantum's
@@ -1307,7 +1323,7 @@ type resource Engine {
             return;
         }
         PanRules by = panRulesOf(kept: n.state);
-        this.pan(slot: slot, ps: ps, by: by, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1, heard: null);
+        this.pan(slot: slot, n: n, ps: ps, by: by, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1, muffled: false);
     }
 
     // A voice's level and place (decisions 118 and 119), after its playback, its pause and its fade: its block times its
@@ -1315,30 +1331,36 @@ type resource Engine {
     // its `spatialBlend` blending it from unpanned to placed (`pan`). Its blend is clamped to its nominal range [0, 1]
     // where it is used (`unitOf`): held at 0 through the quantum, the block is left as it is, heard as a buffer source
     // into a gain, and no place is read. A voice whose chain is shorter than its level's and blend's parameters, or,
-    // placed, its place's, which no make leaves, sounds nothing. Its state holds its attributes.
-    @noheap unsafe fn void levelAndPlace(int64 slot, EngineNode n) {
+    // placed, its place's, which no make leaves, sounds nothing. Its state holds its attributes. `muffled`, it is paused and
+    // faded here, after its filter, which is a placed voice's alone (decision 135).
+    @noheap unsafe fn void levelAndPlace(int64 slot, EngineNode n, bool muffled) {
         int64 level = this.chains.parameterOf(owner: slot, index: VOICE_GAIN);
         int64 blend = this.chains.parameterOf(owner: slot, index: VOICE_BLEND);
         if (level < 0 || blend < 0) {
             this.outputs[slot].silent = true;
             return;
         }
-        this.applyGain(slot: slot, parameter: level);
         Cursor bc = this.automation.cursorAt(parameter: blend, frame: this.clock);
         bool blendSteady = this.automation.steady(c: bc, frame: this.clock, frames: QUANTUM);
         float64 at = unitOf(value: cast<float32>(this.automation.valueOf(c: bc, parameter: blend, frame: this.clock)));
-        if (blendSteady && at == 0) { return; }
+        UnsafePtr<float64> kept = n.state;
+        bool unplaced = blendSteady && at == 0;
+        if (unplaced && muffled) { this.applyEnds(slot: slot, n: n); }   // unplaced, it has no filter
+        this.applyGain(slot: slot, parameter: level);
+        if (unplaced) {
+            kept[CONED] = -1;   // placed again, it starts where it is
+            return;
+        }
         InlineArray<int64>#(15) ps = [-1; (15)];
         if (!this.placing(owner: slot, first: VOICE_PLACE, ps: ps)) {
             this.outputs[slot].silent = true;
             return;
         }
-        UnsafePtr<float64> kept = n.state;
         PanRules by = panRulesOf(kept: kept);
         by.holds = true;
         by.nearSpread = kept[keptAt(which: NEAR_SPREAD)];
         by.heightSpread = kept[keptAt(which: HEIGHT_SPREAD)];
-        this.pan(slot: slot, ps: ps, by: by, bc: bc, blend: blend, blendSteady: blendSteady, level: at, heard: addr(of: kept[CONED]));
+        this.pan(slot: slot, n: n, ps: ps, by: by, bc: bc, blend: blend, blendSteady: blendSteady, level: at, muffled: muffled);
     }
 
     // The parameters that place `owner`'s source, the listener's nine, then from `PLACED` its own six from its parameter
@@ -1356,9 +1378,11 @@ type resource Engine {
     //   when none of the twelve that place the source and the listener, nor, with a cone, the three it is turned by, moves
     //   inside it, as Chromium computes once while none has sample-accurate values, and at every frame otherwise.
     // - **Its cone's gain,** in the pan's `gain` (decision 135), is where its place and its turn put it, at every frame, a
-    //   panner's; a voice's moves there from where its last frame left it, `heard`, no faster than from 1 to 0 in
+    //   panner's; a voice's moves there from where its last frame left it, its state's, no faster than from 1 to 0 in
     //   `CONE_GLIDE`, so neither a turn nor a set clicks: one there already with nothing moving is computed once, and one with
-    //   no cone is on its way to 1. `heard` is null for a panner.
+    //   no cone is on its way to 1.
+    // - **`muffled`, a voice's input is filtered and levelled first** (`muffle`), by where it is at the quantum's first frame,
+    //   then paused and faded (`applyEnds`); a half blended one's placed half alone (`blendMuffled`).
     // - **Its input is at most two channels:** a block of more, a voice's, is down-mixed to stereo by the speaker rules
     //   first, as a panner's input mixes it (`mixInto`), the same float32 steps. Each sample is then computed in float64
     //   and rounded once. Its output is stereo, and in a node of one channel its down-mix, half of each, counted as any
@@ -1373,8 +1397,8 @@ type resource Engine {
     //   `Pan`'s (`leftOf`, `rightOf`), which clang inlines: kama has no inline attribute, and a method of `this` taking
     //   the frame, called from both loops, is compiled out of line, its pan copied and the block's place read again at
     //   every frame, 3 % of sfx's render (CI's Linux count on 6842cad, 2026-12-24).
-    @noheap unsafe fn void pan(int64 slot, ref InlineArray<int64>#(15) ps, const ref PanRules by, Cursor bc, int64 blend,
-                               bool blendSteady, float64 level, UnsafePtr<float64> heard) {
+    @noheap unsafe fn void pan(int64 slot, const ref EngineNode n, ref InlineArray<int64>#(15) ps, const ref PanRules by, Cursor bc,
+                               int64 blend, bool blendSteady, float64 level, bool muffled) {
         // The source's position, then the listener's nine, then with a cone the source's orientation (`movingAt`).
         InlineArray<Cursor>#(15) cursors = [Cursor.make(first: -1); (15)];
         InlineArray<float64>#(15) values = [0.0; (15)];
@@ -1395,21 +1419,41 @@ type resource Engine {
         // The cone's gain before this quantum, and the most it moves in a frame: a panner's any way.
         float64 cone = pan.cone;
         float64 step = 1;
-        if (heard != null) {
-            if (heard[0] >= 0) { cone = heard[0]; }
+        UnsafePtr<float64> kept = n.state;
+        bool voiced = blend >= 0;
+        bool fresh = voiced && kept[CONED] < 0;
+        if (voiced) {
+            if (!fresh) { cone = kept[CONED]; }
             step = 1 / (CONE_GLIDE * cast<float64>(this.rate));
+        }
+        float64 distance = 0;
+        if (muffled) {
+            distance = distanceTo(source: Vec3.of(x: values[0], y: values[1], z: values[2]),
+                                  listener: Vec3.of(x: values[3], y: values[4], z: values[5]));
         }
         bool still = steady && cone == pan.cone;
         pan.gain = pan.gain * cone;
         if (!blendSteady || level < 1) {
-            cone = this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, moving: moving, still: still, pan: pan,
-                                 cone: cone, step: step, bc: bc, blend: blend, blendSteady: blendSteady, level: level, by: by);
-            if (heard != null) { heard[0] = cone; }
+            if (muffled) {
+                cone = this.blendMuffled(slot: slot, n: n, distance: distance, fresh: fresh, ps: ps, cursors: cursors, values: values,
+                                         moving: moving, still: still, pan: pan, cone: cone, step: step, bc: bc, blend: blend,
+                                         blendSteady: blendSteady, level: level, by: by);
+            } else {
+                cone = this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, moving: moving, still: still, pan: pan,
+                                     cone: cone, step: step, bc: bc, blend: blend, blendSteady: blendSteady, level: level, by: by,
+                                     placed: null);
+            }
+            if (voiced) { kept[CONED] = cone; }
             return;
         }
         if (inputs > 2) { this.mixDown(slot: slot, from: inputs); }
         UnsafePtr<float32> l = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
         UnsafePtr<float32> r = folded ? l : addr(of: this.blocks[this.sampleAt(slot: slot, channel: 1)]);
+        if (muffled) {
+            UnsafePtr<float32> none = null;
+            muffle(kept: kept, distance: distance, rate: cast<float64>(this.rate), fresh: fresh, l: l, r: stereo ? r : none);
+            this.applyEnds(slot: slot, n: n);
+        }
         isize frames = cast<isize>(QUANTUM);
         isize i = 0;
         while (i < frames) {
@@ -1438,7 +1482,7 @@ type resource Engine {
             }
             i = i + 1;
         }
-        if (heard != null) { heard[0] = cone; }
+        if (voiced) { kept[CONED] = cone; }
         this.outputs[slot].channels = folded ? 1 : 2;
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
     }
@@ -1492,6 +1536,7 @@ type resource Engine {
             case Voice(playbackRate: r, detune: d): {
                 this.clearKept(kind: kind, state: state);
                 state[CONED] = -1;
+                clearMuffling(kept: state, rate: cast<float64>(this.rate));
             }
             case _: {
                 int64 i = 0;
@@ -1883,14 +1928,16 @@ type resource Engine {
     // `pan`'s blended quantum (decision 118), each frame: the block's channels read whole, their stereo down-mix panned
     // as `pan` pans it, and each of the destination's channels written the unpanned and the placed, each mixed to them
     // by the speaker rules, blended in gain at the blend's value there. The block then carries the destination's
-    // channels. It answers its cone's gain at its last frame.
-    @noheap fn float64 blendPan(int64 slot, ref InlineArray<int64>#(15) ps, ref InlineArray<Cursor>#(15) cursors,
+    // channels. It answers its cone's gain at its last frame. The placed half's input is `placed`'s, a left and a right of a
+    // quantum each, where it is not null: a muffled voice's (`blendMuffled`).
+    @noheap unsafe fn float64 blendPan(int64 slot, ref InlineArray<int64>#(15) ps, ref InlineArray<Cursor>#(15) cursors,
                                 ref InlineArray<float64>#(15) values, isize moving, bool still, Pan pan, float64 cone, float64 step,
-                                Cursor bc, int64 blend, bool blendSteady, float64 level, const ref PanRules by) {
+                                Cursor bc, int64 blend, bool blendSteady, float64 level, const ref PanRules by,
+                                UnsafePtr<float32> placed) {
         int32 inputs = this.outputs[slot].channels;
         bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
-        int32 placed = folded ? 1 : 2;
+        int32 sides = folded ? 1 : 2;
         int32 speakers = this.channelCount;
         Pan p = pan;
         float64 left = cone;
@@ -1924,7 +1971,10 @@ type resource Engine {
             // The panner's input: the frame's channels down-mixed to stereo as `mixInto` mixes them, when more.
             float64 inL = cast<float64>(x[0]);
             float64 inR = stereo ? cast<float64>(x[1]) : 0;
-            if (inputs > 2) {
+            if (placed != null) {
+                inL = cast<float64>(placed[cast<isize>(i)]);
+                inR = cast<float64>(placed[cast<isize>(QUANTUM + i)]);
+            } else if (inputs > 2) {
                 inL = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 0));
                 inR = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 1));
             }
@@ -1947,8 +1997,8 @@ type resource Engine {
                 }
                 float64 there = 0;
                 c = 0;
-                while (c < placed) {
-                    float32 w = this.weight(inputs: placed, outputs: speakers, channel: c, target: d);
+                while (c < sides) {
+                    float32 w = this.weight(inputs: sides, outputs: speakers, channel: c, target: d);
                     if (w != 0) { there = there + cast<float64>(w) * y[cast<isize>(c)]; }
                     c = c + 1;
                 }
@@ -1961,6 +2011,46 @@ type resource Engine {
         this.outputs[slot].channels = speakers;
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
         return left;
+    }
+
+    // `blendPan` for a muffled voice: its placed half's input, its block's stereo down-mix, filtered and levelled apart from
+    // the unpanned half's, and both then paused and faded.
+    @noheap unsafe fn float64 blendMuffled(int64 slot, const ref EngineNode n, float64 distance, bool fresh, ref InlineArray<int64>#(15) ps,
+                                           ref InlineArray<Cursor>#(15) cursors, ref InlineArray<float64>#(15) values, isize moving,
+                                           bool still, Pan pan, float64 cone, float64 step, Cursor bc, int64 blend, bool blendSteady,
+                                           float64 level, const ref PanRules by) {
+        int32 inputs = this.outputs[slot].channels;
+        bool stereo = inputs > 1;
+        InlineArray<float32>#(256) apart = [0.0; (256)];
+        InlineArray<float32>#(32) x = [0.0; (32)];
+        isize frames = cast<isize>(QUANTUM);
+        isize i = 0;
+        while (i < frames) {
+            int32 c = 0;
+            while (c < inputs) {
+                x[cast<isize>(c)] = this.blocks[this.sampleAt(slot: slot, channel: cast<int64>(c)) + cast<int64>(i)];
+                c = c + 1;
+            }
+            apart[i] = inputs > 2 ? this.mixedTo(x: x, inputs: inputs, target: 0) : x[0];
+            apart[frames + i] = inputs > 2 ? this.mixedTo(x: x, inputs: inputs, target: 1) : x[1];
+            i = i + 1;
+        }
+        UnsafePtr<float32> l = addr(of: apart[0]);
+        UnsafePtr<float32> r = addr(of: apart[frames]);
+        UnsafePtr<float32> none = null;
+        muffle(kept: n.state, distance: distance, rate: cast<float64>(this.rate), fresh: fresh, l: l, r: stereo ? r : none);
+        Player p = this.players[slot];
+        i = 0;
+        while (i < frames) {
+            int64 frame = this.clock + cast<int64>(i);
+            float32 g = cast<float32>(p.levelAt(frame: frame)) * cast<float32>(n.levelAt(frame: frame));
+            l[i] = l[i] * g;
+            r[i] = r[i] * g;
+            i = i + 1;
+        }
+        this.applyEnds(slot: slot, n: n);
+        return this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, moving: moving, still: still, pan: pan, cone: cone,
+                             step: step, bc: bc, blend: blend, blendSteady: blendSteady, level: level, by: by, placed: l);
     }
 
     // A frame's `inputs` channels, `x`, mixed to stereo channel `target` as `mixInto` mixes them: the first that goes to

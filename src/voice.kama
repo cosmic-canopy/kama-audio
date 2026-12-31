@@ -19,6 +19,11 @@
 //   none at that many `refDistance`s from the listener to the middle at it, and by `heightSpread()`, as much of the
 //   square of its elevation's sine, so all of it one straight above or below is in the middle. Both are 0 by default, off,
 //   and its distance's gain is unchanged by either.
+// - **Placed, it may be muffled** (decision 135), past Web Audio's, by one low-pass filter it carries, its input's, before it
+//   is panned: by `airAbsorption()`, the highs the air takes over its distance, and by an occlusion the program sets, a
+//   level, `occlusionGain()`, and a cutoff, `occlusionFrequency()`, for what stands between it and the listener. The lower of
+//   the two cutoffs is the filter's. An occlusion glides to what it is set to over `occlusionTime()`, and one a voice starts
+//   with is there from its first frame. By default there is neither. Muffled, its pause and its fade out are after its filter.
 // - **`spatialBlend()` blends it from unpanned to placed** (decision 118): a-rate, 0 by default, its nominal range
 //   [0, 1], to which the render clamps it. At 0 the voice is heard as a buffer source into a gain, its channels as its
 //   buffer's, and its place and distance unheard; at 1 as that gain into a panner, stereo; and between, each output
@@ -39,7 +44,11 @@ import { audio::graph::heldGain, audio::graph::modelValue,
          audio::graph::coneInnerAngleOf, audio::graph::setConeInnerAngleOf, audio::graph::coneOuterAngleOf,
          audio::graph::setConeOuterAngleOf, audio::graph::coneOuterGainOf, audio::graph::setConeOuterGainOf,
          audio::graph::NEAR_SPREAD, audio::graph::HEIGHT_SPREAD, audio::graph::spreadsInRange, audio::graph::nearSpreadOf,
-         audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, audio::graph::keepPlace, AudioNode,
+         audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, audio::graph::keepPlace,
+         audio::graph::AIR_ABSORPTION, audio::graph::OCCLUSION_GAIN, audio::graph::OCCLUSION_FREQUENCY, audio::graph::OCCLUSION_TIME,
+         audio::graph::mufflingInRange, audio::graph::airAbsorptionOf, audio::graph::setAirAbsorptionOf, audio::graph::occlusionGainOf,
+         audio::graph::setOcclusionGainOf, audio::graph::occlusionFrequencyOf, audio::graph::setOcclusionFrequencyOf,
+         audio::graph::occlusionTimeOf, audio::graph::setOcclusionTimeOf, AudioNode,
          BaseAudioContext, AudioError, AudioParam, AudioBuffer, AudioBufferSourceOptions, PannerOptions, PanningModelType,
          DistanceModelType };
 
@@ -58,7 +67,7 @@ fn float64 heldDistanceGain(DistanceModelType model, float64 distance, float64 r
 comptime int32 PLACE = cast<int32>(VOICE_PLACE);
 
 // A voice's options: a buffer source's, but its buffer, which a value cannot hold; its level; its blend; a panner's;
-// and its two spreads, off by default.
+// its two spreads, off by default; and what muffles it, nothing by default.
 type value VoiceOptions {
     public AudioBufferSourceOptions source = AudioBufferSourceOptions.make();
     public float32 gain = 1;
@@ -66,6 +75,10 @@ type value VoiceOptions {
     public PannerOptions panner = PannerOptions.make();
     public float64 nearSpread = 0;
     public float64 heightSpread = 0;
+    public float64 airAbsorption = 0;            // 1 the air's own, over its distance in metres
+    public float64 occlusionGain = 1;            // from 0 to 1, open
+    public float64 occlusionFrequency = 20000;   // its low-pass's cutoff in Hz, open from 20,000
+    public float64 occlusionTime = 0.1;          // the seconds a change of either glides over
 
     public ctor make() {
         this.source = AudioBufferSourceOptions.make();
@@ -74,6 +87,10 @@ type value VoiceOptions {
         this.panner = PannerOptions.make();
         this.nearSpread = 0;
         this.heightSpread = 0;
+        this.airAbsorption = 0;
+        this.occlusionGain = 1;
+        this.occlusionFrequency = 20000;
+        this.occlusionTime = 0.1;
     }
 }
 
@@ -82,15 +99,18 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
 
     private ctor adopt(NodeHold hold) { this.hold = give hold; }
 
-    // A voice in `context`, its make sent with its playback's values, then each of its level's, its blend's, its panner's
-    // and its spreads' that is not its default. `Range` for a loop point, a playback rate, a detune, a level or a blend not
-    // finite (Web Audio's IDL's `TypeError`) or a spread or a panner's value out of its range, then
+    // A voice in `context`, its make sent with its playback's values, then each of its level's, its blend's, its panner's,
+    // its spreads' and its muffling's that is not its default. `Range` for a loop point, a playback rate, a detune, a level or
+    // a blend not finite (Web Audio's IDL's `TypeError`) or a spread, a muffling's or a panner's value out of its range, then
     // `NotSupported` for "HRTF", before anything is taken; then the make's own (`NodeHold.take`), `TooManyParameters`
     // among them when the pool has fewer than its four chunks free; and a refusal changes nothing.
     public ctor Result<VoiceNode, AudioError> make(BaseAudioContext context, VoiceOptions options) {
         AudioBufferSourceOptions so = options.source;
         if (!playbackFinite(options: so) || !finite(value: options.gain) || !finite(value: options.spatialBlend)
-            || !spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread)) {
+            || !spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread)
+            || !mufflingInRange(airAbsorption: options.airAbsorption, occlusionGain: options.occlusionGain,
+                                occlusionFrequency: options.occlusionFrequency, occlusionTime: options.occlusionTime,
+                                rate: context.sampleRate())) {
             return Result::Err(error: AudioError::Range);
         }
         Optional<AudioError> refused = placeRefusal(options: options.panner);
@@ -103,6 +123,10 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         if (options.spatialBlend != 0) { more = more + 1; }
         if (options.nearSpread != 0) { more = more + 1; }
         if (options.heightSpread != 0) { more = more + 1; }
+        if (options.airAbsorption != 0) { more = more + 1; }
+        if (options.occlusionGain != 1) { more = more + 1; }
+        if (options.occlusionFrequency != 20000) { more = more + 1; }
+        if (options.occlusionTime != 0.1) { more = more + 1; }
         Result<NodeHold, AudioError> taken =
             NodeHold.take(context: context, kind: NodeKind::Voice(playbackRate: so.playbackRate, detune: so.detune),
                           more: more);
@@ -124,6 +148,18 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         }
         if (options.heightSpread != 0) {
             Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: HEIGHT_SPREAD, value: options.heightSpread);
+        }
+        if (options.airAbsorption != 0) {
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: AIR_ABSORPTION, value: options.airAbsorption);
+        }
+        if (options.occlusionGain != 1) {
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: OCCLUSION_GAIN, value: options.occlusionGain);
+        }
+        if (options.occlusionFrequency != 20000) {
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: OCCLUSION_FREQUENCY, value: options.occlusionFrequency);
+        }
+        if (options.occlusionTime != 0.1) {
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: OCCLUSION_TIME, value: options.occlusionTime);
         }
         return Result::Ok(value: VoiceNode.adopt(hold: give h));
     }
@@ -283,6 +319,40 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> setHeightSpread(float64 heightSpread) {
         return setHeightSpreadOf(h: this.hold, first: PLACE, heightSpread: heightSpread);
+    }
+
+    // ---- what muffles it ---------------------------------------------------------------------------------------------
+
+    // How much of the air's own absorption it has over its distance, a unit a metre (decision 135): 0 by default, none, 1 as
+    // much as air at 20 °C and 50 % humidity, 2 as much as over twice the distance, and `Range` below 0 or not finite.
+    public const fn float64 airAbsorption() { return airAbsorptionOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setAirAbsorption(float64 airAbsorption) {
+        return setAirAbsorptionOf(h: this.hold, first: PLACE, airAbsorption: airAbsorption);
+    }
+
+    // Its level through what stands between it and the listener (decision 135): 1 by default, open, and `Range` outside 0 to
+    // 1. It glides to one set over `occlusionTime()`.
+    public const fn float64 occlusionGain() { return occlusionGainOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setOcclusionGain(float64 occlusionGain) {
+        return setOcclusionGainOf(h: this.hold, first: PLACE, occlusionGain: occlusionGain);
+    }
+
+    // The cutoff of what is heard through it, in Hz (decision 135): 20,000 by default, open there and past it, and `Range` not
+    // above 0 or not finite. It glides to one set over `occlusionTime()`, by equal ratios.
+    public const fn float64 occlusionFrequency() { return occlusionFrequencyOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setOcclusionFrequency(float64 occlusionFrequency) {
+        return setOcclusionFrequencyOf(h: this.hold, first: PLACE, occlusionFrequency: occlusionFrequency);
+    }
+
+    // The seconds a change of either glides over, the next one on, to whole quanta, one at least: 0.1 by default, and `Range`
+    // below 0, not finite, or past what the graph counts in frames.
+    public const fn float64 occlusionTime() { return occlusionTimeOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setOcclusionTime(float64 occlusionTime) {
+        return setOcclusionTimeOf(h: this.hold, first: PLACE, occlusionTime: occlusionTime);
     }
 
     // ---- its connections ---------------------------------------------------------------------------------------------

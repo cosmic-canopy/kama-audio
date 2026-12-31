@@ -7,6 +7,16 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A far sound loses its highs as the air takes them, and a sound behind something is dulled by it (decision 135, 2026-12-30),
+  one low-pass a voice. Both are off until asked for.
+  - **`airAbsorption`** on `VoiceOptions`, `SoundOptions` and `SoundRecord`, with setters: 0 by default, and 1 as much as air at
+    20 °C and 50 % humidity takes (ISO 9613-1), a cutoff of 7.8 kHz at 30 m and 4.0 at 100. `MixerOptions.unitsPerMetre`, 1
+    by default, says how many of the program's units a metre is.
+  - **`Emitter.setOcclusion(gain:, frequency:)`** says what stands between an emitter and the listener, a level and a low-pass's
+    cutoff, which the program finds; both glide over `occlusionTime`, 0.1 s by default. A voice behind something is weighed
+    by that level in a steal. A `VoiceNode` has the same: `occlusionGain`, `occlusionFrequency` and `occlusionTime`.
+  - A voice node takes 192 B more of a context's memory for it.
+
 - Sound cones, a sound heard by which way it faces (decision 135, 2026-12-30): Web Audio's `coneInnerAngle`,
   `coneOuterAngle` and `coneOuterGain`, 360, 360 and 0 by default, no cone.
   - `PannerNode` has them as Web Audio's, by its orientation, which until now changed nothing.

@@ -13,16 +13,21 @@
 //   its getter answers the exact value set, which every copy of the node sees (decision 106), kept in the node's own
 //   block (decision 135).
 // - **A voice's two spreads** (decision 134) are attributes of the same kind past a panner's, which no `PannerNode` has:
-//   `nearSpread` finite and at least 0, and `heightSpread` from 0 to 1.
+//   `nearSpread` finite and at least 0, and `heightSpread` from 0 to 1; and so is what muffles it (decision 135):
+//   `airAbsorption` finite and at least 0, `occlusionGain` from 0 to 1, `occlusionFrequency` finite and above 0, and
+//   `occlusionTime` at least 0 and no longer than the graph counts in frames.
 
 import { audio::PannerOptions, audio::PanningModelType, audio::DistanceModelType, audio::AudioError, NodeHold,
          PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER,
-         CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, finite };
+         CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN, OCCLUSION_FREQUENCY,
+         OCCLUSION_TIME, finite, frameAt };
 
 export { placeRefusal, placeAssigns, assignPlace, modelValue, panningModelOf, setPanningModelOf, distanceModelOf,
          setDistanceModelOf, refDistanceOf, setRefDistanceOf, maxDistanceOf, setMaxDistanceOf, rolloffFactorOf,
          setRolloffFactorOf, coneInnerAngleOf, setConeInnerAngleOf, coneOuterAngleOf, setConeOuterAngleOf, coneOuterGainOf,
-         setConeOuterGainOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf, keepPlace };
+         setConeOuterGainOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf, keepPlace,
+         mufflingInRange, airAbsorptionOf, setAirAbsorptionOf, occlusionGainOf, setOcclusionGainOf, occlusionFrequencyOf,
+         setOcclusionFrequencyOf, occlusionTimeOf, setOcclusionTimeOf };
 
 // The attribute `which`, by its index in a panner, which the node's own block keeps past its parameters (decision 135),
 // and its set.
@@ -228,4 +233,50 @@ fn float64 heightSpreadOf(const ref NodeHold h, int32 first) { return placeKept(
 fn Result<Unit, AudioError> setHeightSpreadOf(ref NodeHold h, int32 first, float64 heightSpread) {
     if (!heightInRange(value: heightSpread)) { return Result::Err(error: AudioError::Range); }
     return keepPlace(h: h, first: first, which: HEIGHT_SPREAD, value: heightSpread);
+}
+
+// Whether what muffles a voice is each in range.
+fn bool airInRange(float64 value) { return value >= 0 && value - value == 0; }
+
+fn bool occlusionGainInRange(float64 value) { return value >= 0 && value <= 1; }
+
+fn bool occlusionFrequencyInRange(float64 value) { return value > 0 && value - value == 0; }
+
+fn bool occlusionTimeInRange(float64 value, float32 rate) { return frameAt(time: value, sampleRate: rate).isSome(); }
+
+fn bool mufflingInRange(float64 airAbsorption, float64 occlusionGain, float64 occlusionFrequency, float64 occlusionTime, float32 rate) {
+    return airInRange(value: airAbsorption) && occlusionGainInRange(value: occlusionGain)
+        && occlusionFrequencyInRange(value: occlusionFrequency) && occlusionTimeInRange(value: occlusionTime, rate: rate);
+}
+
+// A voice's `airAbsorption`, 0 by default: `Range` below 0 or not finite.
+fn float64 airAbsorptionOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: AIR_ABSORPTION); }
+
+fn Result<Unit, AudioError> setAirAbsorptionOf(ref NodeHold h, int32 first, float64 airAbsorption) {
+    if (!airInRange(value: airAbsorption)) { return Result::Err(error: AudioError::Range); }
+    return keepPlace(h: h, first: first, which: AIR_ABSORPTION, value: airAbsorption);
+}
+
+// A voice's `occlusionGain`, 1 by default: `Range` outside 0 to 1.
+fn float64 occlusionGainOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: OCCLUSION_GAIN); }
+
+fn Result<Unit, AudioError> setOcclusionGainOf(ref NodeHold h, int32 first, float64 occlusionGain) {
+    if (!occlusionGainInRange(value: occlusionGain)) { return Result::Err(error: AudioError::Range); }
+    return keepPlace(h: h, first: first, which: OCCLUSION_GAIN, value: occlusionGain);
+}
+
+// A voice's `occlusionFrequency`, in Hz, 20,000 by default: `Range` not above 0 or not finite.
+fn float64 occlusionFrequencyOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: OCCLUSION_FREQUENCY); }
+
+fn Result<Unit, AudioError> setOcclusionFrequencyOf(ref NodeHold h, int32 first, float64 occlusionFrequency) {
+    if (!occlusionFrequencyInRange(value: occlusionFrequency)) { return Result::Err(error: AudioError::Range); }
+    return keepPlace(h: h, first: first, which: OCCLUSION_FREQUENCY, value: occlusionFrequency);
+}
+
+// A voice's `occlusionTime`, in seconds, 0.1 by default: `Range` below 0, not finite, or past what the graph counts in frames.
+fn float64 occlusionTimeOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: OCCLUSION_TIME); }
+
+fn Result<Unit, AudioError> setOcclusionTimeOf(ref NodeHold h, int32 first, float64 occlusionTime) {
+    if (!occlusionTimeInRange(value: occlusionTime, rate: h.sampleRate())) { return Result::Err(error: AudioError::Range); }
+    return keepPlace(h: h, first: first, which: OCCLUSION_TIME, value: occlusionTime);
 }

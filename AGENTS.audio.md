@@ -9089,7 +9089,7 @@ Those questions stay in kyoten's `audio.md`.
        | a voice's place in the pool, with cones | 18 | 8 |
        | the default `parameterCapacity` | 1,600 | 800 |
        | a default context | 2,969,692 B | 2,872,092 B |
-       | a default mixer's 80 voice nodes, beside it | 0 | 80 blocks, 168 B each with the cones |
+       | a default mixer's 80 voice nodes, beside it | 0 | 80 blocks, 168 B each with the cones, 360 with 7e's filter |
 
        The node's own block is built: a voice's and a panner's attributes are first in the state decision 128 gave a node,
        the program side's exact and the audio side's rounded, 8 B a side of the nodes that have it. It also ends the
@@ -9114,6 +9114,31 @@ Those questions stay in kyoten's `audio.md`.
 
        What they cost a scene with none: sfx's 60,702,941 instructions a second of audio where it was 60,596,225, 0.2 % more,
        and the loop's the same; 31,064 B of a default mixer, 48 of them each of its 512 voices'; and 2.4 KB of sfx's web code.
+     - **What muffles a voice, 7e, built** as one low-pass and a level in the voice node, with these choices:
+       - *Real air's cutoff is where it has taken 3 dB,* by ISO 9613-1 at 20 °C and 50 %, and the filter is two equal poles. From 7
+         to 300 m and 1 to 16 kHz, where the air takes 12 dB or less, the two are 0.5 dB apart by their root mean square and
+         3.0 at most, which a test holds. Turned down, each measured the same way: a Butterworth, built first, 1.5 dB and 8.7,
+         since it stays flat and then falls too fast; one pole, 0.65 and 3.4, which far off leaves twice as much, 13 dB down
+         at 8 kHz and 300 m where the air takes 32 and two poles 19; and more poles, for highs that are gone by then. A
+         curve by distance that a game draws, as Unity's low-pass has, says nothing about air (AUD-62 is that curve).
+       - *An occlusion is a level and a cutoff the program sets on an emitter,* and finding the wall is the program's. Turned
+         down: one number from 0 to 1 with the package's own curve to a cutoff, since how much a wall takes is what the
+         wall is made of, which the game knows.
+       - *One filter, at the lower of the two cutoffs,* not two in a row: a wall between far places takes highs the air has
+         taken already.
+       - *It is before the voice's bus,* so it muffles what the bus sends to a reverb too. An obstruction of the direct sound
+         alone needs a send a voice, and is AUD-63.
+       - *A cone stays a level alone,* as decided for 7d. A curve over the cutoff by a parameter, the cone's angle among
+         them, was looked at: it is one more target of a sound's curves with a base of its own, not the few lines a row of
+         this step could hold, so it is AUD-62.
+       - *`unitsPerMetre` is the mixer's,* FMOD's distance factor, since the units are the program's and not a sound's.
+
+       What it costs: sfx's scene, whose sounds ask for nothing, 60,891,924 instructions a second of audio where it was
+       60,702,941, 0.3 % more, and the loop 1,241,025 where it was 1,236,900; with every sound of sfx's asking for real air,
+       within the distance where there is no filter, 0.2 % more than that, and with each 50 times as far, all of them
+       filtered, 1.7 % more. In a container on aarch64. 20,168 B of a default mixer, 192 each of its 80 voice nodes' and 8 each
+       of its 512 voices' most of it; and 5.4 KB of sfx's web code on the page route, whose program and worklet each hold
+       it, and 2.8 on the isolated.
 
 ## Where the truth is
 

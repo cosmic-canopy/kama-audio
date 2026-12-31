@@ -1356,6 +1356,7 @@ unsafe fn string heldToTheLowerTier() {
     InlineArray<float64>#(6) rolloff = [1, 1, 1, 0.5, 2, 1];
     InlineArray<float64>#(6) nearSpread = [2, 2, 2, 0, 3.5, 2];
     InlineArray<float64>#(6) heightSpread = [1, 1, 1, 0, 0.5, 1];
+    InlineArray<float64>#(6) airAbsorption = [0, 0, 0, 4, 50, 0];
     InlineArray<isize>#(6) into = [0, 1, 2, 0, 1, 2];
     InlineArray<int64>#(6) frames = [150, 420, 900, 333, 640, 211];
     DynamicArray<AudioBuffer> buffers = DynamicArray::<AudioBuffer>.empty();
@@ -1375,6 +1376,7 @@ unsafe fn string heldToTheLowerTier() {
         so.rolloffFactor = rolloff[k];
         so.nearSpread = nearSpread[k];
         so.heightSpread = heightSpread[k];
+        so.airAbsorption = airAbsorption[k];
         Result<Sound, AudioError> rs = soundOn(mixer: m, buffer: buffer, options: so);
         Sound s = match (give rs) { case Ok(value: q): give q; case Err(error: e): { string n = named(e: e); return "sound ${k} was ${n}"; } };
         if (into[k] == 1) { why = takes(r: s.setBus(bus: x), what: "sound ${k}'s bus"); }
@@ -1450,6 +1452,7 @@ unsafe fn string heldToTheLowerTier() {
                 vo.panner.rolloffFactor = rolloff[which];
                 vo.nearSpread = nearSpread[which];
                 vo.heightSpread = heightSpread[which];
+                vo.airAbsorption = airAbsorption[which];
             }
             Result<VoiceNode, AudioError> rn = VoiceNode.make(context: c, options: vo);
             VoiceNode node = match (give rn) { case Ok(value: n): give n; case Err(error: e): { string n = named(e: e); return "the voice node made by hand for play ${plays} was ${n}"; } };

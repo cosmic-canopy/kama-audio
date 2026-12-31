@@ -723,6 +723,18 @@
           },
           "code": 262009,
           "why": "A panner's and a voice's attributes in the node's own block, then the cone, and which way a sound faces (AUD-30's step 7d, decision 135): the cone's law and the voice's glide in the render, the setters of a sound's cone and an emitter's orientation, each voice's node turned as its emitter is, and the three game parameters that read them."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 188060,
+            "sfx.js": 13972,
+            "sfx-worklet.js": 65338
+          },
+          "code": 267370,
+          "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, held twice on the page route, in the program and in the worklet's instance; and the mixer's air absorption, units a metre and occlusion."
         }
       ]
     },
@@ -1388,6 +1400,17 @@
           },
           "code": 200127,
           "why": "A panner's and a voice's attributes in the node's own block, then the cone, and which way a sound faces (AUD-30's step 7d, decision 135): the cone's law and the voice's glide in the render, the setters of a sound's cone and an emitter's orientation, each voice's node turned as its emitter is, and the three game parameters that read them."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 188859,
+            "sfx.js": 14038
+          },
+          "code": 202897,
+          "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, held twice on the page route, in the program and in the worklet's instance; and the mixer's air absorption, units a metre and occlusion."
         }
       ]
     }

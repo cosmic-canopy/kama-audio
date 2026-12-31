@@ -15,17 +15,23 @@
 //   none, until set: `setOrientation(x:, y:, z:)`, a direction of any length, turns each of its voices at the mixer's next
 //   update, gliding as a move does. A sound with a cone (`SoundOptions.coneInnerAngle`) is heard by it, and so do the
 //   curves by `ParameterType::ConeAngle` and `Orientation` read it.
+// - **Something may stand between it and the listener** (decision 135), which the program finds and says:
+//   `setOcclusion(gain:, frequency:)`, a level through it and a low-pass's cutoff in Hz, 1 and 20,000, open, until set. Each
+//   placed voice at it is heard through both from the mixer's next update, gliding over `occlusionTime`, 0.1 s by default, and
+//   a play begins through them. A steal weighs the level.
 // - **It has a velocity, the program's to set** (decision 133), `setVelocity(x:, y:, z:)` in the program's units a
 //   second, 0 until set: what a curve by its voices' speed reads (`audio::sound::ParameterType`). It moves nothing.
 // - **It may hold a game parameter's value of its own** (decision 133, `audio::sound::GameParameter`), which the curves
 //   of every voice playing at it read in place of the mixer's: `setParameter(parameter:, value:)`, an enemy's own
 //   speed. The first set is there at once and one after it moves there at the parameter's speeds;
 //   `clearParameter(parameter:)` has its voices read the mixer's again.
-// - **A refusal changes nothing:** a position, an orientation or a velocity not finite, or a smoothing time below 0, not finite, or
+// - **A refusal changes nothing:** a position, an orientation or a velocity not finite, an occlusion's level outside 0 to 1 or
+//   its cutoff not above 0 or not finite, or a smoothing time or an occlusion's below 0, not finite, or
 //   past what the graph counts in frames, `Range`; every emitter the mixer declared held, `TooManyEmitters`; and no
 //   room in the mixer's memory, `OutOfMemory`.
 
-import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::ParameterState,
+import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Occlusion, audio::mix::ParameterState,
+         audio::graph::mufflingInRange,
          audio::mix::finite, audio::mix::countable, SoundMixer, GameParameter, std::memory::Shared };
 
 export { Emitter, EmitterOptions };
@@ -39,8 +45,16 @@ type value EmitterOptions {
     public float32 orientationY = 0;
     public float32 orientationZ = 0;
     public float32 smoothingTime = 0.01;   // the seconds a move of its voices glides over, 0 a step (decision 110)
+    public float64 occlusionGain = 1;      // the level through what stands between it and the listener, 1 open (decision 135)
+    public float64 occlusionFrequency = 20000;   // and its low-pass's cutoff in Hz, open from 20,000
+    public float64 occlusionTime = 0.1;    // the seconds a change of either glides over
 
     public ctor make() {}
+}
+
+// Whether an occlusion is one a voice node takes at `rate`.
+fn bool occlusionIn(float64 gain, float64 frequency, float64 time, float32 rate) {
+    return mufflingInRange(airAbsorption: 0, occlusionGain: gain, occlusionFrequency: frequency, occlusionTime: time, rate: rate);
 }
 
 // What every copy of an emitter shares, drawn from its mixer's memory: the mixer's place, held from its make to its
@@ -90,6 +104,10 @@ type resource EmitterState {
 
     public fn void goAt(float32 x, float32 y, float32 z) { this.place.goAt(x: x, y: y, z: z); }
 
+    public const fn Occlusion occlusion() { return this.place.occlusion(); }
+
+    public fn void occludeBy(Occlusion between) { this.place.occludeBy(between: between); }
+
     public fn void smoothingSet(float32 smoothingTime) { this.place.smoothingSet(smoothingTime: smoothingTime); }
 
     // `parameter`'s value here set to `value` from the frame its mixer is at (`OwnValues.set`).
@@ -113,15 +131,18 @@ type resource Emitter implements Copyable<This>(bare: give) {
 
     private ctor adopt(Shared<EmitterState, AudioMemory> state) { this.state = give state; }
 
-    // An emitter in `mixer` at `options`' position, facing its orientation, its moves gliding over its smoothing time.
-    // `Range` for a position or an orientation not finite, or a smoothing time below 0, not finite or past what the graph counts in frames;
+    // An emitter in `mixer` at `options`' position, facing its orientation, heard through its occlusion, its moves gliding over
+    // its smoothing time. `Range` for a position or an orientation not finite, an occlusion out of range (`setOcclusion`), or a
+    // smoothing time or an occlusion's below 0, not finite or past what the graph counts in frames;
     // `TooManyEmitters` with every emitter the mixer declared held; `OutOfMemory` with no room in the mixer's memory for
     // its place or its state; and then nothing changes.
     public ctor Result<Emitter, AudioError> make(SoundMixer mixer, EmitterOptions options) {
         Shared<MixerState, AudioMemory> shared = mixer.stateFor(key: MixerKey.mint());
         if (!finite(value: options.positionX) || !finite(value: options.positionY) || !finite(value: options.positionZ)
             || !finite(value: options.orientationX) || !finite(value: options.orientationY) || !finite(value: options.orientationZ)
-            || !countable(seconds: options.smoothingTime, rate: shared.sampleRate())) {
+            || !countable(seconds: options.smoothingTime, rate: shared.sampleRate())
+            || !occlusionIn(gain: options.occlusionGain, frequency: options.occlusionFrequency, time: options.occlusionTime,
+                            rate: shared.sampleRate())) {
             return Result::Err(error: AudioError::Range);
         }
         if (!shared.hasEmitterRoom()) { return Result::Err(error: AudioError::TooManyEmitters); }
@@ -129,7 +150,9 @@ type resource Emitter implements Copyable<This>(bare: give) {
         Optional<Shared<EmitterPlace, AudioMemory>> placed =
             try new(allocator: memory) EmitterPlace.make(x: options.positionX, y: options.positionY, z: options.positionZ,
                                                          facesX: options.orientationX, facesY: options.orientationY,
-                                                         facesZ: options.orientationZ, smoothingTime: options.smoothingTime, memory: memory);
+                                                         facesZ: options.orientationZ, smoothingTime: options.smoothingTime,
+                                                         between: Occlusion.of(gain: options.occlusionGain, frequency: options.occlusionFrequency,
+                                                                               time: options.occlusionTime), memory: memory);
         Shared<EmitterPlace, AudioMemory> place = match (give placed) {
             case Some(value: p): give p;
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
@@ -173,6 +196,35 @@ type resource Emitter implements Copyable<This>(bare: give) {
     public fn Result<Unit, AudioError> setOrientation(float32 x, float32 y, float32 z) {
         if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
         this.state.turnTo(x: x, y: y, z: z);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // What stands between it and the listener as last set: the level through it, 1 open, its low-pass's cutoff in Hz, open from
+    // 20,000, and the seconds a change of either glides over.
+    public const fn float64 occlusionGain() { Occlusion o = this.state.occlusion(); return o.gain; }
+
+    public const fn float64 occlusionFrequency() { Occlusion o = this.state.occlusion(); return o.frequency; }
+
+    public const fn float64 occlusionTime() { Occlusion o = this.state.occlusion(); return o.time; }
+
+    // Sets what stands between it and the listener (decision 135), 1 and 20,000 for nothing: each placed voice at it glides to
+    // both from the mixer's next update, over `occlusionTime()`, one going on from where it has come to. `Range` for a level
+    // outside 0 to 1, or a cutoff not above 0 or not finite; and then nothing changes.
+    public fn Result<Unit, AudioError> setOcclusion(float64 gain, float64 frequency) {
+        return this.occludeBy(between: Occlusion.of(gain: gain, frequency: frequency, time: this.occlusionTime()));
+    }
+
+    // Sets the seconds a change of its occlusion glides over, from the next one on, to whole quanta of 128 frames, one at
+    // least. `Range` for one below 0, not finite, or past what the graph counts in frames; and then nothing changes.
+    public fn Result<Unit, AudioError> setOcclusionTime(float64 occlusionTime) {
+        return this.occludeBy(between: Occlusion.of(gain: this.occlusionGain(), frequency: this.occlusionFrequency(), time: occlusionTime));
+    }
+
+    private fn Result<Unit, AudioError> occludeBy(Occlusion between) {
+        if (!occlusionIn(gain: between.gain, frequency: between.frequency, time: between.time, rate: this.state.sampleRate())) {
+            return Result::Err(error: AudioError::Range);
+        }
+        this.state.occludeBy(between: between);
         return Result::Ok(value: Unit::Unit);
     }
 

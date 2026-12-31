@@ -759,6 +759,18 @@
           },
           "code": 185882,
           "why": "A panner's and a voice's attributes in the node's own block, and a panner's cone (AUD-30's step 7d, decision 135): the render's pan reads an orientation and works the cone's angle and gain."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 111144,
+            "loop.js": 13846,
+            "loop-worklet.js": 65363
+          },
+          "code": 190353,
+          "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, which the engine links whether or not a program has a voice. The page builds hold it twice, in the program and in the worklet's instance."
         }
       ]
     },
@@ -1457,6 +1469,17 @@
           },
           "code": 123031,
           "why": "A panner's and a voice's attributes in the node's own block, and a panner's cone (AUD-30's step 7d, decision 135): the render's pan reads an orientation and works the cone's angle and gain."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 111002,
+            "loop.js": 13944
+          },
+          "code": 124946,
+          "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, which the engine links whether or not a program has a voice. The page builds hold it twice, in the program and in the worklet's instance."
         }
       ]
     },
@@ -2206,6 +2229,18 @@
           },
           "code": 184421,
           "why": "A panner's and a voice's attributes in the node's own block, and a panner's cone (AUD-30's step 7d, decision 135): the render's pan reads an orientation and works the cone's angle and gain."
+        },
+        {
+          "date": "2026-12-30",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 109753,
+            "loop.js": 13852,
+            "loop-worklet.js": 65363
+          },
+          "code": 188968,
+          "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, which the engine links whether or not a program has a voice. The page builds hold it twice, in the program and in the worklet's instance."
         }
       ]
     }

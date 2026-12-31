@@ -27,12 +27,14 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
          samplesFrom, blockFrom, QUANTUM, frameAt, positionAt, Timelines, NO_EVENT, SET_VALUE, LINEAR_RAMP,
          EXPONENTIAL_RAMP, SET_TARGET, CURVE, CURVE_END, isRamp, Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor,
          std::collections::ConstView, std::math::ceil, BIQUAD_PARAMETERS, biquadInitial, biquadFloats,
-         COMPRESSOR_PARAMETERS, compressorInitial, compressorFloats, meterParameters, meterInitial, meterFloats };
+         COMPRESSOR_PARAMETERS, compressorInitial, compressorFloats, meterParameters, meterInitial, meterFloats,
+         MUFFLING_FLOATS };
 
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, RowBuffer, HeldBuffer, Looping,
          SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
-         CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, VOICE_CONED, NEAR_SPREAD, HEIGHT_SPREAD, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
+         CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, VOICE_CONED, NEAR_SPREAD, HEIGHT_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN,
+         OCCLUSION_FREQUENCY, OCCLUSION_TIME, VOICE_MUFFLING, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
 // source's and a voice's `playbackRate` and `detune`, a stereo panner's `pan`, and a compressor's `makeupGain` at its
@@ -139,6 +141,14 @@ type enum NodeKind {
         };
     }
 
+    // Attribute `index`'s default, past its parameters, as the program reads it: the double `initial` rounds.
+    @noheap public const fn float64 keeps(int64 index) {
+        return match (this) {
+            case Voice(playbackRate: r, detune: d): index == VOICE_PLACE + OCCLUSION_TIME ? 0.1 : cast<float64>(this.initial(index: index));
+            case _: cast<float64>(this.initial(index: index));
+        };
+    }
+
     // The most channels the node's input takes when it is not fixed: Web Audio's "clamped-max" at a panner's and a
     // stereo panner's `channelCount` of 2, and 0 for every other's "max", the most of its inputs': a compressor's too,
     // past Web Audio's cap of 2 (decision 131), so a wider bus is compressed whole.
@@ -176,7 +186,7 @@ type enum NodeKind {
             case BiquadFilter: biquadFloats(capacity: capacity);
             case DynamicsCompressor(makeup: m, automatic: a, keyed: y): compressorFloats(capacity: capacity, rate: rate, keyed: y);
             case Meter(channels: c): meterFloats(capacity: capacity);
-            case Voice(playbackRate: r, detune: d): VOICE_CONED + 1;
+            case Voice(playbackRate: r, detune: d): VOICE_MUFFLING + MUFFLING_FLOATS;
             case _: this.attributes();
         };
     }
@@ -206,15 +216,22 @@ comptime int64 CONE_INNER = 11;
 comptime int64 CONE_OUTER = 12;
 comptime int64 CONE_OUTER_GAIN = 13;
 
-// A voice's two past a panner's fourteen (decision 134), each an attribute at its index from where its place begins, and
-// off at 0: how far it narrows by nearness, `nearSpread`, and by height, `heightSpread`; and how many attributes it has.
+// A voice's six past a panner's fourteen, each an attribute at its index from where its place begins: how far it narrows by
+// nearness, `nearSpread`, and by height, `heightSpread`, each off at 0 (decision 134); how much of the air's own absorption
+// it has, `airAbsorption`, none at 0; and its occlusion's level, 1 open, its cutoff in Hz, open from 20,000, and the seconds
+// a change of either glides over (decision 135, `muffling.kama`); and how many attributes it has.
 comptime int64 NEAR_SPREAD = 14;
 comptime int64 HEIGHT_SPREAD = 15;
-comptime int64 VOICE_ATTRIBUTES = 10;
+comptime int64 AIR_ABSORPTION = 16;
+comptime int64 OCCLUSION_GAIN = 17;
+comptime int64 OCCLUSION_FREQUENCY = 18;
+comptime int64 OCCLUSION_TIME = 19;
+comptime int64 VOICE_ATTRIBUTES = 14;
 
 // Where a voice's state, past its attributes, keeps its cone's gain as it was last heard, by which it never steps
-// (`Engine.pan`): -1 before its playback's first placed frame.
-comptime int64 VOICE_CONED = 10;
+// (`Engine.pan`): -1 before its playback's first placed frame; and past it its muffling's state (`muffling.kama`).
+comptime int64 VOICE_CONED = 14;
+comptime int64 VOICE_MUFFLING = 15;
 
 @noheap fn float32 pannerInitial(int64 index) {
     if (index == 3) { return 1; }               // orientationX
@@ -240,7 +257,11 @@ comptime int64 VOICE_PLACE = 4;
     if (index == 1) { return detune; }
     if (index == VOICE_GAIN) { return 1; }
     if (index == VOICE_BLEND) { return 0; }
-    return pannerInitial(index: index - VOICE_PLACE);
+    int64 which = index - VOICE_PLACE;
+    if (which == OCCLUSION_GAIN) { return 1; }
+    if (which == OCCLUSION_FREQUENCY) { return 20000; }
+    if (which == OCCLUSION_TIME) { return 0.1; }
+    return pannerInitial(index: which);
 }
 
 // The listener's parameters (decision 105), the context's own: `positionX` to `positionZ`, `forwardX` to `forwardZ`
@@ -1811,7 +1832,7 @@ type resource ContextState {
         }
         i = 0;
         while (i < kind.attributes()) {
-            this.writeKept(node: node, at: i, value: cast<float64>(kind.initial(index: count + i)));
+            this.writeKept(node: node, at: i, value: kind.keeps(index: count + i));
             i = i + 1;
         }
     }

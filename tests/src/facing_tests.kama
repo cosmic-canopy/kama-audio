@@ -209,14 +209,17 @@ unsafe fn string turnsAsByHand() {
 
 // A sound given its cone before update `at` of its voice at an emitter `x` to the side, facing `fx` along X: from that
 // update its voice goes to `left` of its level 1 in 10 ms at most, or is there from its first frame where it had not started;
-// which way it faces lands with the cone, not an update after it, when a node turned nowhere yet faces along X.
+// which way it faces lands with the cone, whole and not an update after it, when a node turned nowhere yet faces along X,
+// however long the emitter's turns glide.
 unsafe fn string conedAsItPlays(int32 at, float32 x, float32 fx, float64 left, const ref string what) {
     string why = "";
     Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 1536), emitters: 4);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
     Optional<Sound> rs = toneIn(mixer: m, frames: 1536, options: placedOptions(), why: why);
     Sound s = match (give rs) { case Some(value: v): give v; case None: { return why; } };
-    Optional<Emitter> re = madeIn(mixer: m, options: facingFrom(x: x, z: 0, fx: fx, fz: 0), why: why);
+    EmitterOptions eo = facingFrom(x: x, z: 0, fx: fx, fz: 0);
+    eo.smoothingTime = 0.05;
+    Optional<Emitter> re = madeIn(mixer: m, options: eo, why: why);
     Emitter e = match (give re) { case Some(value: v): give v; case None: { return why; } };
     Optional<RenderRequest> rr = underWay(mixer: m, why: why);
     RenderRequest r = match (give rr) { case Some(value: v): give v; case None: { return why; } };
@@ -382,7 +385,7 @@ unsafe fn string asSet() {
 
 // The events a mixer's context holds after an update that followed a turn of its emitter, a voice there of a sound with
 // `cone`: none more for a sound with none, three more for one with; and none for one with a cone where it was set as it was.
-unsafe fn string turnedByACone(bool cone, bool turns) {
+unsafe fn string turnedByACone(bool cone, float32 fx, float32 fy, float32 fz) {
     string why = "";
     Optional<Mixer<OfflineAudioContext>> rm = placedMixer(options: stereoOf(length: 1024), emitters: 4);
     Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: x): give x; case None: { return "the mixer was refused"; } };
@@ -396,22 +399,26 @@ unsafe fn string turnedByACone(bool cone, bool turns) {
     Voice v = voiceOf(r: m.playAt(sound: s, emitter: e), why: why, what: "the play");
     updated(mixer: m, n: 3);
     isize before = eventsHeldIn(context: m.context());
-    if (why.isEmpty()) { why = takes(r: turns ? e.setOrientation(x: 2, y: 3, z: 4) : e.setOrientation(x: 1, y: 0, z: 1), what: "setOrientation"); }
+    if (why.isEmpty()) { why = takes(r: e.setOrientation(x: fx, y: fy, z: fz), what: "setOrientation"); }
     m.update();
     if (!why.isEmpty()) { return why; }
     isize more = eventsHeldIn(context: m.context()) - before;
-    bool due = cone && turns;
-    if (due != (more > 0)) { return "a turn left ${more} events more held"; }
+    bool due = cone && (fx != 1 || fy != 0 || fz != 1);
+    if (due != (more > 0)) { return "turned to ${fx}, ${fy}, ${fz} its voice held ${more} events more"; }
     return "";
 }
 
 unsafe fn string turnedOnlyByACone() {
-    string why = turnedByACone(cone: true, turns: true);
-    if (!why.isEmpty()) { return "with a cone: ${why}"; }
-    why = turnedByACone(cone: false, turns: true);
-    if (!why.isEmpty()) { return "with none: ${why}"; }
-    why = turnedByACone(cone: true, turns: false);
-    if (!why.isEmpty()) { return "with a cone, set as it was: ${why}"; }
+    string why = turnedByACone(cone: false, fx: 2, fy: 3, fz: 4);
+    if (!why.isEmpty()) { return "with no cone: ${why}"; }
+    // Set as it was, then turned by all three and by each alone.
+    InlineArray<float32>#(15) to = [1, 0, 1, 2, 3, 4, -1, 0, 1, 1, 1, 1, 1, 0, -1];
+    isize k = 0;
+    while (k < 15) {
+        why = turnedByACone(cone: true, fx: to[k], fy: to[k + 1], fz: to[k + 2]);
+        if (!why.isEmpty()) { return "with a cone: ${why}"; }
+        k = k + 3;
+    }
     return "";
 }
 
@@ -633,7 +640,8 @@ unsafe fn string eachAsLastSet() {
 }
 
 // A looping voice at 0.8, its level by its cone angle and which way the listener faces and its pitch by its orientation, at an
-// emitter turned at random before 32 updates, as the listener is: to the bit the voice by hand, given each change where it is due.
+// emitter turned at random before 32 updates, along one axis or all three, as the listener is: to the bit the voice by hand,
+// given each change where it is due.
 unsafe fn string curvedAtRandom(uint64 seed) {
     Rng rng = Rng.fromSeed(seed: seed);
     string why = "";
@@ -662,7 +670,11 @@ unsafe fn string curvedAtRandom(uint64 seed) {
     int64 u = 0;
     while (u < FRAMES / 128) {
         if (rng.nextFloat() < 0.4) {
-            faces = anywhere(rng: rng);
+            // Along one axis alone, three turns in four.
+            Axis next = anywhere(rng: rng);
+            float64 which = rng.nextFloat();
+            faces = Axis.of(x: which < 0.5 ? next.x : faces.x, y: which < 0.25 || (which >= 0.5 && which < 0.75) ? next.y : faces.y,
+                            z: which < 0.25 || which >= 0.75 ? next.z : faces.z);
             noted(why: why, r: e.setOrientation(x: f32(v: faces.x), y: f32(v: faces.y), z: f32(v: faces.z)), what: "a turn");
         }
         if (rng.nextFloat() < 0.2) { ear = turnedIn(rng: rng, at: anywhere(rng: rng)); listenAt(mixer: m, ear: ear, why: why); }
@@ -745,7 +757,7 @@ unsafe fn void facingTests(ref Tally t) {
     t.verdict(name: "facing: a cone given as it plays lands with which way its emitter faces, and before it starts from its first frame", why: conedLater());
     t.verdict(name: "facing: plays one after another on one voice node are each at their own cone from their first frame", why: eachPlayItsOwn());
     t.verdict(name: "facing: an emitter's orientation and a sound's cone answer as set, none by default, and are Range out of range", why: asSet());
-    t.verdict(name: "facing: a voice's node is turned only where its sound has a cone and its emitter turned", why: turnedOnlyByACone());
+    t.verdict(name: "facing: a voice's node is turned only where its sound has a cone and its emitter turned, by one axis or by all", why: turnedOnlyByACone());
     t.verdict(name: "facing: a voice and a play are weighed as their cones leave them", why: weighedByItsCone(turned: false));
     t.verdict(name: "facing: a voice is weighed as its emitter was last turned, before an update turns it", why: weighedByItsCone(turned: true));
     t.verdict(name: "facing: a voice silent outside its cone is virtual facing away, and heard once turned", why: virtualFacingAway());

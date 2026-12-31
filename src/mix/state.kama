@@ -12,7 +12,8 @@
 //   such a drop until a walk leaves none marked.
 // - **It keeps the mixer's game parameters** (decision 133, `Parameters`), and the levels their curves drive, each
 //   named weakly, so it keeps none; and it counts the mixer's updates, by which a bus made since the last is told.
-// - **`EmitterPlace`** is where an emitter was last set, which way it faces and the seconds its moves glide over, drawn from the mixer's
+// - **`EmitterPlace`** is where an emitter was last set, which way it faces, what stands between it and the listener
+//   (`Occlusion`) and the seconds its moves glide over, drawn from the mixer's
 //   memory and shared by the emitter and each voice playing at it, so a voice holds where its emitter last was once the
 //   emitter is dropped (decision 104).
 // - **`inRange`** is the upper tier's one range check of a level, a weight or a time: from 0 to the largest float32;
@@ -23,7 +24,7 @@
 
 import { audio::AudioMemory, Parameters, OwnValues, std::collections::FixedArray };
 
-export { MixerState, MixerKey, EmitterPlace, inRange, finite, countable, MOST_FLOAT, UNWIRED, GONE };
+export { MixerState, MixerKey, EmitterPlace, Occlusion, inRange, finite, countable, MOST_FLOAT, UNWIRED, GONE };
 
 // What the table holds for a voice node wired into no bus, and for one wired into a bus since dropped: no bus's serial.
 comptime int64 UNWIRED = 0;
@@ -163,8 +164,24 @@ type resource MixerState {
     public fn void goneLeft(bool left) { this.dropped = left; }
 }
 
-// Where an emitter was last set, which way it faces, and the seconds its moves glide over (decisions 104, 110 and 135),
-// shared by the emitter and each voice playing at it.
+// What the program says stands between an emitter and the listener (decision 135): the level through it, 1 open, its low-pass's
+// cutoff in Hz, open from 20,000, and the seconds a change of either glides over, as a voice node's three.
+type value Occlusion {
+    public float64 gain = 1;
+    public float64 frequency = 20000;
+    public float64 time = 0.1;
+
+    public ctor make() {}
+
+    public ctor of(float64 gain, float64 frequency, float64 time) {
+        this.gain = gain;
+        this.frequency = frequency;
+        this.time = time;
+    }
+}
+
+// Where an emitter was last set, which way it faces, what stands between it and the listener, and the seconds its moves
+// glide over (decisions 104, 110 and 135), shared by the emitter and each voice playing at it.
 type resource EmitterPlace {
     float32 px = 0;
     float32 py = 0;
@@ -176,12 +193,14 @@ type resource EmitterPlace {
     float32 vy = 0;
     float32 vz = 0;
     float32 glide = 0;
+    Occlusion between;     // what stands between it and the listener
     int64 moves = 0;       // how often it was set elsewhere than it was, facing or going otherwise
     OwnValues own;         // its own values of its mixer's game parameters (decision 133)
 
     public ctor make(float32 x, float32 y, float32 z, float32 facesX, float32 facesY, float32 facesZ, float32 smoothingTime,
-                     AudioMemory memory) {
+                     Occlusion between, AudioMemory memory) {
         this.own = OwnValues.make(memory: memory);
+        this.between = between;
         this.px = x;
         this.py = y;
         this.pz = z;
@@ -198,6 +217,10 @@ type resource EmitterPlace {
     public const fn float32 z() { return this.pz; }
 
     public const fn float32 smoothingTime() { return this.glide; }
+
+    public const fn Occlusion occlusion() { return this.between; }
+
+    public fn void occludeBy(Occlusion between) { this.between = between; }
 
     // Its own values of its mixer's game parameters, which what plays at it reads in place of the mixer's.
     public fn ref OwnValues values() { return this.own; }

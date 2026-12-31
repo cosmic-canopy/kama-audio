@@ -1660,7 +1660,8 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
 - **An attribute is a value no `AudioParam` answers** (decision 106), set by an `Assign` command, never automated, its
   index past the node's parameters. A panner's and a voice's are in the node's own block and take nothing of the pool
   (decision 135; § A node's state): a panner's `panningModel`, `distanceModel`, `refDistance`, `maxDistance` and
-  `rolloffFactor` are its 6 to 10, and a voice's its 10 to 14, with its two spreads its 15 and 16 (decision 134). The
+  `rolloffFactor` and its cone's three are its 6 to 13, and a voice's its 10 to 17, with its two spreads its 18 and 19 (decision
+  134) and what muffles it its 20 to 23. The
   program side keeps the exact float64 set, which its getter answers; `Assign` carries it as a float32, the value the
   render uses: a cast that rounds to the nearest, and goes to infinity past the largest finite float32, which the
   setters' ranges leave nothing to reach. A filter's `type` and a meter's times are parameters of the pool still, in
@@ -2499,7 +2500,8 @@ and every peer engine draw it at a node's creation:
   draws again. With no room the make is `OutOfMemory`, after the make's other refusals and before its row is taken, so
   a refusal changes nothing. A node with no state draws nothing.
 - **A panner's and a voice's attributes are in their block** (decision 135), the program side's, exact, first, then the
-  audio side's, rounded, first in its state: 128 bytes a panner and 168 a voice, whose cone's last gain is behind them. On the page route the program side
+  audio side's, rounded, first in its state: 128 bytes a panner and 360 a voice, whose cone's last gain and whose filter's sixteen numbers are
+  behind them (§ A voice in one node, What muffles it). On the page route the program side
   draws its own alone, and the far side its. So an attribute costs 8 bytes a side of the nodes that have it, where a
   place of the pool is 122, with a timeline and a snapshot's row no attribute uses.
 - **Its address crosses in its make's command,** `Command::Made`'s third field, as an install's samples' does (decision
@@ -3007,18 +3009,21 @@ three nodes stay, for a program that builds its own graph.
   - its level, `gain`, 1;
   - its `spatialBlend`, 0;
   - a panner's options, `panner` (`PannerOptions`);
-  - its `nearSpread` and its `heightSpread`, each 0, off (How near and height narrow it, below).
+  - its `nearSpread` and its `heightSpread`, each 0, off (How near and height narrow it, below);
+  - its `airAbsorption`, 0, off, and its `occlusionGain` 1, `occlusionFrequency` 20,000 and `occlusionTime` 0.1, open (What
+    muffles it, below).
 
   Each of Web Audio's is at its default, so a voice of the defaults is heard as a buffer source into a gain of 1.
 - **Its make sends its kind, with its playback's rate and detune, then its four chunks, then each value that is not
   its default:** as text, `made voice 0:1 at rate 1 detune 0`, four `chain …`, then its level's, its blend's, its
-  panner's and its two spreads' values as `assign`s, in that order. It has ten parameters, its own two, then eight in
+  panner's, its two spreads' and what muffles it's values as `assign`s, in that order. It has ten parameters, its own two, then eight in
   four chunks; then its attributes, in its own block (decision 135).
   - Parameters 0 and 1 are `playbackRate` and `detune`, in its own row, as a buffer source's are.
   - 2 is `gain`, and 3 is `spatialBlend`.
   - 4 to 9 are a panner's six, and 10 to 17 its eight attributes, each at the panner's index plus 4 (`VOICE_PLACE`), so
     the panner's law reads them as its own.
   - 18 is `nearSpread`, and 19 is `heightSpread`, right after them.
+  - 20 is `airAbsorption`, and 21 to 23 are `occlusionGain`, `occlusionFrequency` and `occlusionTime`.
 - **Its playback is a buffer source's, whole** (§ The buffer player). Each of these answers as the buffer source's
   does, through the hold both share:
   - `setBuffer(buffer:)` and `buffer()`;
@@ -3046,12 +3051,17 @@ three nodes stay, for a program that builds its own graph.
   134; Held at its `maxDistance`, below).
 - **Its cone never steps** (decision 135): its gain goes to where its place, its orientation and its attributes put it no
   faster than from 1 to 0 in 10 ms (Which way it faces, below).
+- **`airAbsorption()`, `occlusionGain()`, `occlusionFrequency()` and `occlusionTime()` say what muffles it** (decision 135; What
+  muffles it, below), attributes too, with `setAirAbsorption(airAbsorption:)`, `setOcclusionGain(occlusionGain:)`,
+  `setOcclusionFrequency(occlusionFrequency:)` and `setOcclusionTime(occlusionTime:)`. An `airAbsorption` below 0 or not
+  finite, an `occlusionGain` outside 0 to 1, an `occlusionFrequency` not above 0 or not finite, and an `occlusionTime` below 0,
+  not finite or past what the graph counts in frames are each `Range`, changing nothing.
 - **`spatialBlend()` blends it from unpanned to placed** (decision 118), as Unity's `spatialBlend` and FMOD's 3D level
   do. It is a-rate, 0 by default, with a `minValue()` of 0 and a `maxValue()` of 1. A value outside them is taken, as
   Web Audio takes any value, and the render clamps the value it uses.
 - **A make's refusals change nothing.** In order:
   1. `Range` for a loop point, a `playbackRate`, a `detune`, a `gain` or a `spatialBlend` that is not finite, Web
-     Audio's IDL `TypeError`, checked as a buffer source's, and for a spread out of its range;
+     Audio's IDL `TypeError`, checked as a buffer source's, and for a spread or what muffles it out of its range;
   2. the panner's `Range` and `NotSupported`;
   3. `TooManyCommands` with no room in the backlog for its make, its four chunks and the values it sets;
   4. `TooManyParameters` with the pool short of four chunks;
@@ -3069,6 +3079,8 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
   its stop's fade. The block holds the buffer's channels, up to the capacity, down-mixed when there are more.
 - **Then its level:** each channel is multiplied by its `gain`'s value at each frame, as in a gain node's render
   (`applyGain`).
+- **Then what muffles it,** where it is placed and anything does (What muffles it, below): its filter and its occlusion's level,
+  and only then its pause's level and its stop's fade, so both end at 0 whatever the filter still holds.
 - **Then its place, by its `spatialBlend`,** clamped to [0, 1]:
   - **held at 0 through the quantum,** its block is left as it is, and it is heard as a buffer source into a gain. Its
     channels are its buffer's, the destination's up-mix places it, and its place and distance are unheard and unread;
@@ -3084,7 +3096,7 @@ and `pan` render a voice's level and its place, `pan` shared with the panner's r
   would be wrong under Web Audio's speaker rules wherever a buffer is wider than the destination: a quad's fronts are
   halved when it is mixed into stereo, where stereo's are kept.
 - **Held sample for sample:** at a blend of 0 a voice renders what a buffer source into a gain renders, and at 1, with
-  both spreads 0, what that gain into a panner renders. Each takes the same float32 steps in the same order, so the two are the same to the
+  both spreads 0 and nothing muffling it, what that gain into a panner renders. Each takes the same float32 steps in the same order, so the two are the same to the
   bit. Its end, its playhead and its context's counts are the same too, the quanta down-mixed among them.
 - **What it saves:** two nodes' blocks and the hops between them, the gain's copy of its input, the panner's mix of
   its own, and two node rows. Counted under cachegrind, the release build on the pin, aarch64 Linux, for 64 voices each
@@ -3110,6 +3122,47 @@ panner's render), and its gain never steps:
 - **It is in the placed half of a blend,** as its distance's gain is.
 - **What it costs:** three attributes and the gain it was last heard at, 56 bytes in its node's block; and while it turns or its
   gain is on its way, the angle at each frame.
+
+### What muffles it
+
+**A placed voice is heard through one low-pass and a level** (AUD-30's step 7e, decision 135; RESEARCH.md § 24.12): what the air
+takes of its highs over its distance, and what the program says stands between it and the listener. With neither, a voice costs a
+comparison a quantum and is, to the bit, what it is without them.
+- **The air's:** by an `airAbsorption` of 1 its cutoff is the frequency at which air at 20 °C, 50 % relative humidity and one
+  atmosphere has taken 3.01 dB over the distance, by ISO 9613-1: 14.3 kHz at 10 m, 7.8 at 30, 4.0 at 100, 2.0 at 300 and 0.57 at
+  1,000. The distance is the panner's, times `airAbsorption`: 2 is an air twice as thick, and 0.01 a program in centimetres.
+  It follows the distance once a quantum. Nearer than 5.7 m the cutoff is past 20 kHz, and there is no filter.
+- **The filter is a low-pass of one pole, twice over,** 3 dB down at its cutoff and 12 dB an octave past it, by the bilinear
+  transform, as Web Audio's filters are. Air takes about as the square of the frequency, and so does this one below its cutoff,
+  where a Butterworth takes less and then falls the faster. At 48 kHz, the air's loss and the filter's, in dB:
+
+  | distance | cutoff | at 4 kHz | at 8 kHz | at 12 kHz | at 16 kHz |
+  |---|---|---|---|---|---|
+  | 10 m | 14.3 kHz | 0.3 / 0.1 | 1.1 / 0.6 | 2.2 / 1.8 | 3.6 / 4.5 |
+  | 30 m | 7.8 kHz | 0.9 / 0.8 | 3.2 / 3.2 | 6.6 / 7.3 | 10.9 / 13.9 |
+  | 100 m | 4.0 kHz | 3.0 / 3.0 | 10.5 / 9.2 | 22.1 / 16.5 | 36.5 / 25.1 |
+  | 300 m | 2.0 kHz | 8.9 / 8.6 | 31.6 / 18.9 | 66.3 / 27.7 | 109.4 / 37.0 |
+
+  Where the air takes 12 dB or less the two are 0.5 dB apart by their root mean square, and 3 at most; where it takes more, the
+  filter leaves more.
+
+- **An occlusion is a level and a cutoff the program sets,** `occlusionGain` and `occlusionFrequency`. A change of either glides:
+  both reach what was set in the last of the quanta that cover `occlusionTime`, one at least, the level in a straight line and the
+  cutoff by equal ratios, a step a quantum. One set while they glide starts over from where they have come to, and
+  `occlusionTime` counts from the next change.
+- **The lower of the two cutoffs is the filter's,** never below 10 Hz; and one at or past 20 kHz, or 0.45 of the context's sample
+  rate where that is lower, is no filter.
+- **Nothing it does clicks.** Its coefficients and its level go from one quantum's to the next's in a straight line a frame; and
+  a filter that comes in or goes out is crossfaded with what it filters over a quantum, started as if its first frame had always
+  been.
+- **A playback begins through what it is set to,** at its first frame, whatever its node's last one left; and so does a voice
+  placed again after a quantum unplaced.
+- **It is in the placed half of a blend,** as its distance's gain is, and an unplaced voice is not muffled. A buffer of more than
+  two channels is filtered as its stereo down-mix.
+- **It is before the voice's bus,** so an occlusion muffles what the bus sends to a reverb as much as what is heard straight from
+  the voice.
+- **It is worked in float64,** in direct form I, each frame rounded once; what is left in it below float32's least normal is
+  flushed, as a filter's is (decision 128).
 
 ### How near and height narrow it
 
@@ -3184,7 +3237,7 @@ of its make and calls, green on their first run, and the sharpenings the mutatio
   settings out of range, HRTF, and a pool short of four chunks, changing nothing, and a pool of four chunks takes it;
 - `voice-node`: a make needs room in the backlog for its make, its four chunks and each value it sets;
 - `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit;
-- `voice-node`: a panner's make draws one block of 128 bytes and a voice's one of 168, each refused `OutOfMemory` with a
+- `voice-node`: a panner's make draws one block of 128 bytes and a voice's one of 360, each refused `OutOfMemory` with a
   byte too few, changing nothing, and given back once the node is freed.
 
 `tests/src/near_tests.kama`, the `near` cases, 11 of them, each render held to a reference the test works in float64 from
@@ -3238,6 +3291,28 @@ by mutation, A cone, and which way a sound faces):
 - a voice started again, turned to the listener or its cone taken away since, is whole from its first frame;
 - each is 360, 360 and 0 by default, answered as set, and refused as Web Audio refuses it, at a make and at a set;
 - a make sends each of the three that is not its default, refused whole one short of its room.
+
+`tests/src/muffling_tests.kama`, 14 cases, 4 of `air-absorption` and 10 of `occlusion` (AUD-30's second part, step 7e), each render
+held within 10^−6 to a reference the test works in float64 another way: the air's loss by the standard's own formulas, which
+answer ISO 9613-2's table of six climates and eight octaves to its rounding, its cutoff by bisection where the package takes
+Newton's steps, the low-pass by its tangent form where the package takes a sine and a cosine, and a glide in closed form where the
+package steps it. Eight were seen red against a voice that kept its settings and muffled nothing, and one against another filter;
+the five of what stays as it was, of a tail's end, of clicks, of what is set and of a make's room are proved by mutation (§ Proved
+by mutation, What muffles a voice):
+- noise from 0.5 m to 100 km off, mono and stereo, at four rates, is heard as due; by an `airAbsorption` of 2 as one twice as far,
+  and by 0.01 as one in centimetres;
+- a tone of 2 to 16 kHz, 7 to 300 m off, is quieter by what the standard's air takes of it, within 3.1 dB where that is 12 dB or
+  less, seen red against a Butterworth, which took 15.0 dB of 16 kHz at 20 m, where the air takes 7.3;
+- a filter's tail ends, exactly nothing from the first quantum with less than float32's least normal behind it;
+- within 5.7 m, and by an occlusion of 1 and 20,000 or past, a voice is one that absorbs nothing, to the bit;
+- going off and back, and moved at random each quantum, its filter coming in and going out, it is as due at every frame;
+- an occlusion's level and cutoff glide over 0 s to 0.1 s, set again on the way, and set at random with the air, mono and stereo,
+  whole and part blended, each frame as due;
+- no move and no set turns a sine more sharply than its own bends and its level's change do;
+- a stop's fade and a pause's end at 0 and a resume goes on, the filter's history held;
+- started again or placed again it is as it is set from its first frame, and unpanned it is what it plays, to the bit;
+- four channels are filtered as their stereo down-mix, and a mono voice in nodes of one channel is;
+- its four are open by default, answered as set, and `Range` out of range; and a make sends each that is not its default.
 
 ## The upper tier: `audio::sound`
 
@@ -3298,7 +3373,8 @@ public API alone (decision 2), so a program could build it itself.
   `soundCapacity`, the sounds held at once, 1,024 by default, at least 1; `busCapacity`, the buses under the master held
   at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the emitters held at once, 1,024 by default, from 0 (§
   Emitters and the listener); `memory`, the `AudioMemory` its own state and every sound's, bus's, emitter's and
-  snapshot's is drawn from (decision 36), the global heap by default; `seed`, an `Optional<uint64>` its plays' random
+  snapshot's is drawn from (decision 36), the global heap by default; `unitsPerMetre`, how many of the program's units a metre
+  is, by which the air absorbs, FMOD's distance factor, 1 by default (decision 135); `seed`, an `Optional<uint64>` its plays' random
   picks draw from, none by default (§ The picks); and `master`, its master's `BusOptions`, a bus's defaults by default:
   its level from its first frame, its smoothing time and its meter (§ Buses; decision 132).
 - **Its state is drawn from its memory at its make,** eleven blocks: the bus each voice node is wired into, one a
@@ -3314,7 +3390,7 @@ public API alone (decision 2), so a program could build it itself.
   is `Refused(error:, context:)`, the `AudioError` why and the context as it was, which a consuming `match` gives out.
   Its `error()` reads why, and its `message()` is the error's. Its refusals:
   - an option outside its range is `NotSupported`, checked before anything is made, a `virtualCapacity` below
-    `voiceCapacity` among them, and its master's: a gain below 0 or not finite, a smoothing time below 0, not finite
+    `voiceCapacity` and a `unitsPerMetre` not above 0 or not finite among them, and its master's: a gain below 0 or not finite, a smoothing time below 0, not finite
     or of more frames than the graph counts, and its meter's time below 0 or not finite (decision 132);
   - more voice nodes than a context can name, `voiceCapacity + fadeCapacity` past 2^31 − 1, or no room in its memory
     for its state, its voices' tables, its voice nodes' or its master's state, is `OutOfMemory`, checked before the
@@ -3347,7 +3423,7 @@ public API alone (decision 2), so a program could build it itself.
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
   `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
-  `maxDistance()`, `rolloffFactor()`, `coneInnerAngle()`, `coneOuterAngle()`, `coneOuterGain()`, `nearSpread()`, `heightSpread()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
+  `maxDistance()`, `rolloffFactor()`, `coneInnerAngle()`, `coneOuterAngle()`, `coneOuterGain()`, `nearSpread()`, `heightSpread()`, `airAbsorption()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
   them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
@@ -3372,15 +3448,19 @@ public API alone (decision 2), so a program could build it itself.
   - `nearSpread`, 2 by default, and `heightSpread`, 1 by default, how a play heard at a place narrows toward the middle
     near the listener and above or below it (§ A voice in one node, How near and height narrow it; decision 134), each a
     `float64`, and 0 for a sound panned by its bearing alone, as Web Audio's;
+  - `airAbsorption`, how much of what the air takes of its highs it loses over its distance, a `float64`, 0 by default for none
+    and 1 for as much (§ A voice in one node, What muffles it; decision 135). Its distance is in metres by the mixer's
+    `unitsPerMetre`;
   - `loop`, `loopStart` and `loopEnd`, `AudioBufferSourceNode`'s names and defaults (decision 126): whether each play
     loops, false by default, and the seconds into its buffer its loop goes back to and ends at, each a `float64` from 0
     by default, a `loopEnd` of 0 the buffer's end. Each play's voice node is set to them where they differ from what it
     last played with, kept on the program's side until the start sends them, so a looping play sounds the region again
     and again, the voice playing, until it is stopped or stolen, and the next voice on its node keeps nothing of it.
-- **Its nine placing settings may be set as it plays** (AUD-30's second part, steps 7b and 7d), as its curves are:
+- **Its ten placing settings may be set as it plays** (AUD-30's second part, steps 7b, 7d and 7e), as its curves are:
   `setDistanceModel(distanceModel:)`, `setRefDistance(refDistance:)`, `setMaxDistance(maxDistance:)`,
   `setRolloffFactor(rolloffFactor:)`, `setConeInnerAngle(coneInnerAngle:)`, `setConeOuterAngle(coneOuterAngle:)`,
-  `setConeOuterGain(coneOuterGain:)`, `setNearSpread(nearSpread:)` and `setHeightSpread(heightSpread:)`, each refused as
+  `setConeOuterGain(coneOuterGain:)`, `setNearSpread(nearSpread:)`, `setHeightSpread(heightSpread:)` and
+  `setAirAbsorption(airAbsorption:)`, each refused as
   its make refuses it, `Range`, changing nothing. Unity's `AudioSource`, FMOD Studio's event instances and Unreal's audio
   components take theirs as they play.
   - Every copy shares what was set, each getter answers it at once, and a play after takes it.
@@ -3400,7 +3480,7 @@ public API alone (decision 2), so a program could build it itself.
     10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
     `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, a cone's angle outside 0 to 360 or its
     outer gain outside 0 to 1, a `nearSpread` below 0 or
-    not finite, and a `heightSpread` outside 0 to 1, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
+    not finite, a `heightSpread` outside 0 to 1, and an `airAbsorption` below 0 or not finite, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
@@ -3470,7 +3550,7 @@ public API alone (decision 2), so a program could build it itself.
   gives an `isize` no wire form.
 - **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
   `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`,
-  `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain`, `nearSpread`, `heightSpread`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
+  `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain`, `nearSpread`, `heightSpread`, `airAbsorption`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
   `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label`, `to` and
   `bend`. A record read from `{}` holds the defaults and writes them all.
 - **A bus's definition is a record too, `BusRecord`:** `BusOptions`' `gain` and `smoothingTime`, under their names and
@@ -3536,8 +3616,9 @@ public API alone (decision 2), so a program could build it itself.
   - its buffer, always, which sends nothing until its start;
   - its level, its pitch and its 2D-to-3D level, 1 placed and 0 unplaced (decision 118), a command each where it
     differs;
-  - placed, its sound's distance model, `refDistance`, `maxDistance`, `rolloffFactor`, its cone's three, `nearSpread` and
-    `heightSpread`, a command each where it differs, and its place, three commands, each coordinate a change from now with no glide (decision 108), which
+  - placed, its sound's distance model, `refDistance`, `maxDistance`, `rolloffFactor`, its cone's three, `nearSpread`,
+    `heightSpread` and `airAbsorption` over the mixer's `unitsPerMetre`, and what stands between its emitter and the listener,
+    open at a bare position, a command each where it differs, and its place, three commands, each coordinate a change from now with no glide (decision 108), which
     ends whatever the emitter of the node's last voice left it doing.
 
   So the same sound played again on a node costs its start alone: three commands once its buffer's last playback was
@@ -4166,7 +4247,8 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
 (RESEARCH.md § 23.7):
 - **`Emitter.make(mixer:, options:)`** makes an emitter, a place sounds are played from, and returns
   `Result<Emitter, AudioError>`. `EmitterOptions.make()`: `positionX`, `positionY` and `positionZ`, 0 by default;
-  `orientationX`, `orientationY` and `orientationZ`, which way it faces, 0, 0, 0 by default for no way; and
+  `orientationX`, `orientationY` and `orientationZ`, which way it faces, 0, 0, 0 by default for no way; `occlusionGain`,
+  `occlusionFrequency` and `occlusionTime`, what stands between it and the listener, 1, 20,000 and 0.1 by default for nothing; and
   `smoothingTime`, the seconds a move of its voices glides over, 0.01 by default (decision 110, as decision 109's for a
   bus's level).
 - **An emitter is a counted resource** (decision 104): a copy shares it, and its last drop gives its place back at
@@ -4181,6 +4263,14 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   way, `Range` for one not finite; `orientationX()`, `orientationY()` and `orientationZ()` read it. A sound with a cone is heard
   by it, and so do the curves by a voice's `ConeAngle` and `Orientation`. An emitter faces no way until it is told, where Web
   Audio's panner faces 1, 0, 0, so a sound given a cone whose emitter nobody turned is heard whole, not by a way nobody chose.
+- **`setOcclusion(gain:, frequency:)`** says what stands between the emitter and the listener (decision 135): the level through
+  it, from 0 to 1, and the cutoff in Hz of its low-pass, 1 and 20,000 for nothing. Finding the wall is the program's, by its own
+  ray casts, as FMOD Core's occlusion factors are; a door closing is a level and a cutoff that fall. Every placed voice at it is heard
+  through both, whatever its sound, from the mixer's next `update()`, gliding over `occlusionTime()`, 0.1 s by default, which
+  `setOcclusionTime(occlusionTime:)` sets, and a play begins through what is set then (§ A voice in one node, What muffles it).
+  `occlusionGain()` and `occlusionFrequency()` read them. One the graph refuses, with the backlog full, is tried again at the
+  next update. It muffles what the voice's bus sends on too, so an obstruction of the direct sound alone, its room still heard,
+  is not said yet.
 - **`setVelocity(x:, y:, z:)`** sets how fast the emitter goes and which way, in the program's units a second, 0 until
   set and held until set again, so one that stops is set to 0; `velocityX()`, `velocityY()` and `velocityZ()` read it.
   It moves nothing, its place being what `setPosition` says, and is read by a curve by its voices' speed (§ Game
@@ -4210,7 +4300,8 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   context's listener before plays on. The context's `AudioListener` stays the lower tier's, for a program's own panners:
   a program with a mixer moves the listener through the mixer, as FMOD Core's page tells a Studio program, and one
   moved through the context's own parameters moves what is heard but not the mixer's record.
-- **A placed voice is weighed where it is and by which way it faces** when a mixer steals (§ Limits and stealing): its distance's gain and its cone's count
+- **A placed voice is weighed where it is, by which way it faces and by the level through what stands before it** when a mixer
+  steals (§ Limits and stealing): its distance's gain, its cone's and its occlusion's count, not its cutoff,
   in how loud it is heard, and `StealRule::Farthest` takes a sound's farthest, each from where its emitter or its place
   and the listener were last set, so a move counts from the call that sets it, before an update sends it, and a voice
   at an emitter dropped is weighed where the emitter was last set.
@@ -4219,6 +4310,8 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
     either, infinite or NaN, is `Range`;
   - an emitter's or the listener's smoothing time below 0, infinite, NaN or of 2^51 frames or more at the context's
     rate, which the graph's `setSmoothingTime` refuses, is `Range`;
+  - an occlusion's level outside 0 to 1, its cutoff not above 0 or not finite, or its time as a smoothing time's, at a make or a
+    set, is `Range`;
   - an emitter of another mixer at `playAt` is `InvalidAccess`;
   - every emitter the mixer declared held is `TooManyEmitters`, and no room in its memory `OutOfMemory`, the place
     given back.
@@ -4874,6 +4967,19 @@ three parameters' ranges are proved by mutation (§ Proved by mutation, A cone, 
   set, an update after it or not; and one silent outside its cone is virtual, and heard once turned;
 - the three parameters answer as last set, by an arc tangent, whichever way the listener and the emitter face; a level and a
   pitch by them are a voice's by hand, to the bit; and each has its range, takes no value and is made from a record.
+
+`tests/src/occlusion_tests.kama`, 8 cases, 7 of `occlusion` and one of `air-absorption` (AUD-30's second part, step 7e). Four were
+seen red against a mixer that kept what it was told and sent none of it; the four of a random run by hand, of what is sent and of
+what is set are proved by mutation (§ Proved by mutation, What muffles a voice):
+- moved, occluded and its sound's air absorption set at random before 30 updates, then occluded again and dropped, by 16 seeds, at 1
+  and at 100 units a metre, a voice at an emitter is a voice node by hand's given the same, to the bit;
+- eight plays one after another on one voice node, behind a wall, 50 m of air off, both, neither, unplaced and at a bare position,
+  are each heard as their own from their first frame;
+- in a full mixer the voice behind a wall is the one stolen, and a play behind one is refused, by what each emitter was last told, an
+  update after it or not; and one behind a level of 0 is virtual, and heard once there is nothing before it;
+- with room in the backlog for two commands, one or none at an update, a level and a cutoff land there or a quantum later, and a
+  level set as it was takes no command, as an unplaced sound's voice does not;
+- an emitter's, a sound's and a mixer's settings are open by default, answered as set and refused out of range.
 
 `tests/src/pool_tests.kama`, the `pool` cases, 17 of them (decisions 119 and 121). Twelve were seen red against a stub,
 the mixer that made a play's nodes at the play with `fadeCapacity` alone added, and with them the eight cases of the
@@ -9948,6 +10054,63 @@ record, the panner's, `emitters` and the goldens, natively in debug), none misse
 same program: the reach taken as in it, where both sides answer a width of 1, and the two spreads' places in the pool
 exchanged everywhere. The law had two branches that no case could turn red, a spread of 0 passed over and a pan of no
 spread left alone: each answers what the law answers without it, to the bit, so both were taken out.
+
+### A cone, and which way a sound faces (AUD-30's second part, step 7d, decision 135, 2026-12-30)
+
+The `panner`, `voice-node` and `facing` cases of a cone (`tests/src/cone_tests.kama`, `tests/src/facing_tests.kama`) were red
+against a cone that was kept and changed nothing, but for those § Tested names as proved here.
+
+**51 mutations: 47 caught** (by those cases and those of `params`, `emitters`, `pool`, a sound's record and the built-in
+parameters, natively in debug), two of them only once a case was sharpened: that a cone given as it plays lands whole with
+which way its emitter faces, however long the emitter glides, and that an emitter turned along one axis alone has the curves
+by its orientation read again. **Four are the same program,** each the work of a voice with no cone done or not: a cone of an
+inner angle of 360 worked where it is always 1, for the outer angle's sake, for every voice, or in the mixer's weighing; and a
+quantum worked frame by frame where nothing in it moves. The first showed that the outer angle need not be asked, so it is not.
+
+What they changed:
+- **The rule** (10): an orientation of 0, 0, 0 not whole, or not made a length of one; the way to the listener taken backward; an
+  angle not halved, or a negative one as given; inside looked for after outside; the outer gain left out; the two angles, or two
+  of the orientation's axes, exchanged.
+- **The render** (21): when a cone is worked at all; the three places of the orientation not read; the gain it glides from lost,
+  kept from a playback before, or not kept by one of the two paths; its glide at another rate, twice as long, in one
+  direction alone or in neither, by either path; and the gain left out.
+- **The settings** (5): an end of a range not asked, one refusal lost, and a make's room for each.
+- **The mixer's** (11): a voice not turned at its play or at an update, turned where its sound has no cone, turned by a glide on
+  its first turn, or not remembered turned; a cone set as it plays not sent, sent when it rises alone, or not remembered; and
+  the cone not weighed.
+- **The emitter's, the parameters' and the record's** (4): one axis of a turn not noticed; an angle measured from where the
+  listener is, or from behind it; and a field not carried out.
+
+### What muffles a voice (AUD-30's second part, step 7e, decision 135, 2026-12-30)
+
+The `air-absorption` and `occlusion` cases (`tests/src/muffling_tests.kama`, `tests/src/occlusion_tests.kama`) were red against
+settings that were kept and muffled nothing, but for those § Tested names as proved here.
+
+**68 mutations: 66 caught** (by those cases and those of `voice-node`, `pool` and a sound's record, natively in debug). **Two are the
+same program,** each a shortcut to one answer: a distance whose loss even the highest cutoff keeps under 3 dB answered with no
+steps, and Newton's steps begun from the greater of two lower bounds.
+
+A first run, on the filter before this one, left eight more. Two were lines that no case could miss, so they are gone: whether a
+glide is on its way, asked beside whether its two ends differ, and a slot's channels told before its ends were cut. Six had a case
+sharpened or written: an occlusion's level alone let go again, a filter's tail, a voice placed again after it was placed, a stop's
+fade on a voice half blended, the right side of four channels, and a sound played nowhere while its emitter is occluded.
+
+What they changed:
+- **The air's cutoff** (9): each of the standard's three constants, by less than a hundredth; its steps ended early, begun lower,
+  or not passed over; and either end of what a cutoff may be.
+- **What it is asked for** (14): a voice muffled by its level, its cutoff, its glide or its filter not noticed; a glide that begins
+  from what was before, in one of its two alone, over another rate's quanta or none, or straight where it goes by octaves; the air's
+  cutoff in place of the lower, or with its strength left out; and a cutoff past hearing filtered at.
+- **The filter** (14): its corner by three in a thousand, and each of its two coefficients by one in ten thousand or less; its history not
+  settled on what it comes in to, on either side, or one side's used for both; its blend in or out not made, or made at a start; a
+  quantum of a glide not worked frame by frame; what it glides to not kept; and a tail never ended.
+- **The engine's** (8): a stop, a pause or a fade taken before the filter where it is due after; an unplaced voice's ends lost; a
+  placing or a start that keeps what was heard before; one of its two levels left out; and four channels' right side.
+- **The settings** (7): a default lost or another, a make's room for two of them, and an end of two ranges.
+- **The mixer's** (11): the air by no unit or by its inverse; each of the four sent when it need not be, when it rises alone or never;
+  the occlusion not weighed, or given to a sound that is not placed; and a unit not finite.
+- **The emitter's, the record's and the sound's** (5): an occlusion not asked, its time not kept, a field not carried in or out, and a
+  range not asked.
 
 What they changed:
 - **The law** (14): the reach not by `refDistance`, by it alone, or doubled; the width within it 0, squared, not held at

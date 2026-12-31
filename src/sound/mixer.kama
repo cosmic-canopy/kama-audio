@@ -88,7 +88,7 @@
 import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
          audio::MeterOptions,
-         audio::AudioListener, audio::heldDistanceGain, audio::graph::Vec3, audio::graph::coneGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Vantage,
+         audio::AudioListener, audio::heldDistanceGain, audio::graph::Vec3, audio::graph::coneGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Occlusion, audio::mix::Vantage,
          audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::GLIDE, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Curve, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
          audio::mix::DrivenParams,
@@ -110,6 +110,7 @@ type value MixerOptions {
     public isize emitterCapacity = 1024;           // the emitters held at once, from 0
     public AudioMemory memory = AudioMemory.global();   // what its state and its sounds' are drawn from (decision 36)
     public Optional<uint64> seed = Optional::None;      // what its picks draw from: none for one from the OS at its make
+    public float64 unitsPerMetre = 1;                   // the program's units in a metre, by which air absorbs, above 0 (decision 135)
     public BusOptions master = BusOptions.make();       // its master's level, glide and meter, as a bus's (decisions 109 and 132)
 
     public ctor make() {}
@@ -244,7 +245,7 @@ fn float64 framesAt(float64 time, float64 rate) {
 }
 
 // What a voice node is set to for a play: its level, its pitch in cents, its sound's loop, whether it is heard from a
-// place, where and which way it faces, its sound's distance settings, cone and spreads, and its bus's serial.
+// place, where and which way it faces, its sound's distance settings, cone, spreads and air absorption, and its bus's serial.
 type value Setting {
     public float32 level = 1;
     public float32 detune = 0;
@@ -267,6 +268,7 @@ type value Setting {
     public float64 coneOuterGain = 0;
     public float64 nearSpread = 0;
     public float64 heightSpread = 0;
+    public float64 airAbsorption = 0;
     public int64 bus = 0;
 
     public ctor make() {}
@@ -275,7 +277,7 @@ type value Setting {
     // its node is never turned.
     public const fn bool coned() { return this.coneInner != 360; }
 
-    // Its distance settings, its cone and its spreads are `sound`'s, as they are now.
+    // Its distance settings, its cone, its spreads and its air absorption are `sound`'s, as they are now.
     public fn void placeBy(const ref Sound sound) {
         this.model = sound.distanceModel();
         this.refDistance = sound.refDistance();
@@ -286,6 +288,7 @@ type value Setting {
         this.coneOuterGain = sound.coneOuterGain();
         this.nearSpread = sound.nearSpread();
         this.heightSpread = sound.heightSpread();
+        this.airAbsorption = sound.airAbsorption();
     }
 }
 
@@ -314,9 +317,11 @@ type resource Seat {
     float64 coneOuterGain = 0;
     float64 nearSpread = 0;        // its spreads as last set, off as a voice node's make leaves them
     float64 heightSpread = 0;
+    float64 units = 1;             // the program's units in a metre (`MixerOptions.unitsPerMetre`)
 
-    // `node`, as its make left it, wired into `into`.
-    public ctor of(VoiceNode node, Optional<GainNode> into) {
+    // `node`, as its make left it, wired into `into`, in a mixer of `units` a metre.
+    public ctor of(VoiceNode node, Optional<GainNode> into, float64 units) {
+        this.units = units;
         this.node = give node;
         this.into = give into;
     }
@@ -388,7 +393,7 @@ type resource Seat {
     // `fadeIn` above 0, a voice coming back (decision 126), its level is set to 0 and ramped from now to its own over
     // `fadeIn` seconds, landing with its start. The graph's refusal, with no room for a command or an event: what was
     // taken before it stays set, the node at rest.
-    public fn Result<Unit, AudioError> prepare(ref AudioBuffer buffer, Setting ask, float64 fadeIn) {
+    public fn Result<Unit, AudioError> prepare(ref AudioBuffer buffer, Setting ask, Occlusion between, float64 fadeIn) {
         Optional<AudioError> why = failed(r: this.node.setBuffer(buffer: copy buffer));
         this.settleGlides();
         if (why.isNone() && fadeIn > 0) {
@@ -441,6 +446,7 @@ type resource Seat {
             why = failed(r: pz.linearRampToValue(value: ask.z, duration: 0));
         }
         if (why.isNone() && ask.coned()) { why = failed(r: this.face(x: ask.facesX, y: ask.facesY, z: ask.facesZ)); }
+        if (why.isNone()) { why = occluded(node: this.node, by: between); }
         return answered(why: why);
     }
 
@@ -459,7 +465,7 @@ type resource Seat {
         return answered(why: why);
     }
 
-    // Sets it to `ask`'s distance settings, cone and spreads, each where it differs from what it was last set to: the graph's
+    // Sets it to `ask`'s distance settings, cone, spreads and air absorption, each where it differs from what it was last set to: the graph's
     // refusal, with no room for a command, what was taken before it set.
     public fn Result<Unit, AudioError> placeBy(Setting ask) {
         Optional<AudioError> why = Optional::None;
@@ -499,6 +505,8 @@ type resource Seat {
             why = failed(r: this.node.setHeightSpread(heightSpread: ask.heightSpread));
             if (why.isNone()) { this.heightSpread = ask.heightSpread; }
         }
+        float64 air = ask.airAbsorption / this.units;
+        if (why.isNone() && air != this.node.airAbsorption()) { why = failed(r: this.node.setAirAbsorption(airAbsorption: air)); }
         return answered(why: why);
     }
 
@@ -533,6 +541,18 @@ type resource Seat {
             }
         }
     }
+}
+
+// Sets `node`'s occlusion to `by`, each of its three where it differs, its time first: the graph's refusal, with no room for a
+// command, what was taken before it set.
+fn Optional<AudioError> occluded(ref VoiceNode node, Occlusion by) {
+    Optional<AudioError> why = Optional::None;
+    if (by.time != node.occlusionTime()) { why = failed(r: node.setOcclusionTime(occlusionTime: by.time)); }
+    if (why.isNone() && by.gain != node.occlusionGain()) { why = failed(r: node.setOcclusionGain(occlusionGain: by.gain)); }
+    if (why.isNone() && by.frequency != node.occlusionFrequency()) {
+        why = failed(r: node.setOcclusionFrequency(occlusionFrequency: by.frequency));
+    }
+    return why;
 }
 
 // What the mixer holds of a voice: its sound and its bus, which a voice keeps while it plays, and its variation's
@@ -635,6 +655,9 @@ type resource VoiceRow {
         };
         return set;
     }
+
+    // What stands between where it is heard from and the listener, as its emitter was last set: nothing at a bare position.
+    public const fn Occlusion between() { return match (this.at) { case Some(value: p): p.occlusion(); case None: Occlusion.make(); }; }
 
     // Whether its sound's placing settings were set since its node was last set to them, a voice heard at a place.
     public const fn bool owesPlacing() { return this.ask.placed && this.sound.placingsSet(key: MixerKey.mint()) != this.placingsAt; }
@@ -806,6 +829,14 @@ type resource VoiceRow {
         if (ty) { this.faceY = y; }
         if (tz) { this.faceZ = z; }
         if (tx && ty && tz) { this.faced = true; }
+    }
+
+    // Sets its node's occlusion to its emitter's as last set, which its node glides to (decision 135). What the graph refuses is
+    // tried again at the next update.
+    public fn void occlude() {
+        if (!this.ask.placed) { return; }
+        Occlusion by = this.between();
+        match (this.node) { case Some(value: n): { Optional<AudioError> later = occluded(node: n, by: by); } case None: {} };
     }
 
     // Names it the voice `voice`, once its place is taken.
@@ -1019,14 +1050,16 @@ type resource VoiceRow {
 
     // How loud it is heard with the listener at `lx`, `ly`, `lz` (decision 103): its level times its bus's weight,
     // the sum of every path from it to the destination, its parents' and its sends' (as amended on 2026-12-26), as last
-    // set, and placed, times the gain its sound's distance settings give at its distance (decision 110) and its cone's
-    // gives by where it faces (decision 135), read at each
+    // set, and placed, times the gain its sound's distance settings give at its distance (decision 110), its cone's
+    // by where it faces and the level through what stands between (decision 135), read at each
     // call so a change since its play counts; paused, 0 (decision 113).
     public fn float32 loudness(float32 lx, float32 ly, float32 lz) {
         if (this.paused) { return 0; }
         float32 own = this.ask.level * this.out.heard(key: MixerKey.mint());
         if (!this.ask.placed) { return own; }
-        return heardAtDistance(sound: this.sound, heard: own * this.facing(lx: lx, ly: ly, lz: lz), distance: this.distanceFrom(lx: lx, ly: ly, lz: lz));
+        Occlusion by = this.between();
+        float32 left = this.facing(lx: lx, ly: ly, lz: lz) * cast<float32>(by.gain);
+        return heardAtDistance(sound: this.sound, heard: own * left, distance: this.distanceFrom(lx: lx, ly: ly, lz: lz));
     }
 
     // What its sound's cone leaves of its level to the listener at `lx`, `ly`, `lz` (decision 135): 1 with none, or at
@@ -1301,6 +1334,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     public ctor Result<Mixer<C>, Refusal<C>> make(C context, MixerOptions options) {
         if (options.voiceCapacity < 1 || options.fadeCapacity < 0 || options.soundCapacity < 1 || options.busCapacity < 0
             || options.emitterCapacity < 0 || options.virtualCapacity < options.voiceCapacity
+            || !(options.unitsPerMetre > 0) || options.unitsPerMetre - options.unitsPerMetre != 0
             || !masterIn(o: options.master, rate: context.sampleRate())) {
             return Result::Err(error: Refusal::Refused(error: AudioError::NotSupported, context: give context));
         }
@@ -1394,7 +1428,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                 case Ok(value: u): {}
                 case Err(error: e): { return Result::Err(error: Refusal::Refused(error: e, context: give context)); }
             };
-            Optional<Seat> seat = Optional::Some(value: Seat.of(node: give node, into: top.inputFor(key: MixerKey.mint())));
+            Optional<Seat> seat = Optional::Some(value: Seat.of(node: give node, into: top.inputFor(key: MixerKey.mint()),
+                                                                       units: options.unitsPerMetre));
             seats[k] = give seat;
             state.wire(node: k, serial: master);
             k = k + 1;
@@ -1454,7 +1489,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     }
 
     // Each voice at an emitter moved to where the emitter was last set; each heard at a place given its sound's placing settings
-    // where they were set since; and then each with a cone turned, so one given its cone is turned in the same update.
+    // where they were set since; then each with a cone turned, so one given its cone is turned in the same update; and each
+    // heard through what stands between its emitter and the listener.
     private fn void followEmitters() {
         isize i = 0;
         while (i < this.live.count()) {
@@ -1466,7 +1502,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                 case None: {}
             };
             if (owes) { this.placeVoice(slot: slot); }
-            match (this.voices[slot]) { case Some(value: v): v.turn(); case None: {} };
+            match (this.voices[slot]) { case Some(value: v): { v.turn(); v.occlude(); } case None: {} };
             i = i + 1;
         }
     }
@@ -1930,6 +1966,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // connection, leaves the node at rest and free, for the caller to free the voice.
     private fn Result<bool, AudioError> seatVoice(isize slot, float64 fadeIn) {
         Setting ask = match (this.voices[slot]) { case Some(value: v): v.setting(); case None: Setting.make(); };
+        Occlusion between = match (this.voices[slot]) { case Some(value: v): v.between(); case None: Occlusion.make(); };
         int64 fadesTo = this.frameNow() + match (frameAt(time: fadeIn, sampleRate: this.held.sampleRate())) { case Some(value: f): f; case None: 0; };
         isize index = this.freeSeat(bus: ask.bus);
         if (index < 0) { return Result::Ok(value: false); }
@@ -1965,7 +2002,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         };
         Result<Unit, AudioError> set = match (give samples) {
             case Some(value: b): match (this.seats[index]) {
-                case Some(value: s): s.prepare(buffer: b, ask: ask, fadeIn: fadeIn);
+                case Some(value: s): s.prepare(buffer: b, ask: ask, between: between, fadeIn: fadeIn);
                 case None: Result::Err(error: AudioError::VoiceGone);
             };
             case None: Result::Err(error: AudioError::VoiceGone);

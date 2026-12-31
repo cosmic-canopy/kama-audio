@@ -1,0 +1,944 @@
+// air-absorption and occlusion: a voice's filter, what the air takes of its highs over its distance and what the program says
+// stands between it and the listener (AUD-30's second part, step 7e; AGENTS.audio.md decision 135).
+// - A voice of `airAbsorption` 1 is filtered by a low-pass of one pole twice over whose cutoff is where ISO 9613-1's air, at
+//   20 °C, 50 % and one atmosphere, has taken 3.01 dB over its distance, and one near enough that it would be 20 kHz or past
+//   0.45 of the rate not at all. An occlusion is a level and a cutoff, each gliding to what is set over `occlusionTime`; the
+//   lower of the two cutoffs is the filter's.
+// - Each is held to a reference written here in float64: the air's loss from the standard's own formulas, its cutoff by
+//   bisection, where the package solves a quadratic form by Newton's method, and the low-pass by its tangent form, where the
+//   package takes a sine and a cosine; the glide in closed form, where the package steps it.
+
+import { Tally, takes, refuses, named, timeOf, readyIn, flushSends, sampleIn, holdsNear, sameAs,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioBufferOptions, audio::AudioDestinationNode, audio::AudioParam, audio::RenderRequest, audio::VoiceNode,
+         audio::VoiceOptions, std::collections::DynamicArray, std::math::sqrt, std::math::tan, std::math::sin, std::math::cos,
+         std::math::pow, std::math::exp, std::math::log10, std::math::ceil, std::random::Rng };
+
+export { mufflingTests, Through, heardThrough, held, noiseRun, bufferFrom };
+
+comptime float64 PI = 3.141592653589793;
+comptime float64 HALF = 0.7071067811865476;   // each side of a mono source straight ahead
+
+// ---- the reference ------------------------------------------------------------------------------------------------------
+
+// ISO 9613-1's absorption at `f` Hz, in dB a metre, at `celsius` degrees, `humid` % relative humidity and one atmosphere (its
+// equations 3 to 5 and B.1 to B.3).
+fn float64 lossIn(float64 f, float64 celsius, float64 humid) {
+    float64 t = celsius + 273.15;
+    float64 warm = t / 293.15;
+    float64 h = humid * pow(x: 10.0, y: -6.8346 * pow(x: 273.16 / t, y: 1.261) + 4.6151);   // the water in it, in %
+    float64 oxygen = 24 + 40400 * h * (0.02 + h) / (0.391 + h);
+    float64 nitrogen = pow(x: warm, y: -0.5) * (9 + 280 * h * exp(x: -4.17 * (pow(x: warm, y: -1.0 / 3.0) - 1)));
+    float64 ff = f * f;
+    float64 o = 0.01275 * exp(x: -2239.1 / t) / (oxygen + ff / oxygen);
+    float64 n = 0.1068 * exp(x: -3352.0 / t) / (nitrogen + ff / nitrogen);
+    return 8.686 * ff * (0.0000000000184 * sqrt(x: warm) + pow(x: warm, y: -2.5) * (o + n));
+}
+
+// At 20 °C and 50 %.
+fn float64 lossAt(float64 f) { return lossIn(f: f, celsius: 20, humid: 50); }
+
+// The frequency it has taken half the power at over `metres`, or `most`, by bisection.
+fn float64 cutoffOver(float64 metres, float64 most) {
+    float64 half = 10 * log10(x: 2.0);
+    if (metres * lossAt(f: most) <= half) { return most; }
+    float64 lo = 0;
+    float64 hi = most;
+    int32 k = 0;
+    while (k < 80) {
+        float64 mid = (lo + hi) / 2;
+        if (metres * lossAt(f: mid) < half) { lo = mid; } else { hi = mid; }
+        k = k + 1;
+    }
+    return lo;
+}
+
+// What a voice is muffled by from a quantum on: its distance times its absorption, in metres, its occlusion's level and
+// cutoff, and the seconds a change of them glides over.
+type value Through {
+    public float64 metres = 0;
+    public float64 gain = 1;
+    public float64 cutoff = 20000;
+    public float64 time = 0.1;
+
+    public ctor make() { }
+
+    public ctor air(float64 metres) { this.metres = metres; }
+
+    public ctor behind(float64 gain, float64 cutoff, float64 time) {
+        this.gain = gain;
+        this.cutoff = cutoff;
+        this.time = time;
+    }
+}
+
+// `x`, one channel, as it is heard through `steps`, one a quantum, from a playback's first frame, at `rate`: each quantum's
+// coefficients and level come in a straight line from the last's; and a filter that comes in or goes out is crossfaded, started
+// as if the frame it comes in at had always been.
+fn DynamicArray<float64> heardThrough(const ref DynamicArray<float64> x, const ref DynamicArray<Through> steps, float64 rate) {
+    DynamicArray<float64> out = DynamicArray::<float64>.empty();
+    float64 open = 0.45 * rate < 20000 ? 0.45 * rate : 20000;
+    float64 fromGain = 1;
+    float64 toGain = 1;
+    float64 fromCutoff = open;
+    float64 toCutoff = open;
+    float64 quanta = 0;   // the glide's, and how many are behind
+    float64 done = 0;
+    float64 level = 1;
+    float64 a1 = 0;
+    float64 a2 = 0;
+    bool on = false;
+    float64 x1 = 0;
+    float64 x2 = 0;
+    float64 y1 = 0;
+    float64 y2 = 0;
+    isize q = 0;
+    while (q < steps.length()) {
+        Through s = steps[q];
+        float64 wantCutoff = s.cutoff < open ? s.cutoff : open;
+        if (q == 0) {
+            fromGain = s.gain;
+            toGain = s.gain;
+            fromCutoff = wantCutoff;
+            toCutoff = wantCutoff;
+            level = s.gain;
+        } else if (s.gain != toGain || wantCutoff != toCutoff) {
+            float64 part = quanta > 0 ? done / quanta : 1;
+            fromGain = fromGain + (toGain - fromGain) * part;
+            fromCutoff = fromCutoff * pow(x: toCutoff / fromCutoff, y: part);
+            toGain = s.gain;
+            toCutoff = wantCutoff;
+            quanta = ceil(x: s.time * rate / 128);
+            if (quanta < 1) { quanta = 1; }
+            done = 0;
+        }
+        if (done < quanta) { done = done + 1; }
+        float64 part = quanta > 0 ? done / quanta : 1;
+        float64 nextLevel = fromGain + (toGain - fromGain) * part;
+        float64 cutoff = fromCutoff * pow(x: toCutoff / fromCutoff, y: part);
+        float64 air = s.metres > 0 ? cutoffOver(metres: s.metres, most: open) : open;
+        if (air < cutoff) { cutoff = air; }
+        bool next = cutoff < open * (1 - 0.000000000001);
+        float64 b1 = a1;
+        float64 b2 = a2;
+        if (next) {
+            // Two poles in one place, each taking the root of a half at the cutoff.
+            float64 k = tan(x: PI * cutoff / rate) / sqrt(x: sqrt(x: 2.0) - 1);
+            float64 d = 1 + 2 * k + k * k;
+            b1 = 2 * (k * k - 1) / d;
+            b2 = (1 - 2 * k + k * k) / d;
+        }
+        float64 wet = on || q == 0 ? 1 : 0;
+        float64 nextWet = next ? 1 : 0;
+        if (next && !on) {
+            a1 = b1;
+            a2 = b2;
+            float64 at = q == 0 ? 0 : x[q * 128];
+            x1 = at;
+            x2 = at;
+            y1 = at;
+            y2 = at;
+        }
+        isize i = 0;
+        while (i < 128) {
+            float64 k = cast<float64>(i + 1) / 128;
+            float64 in0 = x[q * 128 + i];
+            float64 g = level + (nextLevel - level) * k;
+            if (on || next) {
+                float64 c1 = a1 + (b1 - a1) * k;
+                float64 c2 = a2 + (b2 - a2) * k;
+                float64 b = (1 + c1 + c2) / 4;
+                float64 y = b * in0 + 2 * b * x1 + b * x2 - c1 * y1 - c2 * y2;
+                x2 = x1;
+                x1 = in0;
+                y2 = y1;
+                y1 = y;
+                float64 w = wet + (nextWet - wet) * k;
+                out.add(item: g * (w * y + (1 - w) * in0));
+            } else {
+                out.add(item: g * in0);
+            }
+            i = i + 1;
+        }
+        level = nextLevel;
+        a1 = b1;
+        a2 = b2;
+        on = next;
+        q = q + 1;
+    }
+    return give out;
+}
+
+// ---- a voice through a script ---------------------------------------------------------------------------------------------
+
+// `frames` samples of a channel: noise from `seed` in [-0.5, 0.5), or with a `period` a sine of it at a half, or with one
+// below 0 a half for one frame and silence after.
+fn DynamicArray<float64> noiseRun(uint64 seed, int64 frames, float64 period) {
+    DynamicArray<float64> x = DynamicArray::<float64>.empty();
+    Rng rng = Rng.fromSeed(seed: seed);
+    int64 k = 0;
+    while (k < frames) {
+        float64 v = period > 0 ? 0.5 * sin(x: 2 * PI * cast<float64>(k) / period) : rng.nextFloat() - 0.5;
+        if (period < 0) { v = k == 0 ? 0.5 : 0; }
+        x.add(item: cast<float64>(cast<float32>(v)));
+        k = k + 1;
+    }
+    return give x;
+}
+
+// A buffer of `channels`, each `x`'s own, at `rate`; or none.
+unsafe fn Optional<AudioBuffer> bufferFrom(const ref DynamicArray<float64> l, const ref DynamicArray<float64> r, int32 channels, float32 rate) {
+    AudioBufferOptions bo = AudioBufferOptions.make(length: cast<int64>(l.length()), sampleRate: rate);
+    bo.numberOfChannels = channels;
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    int32 ch = 0;
+    while (ch < channels) {
+        DynamicArray<float32> run = DynamicArray::<float32>.empty();
+        isize k = 0;
+        while (k < l.length()) {
+            run.add(item: cast<float32>(ch == 0 ? l[k] : r[k]));
+            k = k + 1;
+        }
+        Result<Unit, AudioError> w = b.copyToChannel(source: run.view(), channelNumber: ch, bufferOffset: 0);
+        bool copied = match (w) { case Ok(value: u): true; case Err(error: e): false; };
+        if (!copied) { return Optional::None; }
+        ch = ch + 1;
+    }
+    return Optional::Some(value: give b);
+}
+
+// A stereo context of `quanta` quanta at `rate`, one an update, its nodes carrying at most `carries` channels.
+fn Optional<OfflineAudioContext> roomOf(int64 quanta, float32 rate, int32 carries) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: rate);
+    o.numberOfChannels = 2;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 256;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 48;
+    o.channelCapacity = carries;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
+}
+
+// A voice placed whole, its distance changing nothing of its level.
+fn VoiceOptions flat() {
+    VoiceOptions o = VoiceOptions.make();
+    o.spatialBlend = 1;
+    o.panner.rolloffFactor = 0;
+    return o;
+}
+
+// What a run of a voice is besides what it is heard through.
+type value Run {
+    public float32 rate = 48000;
+    public int32 channels = 1;
+    public float32 blend = 1;
+    public uint64 seed = 7;
+    public float64 period = 0;
+    public float64 absorption = 1;
+    public int64 stop = -1;       // the frame it is stopped at, with `fade` frames
+    public int64 fade = 0;
+    public int64 pause = -1;      // the frame it is paused at, and the one it is resumed at, each over `fade` frames
+    public int64 resume = -1;
+
+    public ctor make() { }
+}
+
+// A voice straight ahead of the listener, playing what `run` says, given each of `steps` before its quantum's update, the first
+// at its make: its render, or none with why. A step's metres are its distance times `run`'s absorption.
+unsafe fn Optional<AudioBuffer> voiceThrough(const ref DynamicArray<Through> steps, Run run, ref string why) {
+    int64 quanta = cast<int64>(steps.length());
+    Optional<OfflineAudioContext> got = roomOf(quanta: quanta, rate: run.rate, carries: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { why = "the context was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    DynamicArray<float64> l = noiseRun(seed: run.seed, frames: quanta * 128, period: run.period);
+    DynamicArray<float64> rr = noiseRun(seed: run.seed + 1, frames: quanta * 128, period: run.period);
+    Optional<AudioBuffer> rb = bufferFrom(l: l, r: rr, channels: run.channels, rate: run.rate);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { why = "the buffer was refused"; return Optional::None; } };
+    VoiceOptions o = flat();
+    o.spatialBlend = run.blend;
+    Through s = steps[0];
+    o.panner.positionZ = cast<float32>(-(s.metres / run.absorption));
+    if (s.metres > 0) { o.airAbsorption = run.absorption; }
+    o.occlusionGain = s.gain;
+    o.occlusionFrequency = s.cutoff;
+    o.occlusionTime = s.time;
+    Result<VoiceNode, AudioError> made = VoiceNode.make(context: context, options: o);
+    VoiceNode v = match (give made) { case Ok(value: n): give n; case Err(error: e): { why = "the voice was refused"; return Optional::None; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: v.setBuffer(buffer: give b), what: "the buffer");
+    if (why.isEmpty()) { why = takes(r: v.connect(destination: d), what: "the connection"); }
+    if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+    float64 over = cast<float64>(run.fade) / cast<float64>(run.rate);
+    if (why.isEmpty() && run.stop >= 0) { why = takes(r: v.stopWithFade(when: timeAt(frame: run.stop, rate: run.rate), fade: over), what: "the stop"); }
+    AudioParam z = v.positionZ();
+    int64 q = 0;
+    while (q < quanta) {
+        Through now = steps[cast<isize>(q)];
+        if (now.metres != s.metres && why.isEmpty()) {
+            why = takes(r: z.setValueAtTime(value: cast<float32>(-(now.metres / run.absorption)), startTime: timeAt(frame: q * 128, rate: run.rate)), what: "a move");
+        }
+        if (now.metres > 0 && s.metres == 0 && why.isEmpty()) { why = takes(r: v.setAirAbsorption(airAbsorption: run.absorption), what: "setAirAbsorption"); }
+        if (now.metres == 0 && s.metres > 0 && why.isEmpty()) { why = takes(r: v.setAirAbsorption(airAbsorption: 0), what: "setAirAbsorption(0)"); }
+        if (now.time != s.time && why.isEmpty()) { why = takes(r: v.setOcclusionTime(occlusionTime: now.time), what: "setOcclusionTime"); }
+        if (now.gain != s.gain && why.isEmpty()) { why = takes(r: v.setOcclusionGain(occlusionGain: now.gain), what: "setOcclusionGain"); }
+        if (now.cutoff != s.cutoff && why.isEmpty()) { why = takes(r: v.setOcclusionFrequency(occlusionFrequency: now.cutoff), what: "setOcclusionFrequency"); }
+        if (q * 128 == run.pause && why.isEmpty()) { why = takes(r: v.pause(when: 0, fade: over), what: "the pause"); }
+        if (q * 128 == run.resume && why.isEmpty()) { why = takes(r: v.resume(when: 0, fade: over), what: "the resume"); }
+        if (!why.isEmpty()) { return Optional::None; }
+        s = now;
+        context.update();
+        q = q + 1;
+    }
+    Optional<AudioBuffer> rendered = readyIn(r: r);
+    if (rendered.isNone()) { why = "the render was not ready"; }
+    return rendered;
+}
+
+fn float64 timeAt(int64 frame, float32 rate) { return cast<float64>(frame) / cast<float64>(rate); }
+
+// What `run` is heard as at `frame` in `channel`, given its channels as they are due through the filter, `l` and `r`, and
+// unfiltered, `x` and `y`: mono, each side of a source ahead; stereo, its own side; and unpanned, each of a mono's sides whole.
+fn float64 heardAt(Run run, int32 channel, float64 through, float64 bare) {
+    float64 side = run.channels == 1 ? HALF : 1;
+    float64 blend = cast<float64>(run.blend);
+    return blend * side * through + (1 - blend) * bare;
+}
+
+// "" when a voice through `steps` is as the reference has it at every frame of both channels.
+unsafe fn string asDue(const ref DynamicArray<Through> steps, Run run, const ref string what) {
+    string why = "";
+    Optional<AudioBuffer> rb = voiceThrough(steps: steps, run: run, why: why);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "${what}: ${why}"; } };
+    int64 frames = cast<int64>(steps.length()) * 128;
+    int32 ch = 0;
+    while (ch < 2) {
+        DynamicArray<float64> x = noiseRun(seed: run.channels == 1 ? run.seed : run.seed + cast<uint64>(ch), frames: frames, period: run.period);
+        DynamicArray<float64> due = heardThrough(x: x, steps: steps, rate: cast<float64>(run.rate));
+        int64 f = 0;
+        while (f < frames) {
+            float64 want = heardAt(run: run, channel: ch, through: due[cast<isize>(f)], bare: x[cast<isize>(f)]);
+            why = holdsNear(b: b, channel: ch, frame: f, want: want, what: what);
+            if (!why.isEmpty()) { return why; }
+            f = f + 1;
+        }
+        ch = ch + 1;
+    }
+    return "";
+}
+
+fn DynamicArray<Through> held(Through at, isize quanta) {
+    DynamicArray<Through> steps = DynamicArray::<Through>.empty();
+    isize q = 0;
+    while (q < quanta) { steps.add(item: at); q = q + 1; }
+    return give steps;
+}
+
+fn void then(ref DynamicArray<Through> steps, Through at, isize quanta) {
+    isize q = 0;
+    while (q < quanta) { steps.add(item: at); q = q + 1; }
+}
+
+// ---- the air ---------------------------------------------------------------------------------------------------------------
+
+// The reference's air is ISO 9613-2's, its table 2 for six climates and eight octaves from 63 Hz, in dB a kilometre, to its
+// rounding; and noise 0.5 m to 100 km off is heard as due by it, mono and stereo, at 48 kHz and at rates whose own top is lower.
+unsafe fn string overItsDistance() {
+    InlineArray<float64>#(12) climates = [10, 70, 20, 70, 30, 70, 15, 20, 15, 50, 15, 80];
+    InlineArray<float64>#(48) table = [0.1, 0.4, 1.0, 1.9, 3.7, 9.7, 32.8, 117, 0.1, 0.3, 1.1, 2.8, 5.0, 9.0, 22.9, 76.6,
+                                       0.1, 0.3, 1.0, 3.1, 7.4, 12.7, 23.1, 59.3, 0.3, 0.6, 1.2, 2.7, 8.2, 28.2, 88.8, 202,
+                                       0.1, 0.5, 1.2, 2.2, 4.2, 10.8, 36.2, 129, 0.1, 0.3, 1.1, 2.4, 4.1, 8.3, 23.7, 82.8];
+    isize k = 0;
+    while (k < 48) {
+        float64 f = 1000 * pow(x: 10.0, y: 0.3 * cast<float64>(k % 8 - 4));
+        float64 off = 1000 * lossIn(f: f, celsius: climates[k / 8 * 2], humid: climates[k / 8 * 2 + 1]) - table[k];
+        float64 place = table[k] > 100 ? 0.5 : 0.06;
+        if (off > place || off < -place) { return "the reference's air was ${off} dB a kilometre off the standard's ${table[k]} at ${f} Hz"; }
+        k = k + 1;
+    }
+    InlineArray<float64>#(9) metres = [0.5, 5.7, 5.8, 10, 30, 100, 300, 1000, 100000];
+    k = 0;
+    while (k < 9) {
+        Run run = Run.make();
+        run.channels = k % 2 == 0 ? 1 : 2;
+        string why = asDue(steps: held(at: Through.air(metres: metres[k]), quanta: 6), run: run, what: "noise ${metres[k]} m off");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    InlineArray<float32>#(3) rates = [44100, 22050, 8000];
+    k = 0;
+    while (k < 3) {
+        Run run = Run.make();
+        run.rate = rates[k];
+        string why = asDue(steps: held(at: Through.air(metres: 60), quanta: 6), run: run, what: "noise 60 m off at ${rates[k]} Hz");
+        if (why.isEmpty()) { why = asDue(steps: held(at: Through.air(metres: 12), quanta: 6), run: run, what: "noise 12 m off at ${rates[k]} Hz"); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A tone of 2, 4, 8, 12 and 16 kHz, 7 to 300 m off, is quieter by what the standard's air takes of it, within 3.1 dB where that
+// is 12 dB or less, and by 9 at least where it is more; and at its cutoff, 4 kHz 100 m off, within a tenth.
+unsafe fn string asTheAirTakes() {
+    InlineArray<float64>#(5) tones = [2000, 4000, 8000, 12000, 16000];
+    InlineArray<float64>#(8) metres = [7, 10, 20, 30, 50, 100, 200, 300];
+    isize k = 0;
+    while (k < 40) {
+        float64 f = tones[k % 5];
+        float64 d = metres[k / 5];
+        Run run = Run.make();
+        run.period = 48000 / f;
+        string why = "";
+        Optional<AudioBuffer> rb = voiceThrough(steps: held(at: Through.air(metres: d), quanta: 16), run: run, why: why);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "${f} Hz ${d} m off: ${why}"; } };
+        float64 power = 0;
+        int64 at = 848;   // its last 1,200 frames, a whole number of each tone's periods
+        while (at < 2048) {
+            float64 v = cast<float64>(sampleIn(b: b, channel: 0, frame: at));
+            power = power + v * v / 1200;
+            at = at + 1;
+        }
+        // A sine of a half's power is an eighth, half of it on each side.
+        float64 lost = -10 * log10(x: power * 16);
+        float64 due = d * lossAt(f: f);
+        float64 off = lost - due;
+        if (due <= 12 && (off > 3.1 || off < -3.1)) { return "${f} Hz ${d} m off lost ${lost} dB, where the air takes ${due}"; }
+        if (due > 12 && lost < 9) { return "${f} Hz ${d} m off lost ${lost} dB, where the air takes ${due}"; }
+        if (f == 4000 && d == 100 && (off > 0.1 || off < -0.1)) { return "at its cutoff it lost ${lost} dB, where the air takes ${due}"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// By how much it absorbs: a voice of 2 at 15 m, and one of a hundredth at 3,000 units, are a voice of 1 at 30.
+unsafe fn string byItsAbsorption() {
+    InlineArray<float64>#(3) by = [2, 0.01, 0.5];
+    isize k = 0;
+    while (k < 3) {
+        Run run = Run.make();
+        run.absorption = by[k];
+        string why = asDue(steps: held(at: Through.air(metres: 30), quanta: 4), run: run, what: "an absorption of ${by[k]}");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// "" when the renders of `a` and of `b` are the same to the bit.
+unsafe fn string sameRuns(const ref DynamicArray<Through> a, const ref DynamicArray<Through> b, Run run, const ref string what) {
+    string why = "";
+    Optional<AudioBuffer> ra = voiceThrough(steps: a, run: run, why: why);
+    AudioBuffer x = match (give ra) { case Some(value: v): give v; case None: { return "${what}: ${why}"; } };
+    Optional<AudioBuffer> rb = voiceThrough(steps: b, run: run, why: why);
+    AudioBuffer y = match (give rb) { case Some(value: v): give v; case None: { return "${what}: ${why}"; } };
+    why = sameAs(got: x, want: y, frames: cast<int64>(a.length()) * 128);
+    return why.isEmpty() ? "" : "${what}: ${why}";
+}
+
+// Near enough that the air takes 3 dB past 20 kHz, a voice that absorbs is one that does not, to the bit; and so is an
+// occlusion open by its cutoff, however far past 20 kHz.
+unsafe fn string nearIsUntouched() {
+    Run run = Run.make();
+    string why = sameRuns(a: held(at: Through.air(metres: 5.7), quanta: 4), b: held(at: Through.make(), quanta: 4), run: run, what: "5.7 m off");
+    if (!why.isEmpty()) { return why; }
+    return sameRuns(a: held(at: Through.behind(gain: 1, cutoff: 96000, time: 0), quanta: 4), b: held(at: Through.make(), quanta: 4), run: run,
+                    what: "an occlusion's cutoff at 96 kHz");
+}
+
+// Moved each quantum, near and far and near, across where its filter comes in and goes out, a voice is as due at every frame; and
+// moved at random, mono and stereo, by eight seeds.
+unsafe fn string asItMoves() {
+    DynamicArray<Through> steps = held(at: Through.air(metres: 2), quanta: 2);
+    float64 m = 4;
+    while (m < 9) { then(steps: steps, at: Through.air(metres: m), quanta: 1); m = m + 0.75; }
+    then(steps: steps, at: Through.air(metres: 200), quanta: 2);
+    then(steps: steps, at: Through.air(metres: 1), quanta: 3);
+    then(steps: steps, at: Through.air(metres: 80), quanta: 1);
+    then(steps: steps, at: Through.air(metres: 1), quanta: 1);
+    then(steps: steps, at: Through.air(metres: 80), quanta: 2);
+    then(steps: steps, at: Through.make(), quanta: 3);
+    then(steps: steps, at: Through.air(metres: 40), quanta: 2);
+    Run run = Run.make();
+    string why = asDue(steps: steps, run: run, what: "a voice going off and back");
+    uint64 seed = 1;
+    while (seed <= 8 && why.isEmpty()) {
+        Rng rng = Rng.fromSeed(seed: seed);
+        DynamicArray<Through> wild = DynamicArray::<Through>.empty();
+        isize q = 0;
+        while (q < 24) {
+            float64 u = rng.nextFloat();
+            wild.add(item: Through.air(metres: 0.5 + 200 * u * u * u));
+            q = q + 1;
+        }
+        Run by = Run.make();
+        by.seed = seed * 100;
+        by.channels = seed % 2 == 0 ? 2 : 1;
+        why = asDue(steps: wild, run: by, what: "a voice moved at random by seed ${seed}");
+        seed = seed + 1;
+    }
+    return why;
+}
+
+// ---- an occlusion ----------------------------------------------------------------------------------------------------------
+
+// Set as it plays, a level and a cutoff glide over the quanta their time covers, one at least, each frame as due, and set again
+// before they are there, from where they have come to; back to open, the filter goes out as the cutoff reaches 20 kHz; and each
+// alone; and with the air, the lower cutoff is the filter's, either way round.
+unsafe fn string glidesToWhatIsSet() {
+    InlineArray<float64>#(4) times = [0, 0.004, 0.01, 0.05];
+    isize k = 0;
+    while (k < 4) {
+        float64 t = times[k];
+        DynamicArray<Through> steps = held(at: Through.behind(gain: 1, cutoff: 20000, time: t), quanta: 2);
+        then(steps: steps, at: Through.behind(gain: 0.25, cutoff: 600, time: t), quanta: 3);
+        then(steps: steps, at: Through.behind(gain: 0.5, cutoff: 3000, time: t), quanta: 22);
+        then(steps: steps, at: Through.behind(gain: 1, cutoff: 20000, time: t), quanta: 22);
+        Run run = Run.make();
+        run.channels = k % 2 == 0 ? 2 : 1;
+        string why = asDue(steps: steps, run: run, what: "an occlusion gliding over ${t} s");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    DynamicArray<Through> level = held(at: Through.behind(gain: 1, cutoff: 20000, time: 0.02), quanta: 2);
+    then(steps: level, at: Through.behind(gain: 0, cutoff: 20000, time: 0.02), quanta: 10);
+    then(steps: level, at: Through.behind(gain: 0.75, cutoff: 20000, time: 0.02), quanta: 10);
+    then(steps: level, at: Through.behind(gain: 1, cutoff: 20000, time: 0.02), quanta: 10);
+    string why = asDue(steps: level, run: Run.make(), what: "an occlusion's level alone");
+    if (!why.isEmpty()) { return why; }
+    DynamicArray<Through> cut = held(at: Through.behind(gain: 1, cutoff: 200, time: 0.02), quanta: 2);
+    then(steps: cut, at: Through.behind(gain: 1, cutoff: 8000, time: 0.02), quanta: 10);
+    why = asDue(steps: cut, run: Run.make(), what: "an occlusion's cutoff alone");
+    if (!why.isEmpty()) { return why; }
+    // The air's cutoff at 100 m is 4,033 Hz.
+    DynamicArray<Through> both = held(at: Through.air(metres: 100), quanta: 2);
+    Through lower = Through.behind(gain: 0.5, cutoff: 1000, time: 0.01);
+    lower.metres = 100;
+    Through higher = Through.behind(gain: 0.5, cutoff: 9000, time: 0.01);
+    higher.metres = 100;
+    then(steps: both, at: lower, quanta: 6);
+    then(steps: both, at: higher, quanta: 6);
+    return asDue(steps: both, run: Run.make(), what: "an occlusion and the air");
+}
+
+// Set at random, a level, a cutoff, a time and a distance each quantum or not, mono and stereo, whole or part blended, by twelve
+// seeds, a voice is as due at every frame.
+unsafe fn string atRandom() {
+    uint64 seed = 1;
+    while (seed <= 12) {
+        Rng rng = Rng.fromSeed(seed: seed);
+        DynamicArray<Through> steps = DynamicArray::<Through>.empty();
+        Through s = Through.make();
+        isize q = 0;
+        while (q < 32) {
+            if (rng.nextFloat() < 0.3) { s.metres = rng.nextFloat() < 0.3 ? 0 : 0.5 + 300 * rng.nextFloat() * rng.nextFloat(); }
+            if (rng.nextFloat() < 0.2) { s.gain = rng.nextFloat() < 0.3 ? 1 : cast<float64>(cast<float32>(rng.nextFloat())); }
+            if (rng.nextFloat() < 0.2) { s.cutoff = rng.nextFloat() < 0.3 ? 20000 : cast<float64>(cast<float32>(50 * pow(x: 400.0, y: rng.nextFloat()))); }
+            if (rng.nextFloat() < 0.2) { s.time = cast<float64>(cast<float32>(0.03 * rng.nextFloat())); }
+            steps.add(item: s);
+            q = q + 1;
+        }
+        Run run = Run.make();
+        run.seed = seed * 1000;
+        run.channels = seed % 2 == 0 ? 2 : 1;
+        run.blend = seed % 3 == 0 ? 0.25 : 1;
+        run.rate = seed % 4 == 0 ? 24000 : 48000;
+        string why = asDue(steps: steps, run: run, what: "seed ${seed}");
+        if (!why.isEmpty()) { return why; }
+        seed = seed + 1;
+    }
+    return "";
+}
+
+// ---- no click ----------------------------------------------------------------------------------------------------------------
+
+// The most a render's left turns from a frame to the next, its second difference.
+unsafe fn float64 sharpest(ref AudioBuffer b, int64 frames) {
+    float64 most = 0;
+    int64 f = 2;
+    while (f < frames) {
+        float64 a = cast<float64>(sampleIn(b: b, channel: 0, frame: f - 2));
+        float64 c = cast<float64>(sampleIn(b: b, channel: 0, frame: f - 1));
+        float64 d = cast<float64>(sampleIn(b: b, channel: 0, frame: f));
+        float64 bend = d - 2 * c + a;
+        if (bend < 0) { bend = -bend; }
+        if (bend > most) { most = bend; }
+        f = f + 1;
+    }
+    return most;
+}
+
+// A tone of 200 Hz through each change there is, moved 1 to 300 m and back at once, its absorption set and taken away, an occlusion
+// set at once and taken away, turns nowhere by more than a fiftieth of its height a frame squared, where a level that stepped by a
+// tenth would by five times it.
+unsafe fn string noneClicks() {
+    int32 which = 0;
+    while (which < 4) {
+        DynamicArray<Through> steps = held(at: which == 0 ? Through.air(metres: 1) : Through.make(), quanta: 7);
+        if (which == 0) { then(steps: steps, at: Through.air(metres: 300), quanta: 9); then(steps: steps, at: Through.air(metres: 1), quanta: 9); }
+        if (which == 1) { then(steps: steps, at: Through.air(metres: 300), quanta: 9); then(steps: steps, at: Through.make(), quanta: 9); }
+        if (which == 2) {
+            then(steps: steps, at: Through.behind(gain: 0.2, cutoff: 500, time: 0), quanta: 9);
+            then(steps: steps, at: Through.behind(gain: 1, cutoff: 20000, time: 0), quanta: 9);
+        }
+        if (which == 3) {
+            then(steps: steps, at: Through.behind(gain: 1, cutoff: 100, time: 0), quanta: 9);
+            then(steps: steps, at: Through.behind(gain: 1, cutoff: 20000, time: 0), quanta: 9);
+        }
+        Run run = Run.make();
+        run.period = 240;
+        string why = "";
+        Optional<AudioBuffer> rb = voiceThrough(steps: steps, run: run, why: why);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "change ${which}: ${why}"; } };
+        float64 most = sharpest(b: b, frames: cast<int64>(steps.length()) * 128);
+        if (most > 0.01) { return "change ${which} turned by ${most} in a frame, where at most 0.01 was due"; }
+        which = which + 1;
+    }
+    return "";
+}
+
+// Stopped with a fade, or paused, a voice filtered at 60 Hz ends at 0 with its fade, as due at each frame, where a filter after
+// its fade would still sound; and resumed, its filter goes on from where the pause left it, each frame its reference's times its
+// level.
+unsafe fn string endsWithItsFade() {
+    int32 which = 0;
+    while (which < 5) {
+        bool stops = which == 0 || which == 4;
+        Run run = Run.make();
+        run.blend = which == 2 || which == 4 ? 0.5 : 1;
+        run.channels = which == 3 ? 2 : 1;
+        run.fade = 480;
+        run.period = 4800;
+        if (stops) { run.stop = 1024; } else { run.pause = 1024; run.resume = 2048; }
+        string why = "";
+        DynamicArray<Through> steps = held(at: Through.behind(gain: 0.5, cutoff: 60, time: 0), quanta: 32);
+        Optional<AudioBuffer> rb = voiceThrough(steps: steps, run: run, why: why);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "end ${which}: ${why}"; } };
+        // What its filter hears: with a pause, its playhead held from the pause's end, silence to the end of that quantum and the
+        // resume's first frame, then the playback going on.
+        DynamicArray<float64> played = noiseRun(seed: run.seed, frames: 4096, period: run.period);
+        DynamicArray<float64> x = DynamicArray::<float64>.empty();
+        isize k = 0;
+        while (k < 4096) {
+            bool past = !stops && k >= 1504;
+            x.add(item: past ? (k < 1537 ? 0 : played[k - 33]) : played[k]);
+            k = k + 1;
+        }
+        DynamicArray<float64> due = heardThrough(x: x, steps: steps, rate: 48000);
+        int64 f = 0;
+        while (f < 4096) {
+            float64 left = 1;
+            int64 at = f;
+            if (f >= 1024) { left = f < 1504 ? cast<float64>(1504 - f) / 480 : 0; }
+            if (!stops && f >= 2048) {
+                left = f < 2528 ? cast<float64>(f - 2048) / 480 : 1;
+                at = f - 512;
+            }
+            float64 through = left == 0 ? 0 : left * due[cast<isize>(at)];
+            float64 bare = left == 0 ? 0 : left * x[cast<isize>(at)];
+            why = holdsNear(b: b, channel: 0, frame: f, want: heardAt(run: run, channel: 0, through: through, bare: bare), what: "end ${which}");
+            if (!why.isEmpty()) { return why; }
+            f = f + 1;
+        }
+        which = which + 1;
+    }
+    return "";
+}
+
+// Heard through 200 Hz, a half for one frame and silence after rings down for some 2,300 frames; and from the first quantum that
+// begins with less than float32's least normal behind it, it is exactly nothing, where it would go on for three more.
+unsafe fn string itsTailEnds() {
+    DynamicArray<Through> steps = held(at: Through.behind(gain: 1, cutoff: 200, time: 0.1), quanta: 32);
+    Run run = Run.make();
+    run.period = -1;
+    string why = "";
+    Optional<AudioBuffer> rb = voiceThrough(steps: steps, run: run, why: why);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+    int64 q = 1;
+    int64 ended = 0;
+    while (q < 32) {
+        float64 before = cast<float64>(sampleIn(b: b, channel: 0, frame: q * 128 - 1));
+        float64 last = cast<float64>(sampleIn(b: b, channel: 0, frame: q * 128 - 2));
+        if (ended == 0 && before * before < 2.5e-77 && last * last < 2.5e-77) {   // under 5e-39 each, half the least normal
+            if (before == 0 && last == 0) { return "it was 0 before quantum ${q}, where it was due to be flushed"; }
+            ended = q;
+        }
+        if (ended > 0) {
+            int64 f = 0;
+            while (f < 128) {
+                float32 v = sampleIn(b: b, channel: 0, frame: q * 128 + f);
+                if (v != 0) { return "frame ${f} of quantum ${q} sounded ${v} where its tail had ended"; }
+                f = f + 1;
+            }
+        }
+        q = q + 1;
+    }
+    return ended > 10 ? "" : "its tail ended at quantum ${ended}";
+}
+
+// ---- where it starts, and where it is not placed --------------------------------------------------------------------------------
+
+// A voice's samples from `from` to `to`, in both channels, as they are due through `steps` from there; or why not.
+unsafe fn string dueFrom(ref AudioBuffer b, int64 from, const ref DynamicArray<Through> steps, float64 level, const ref string what) {
+    int64 frames = cast<int64>(steps.length()) * 128;
+    DynamicArray<float64> x = noiseRun(seed: 7, frames: frames, period: 0);
+    DynamicArray<float64> due = heardThrough(x: x, steps: steps, rate: 48000);
+    int64 f = 0;
+    while (f < frames) {
+        string why = holdsNear(b: b, channel: 0, frame: from + f, want: level * due[cast<isize>(f)], what: what);
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// Started again, its last playback muffled, a voice is what it is set to from its first frame, its filter knowing nothing of what
+// it heard before; and one placed again after a while unpanned is too, having been heard through it, and unpanned it is what it
+// plays, to the bit.
+unsafe fn string startsWhereItIs() {
+    Optional<OfflineAudioContext> got = roomOf(quanta: 16, rate: 48000, carries: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    DynamicArray<float64> x = noiseRun(seed: 7, frames: 512, period: 0);
+    Optional<AudioBuffer> rb = bufferFrom(l: x, r: x, channels: 1, rate: 48000);
+    AudioBuffer b = match (give rb) { case Some(value: v): give v; case None: { return "the buffer was refused"; } };
+    VoiceOptions o = flat();
+    o.occlusionGain = 0.5;
+    o.occlusionFrequency = 300;
+    Result<VoiceNode, AudioError> made = VoiceNode.make(context: context, options: o);
+    VoiceNode v = match (give made) { case Ok(value: n): give n; case Err(error: e): { return "the voice was refused"; } };
+    AudioDestinationNode d = context.destination();
+    string why = takes(r: v.setBuffer(buffer: give b), what: "the buffer");
+    if (why.isEmpty()) { why = takes(r: v.connect(destination: d), what: "the connection"); }
+    if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+    int32 q = 0;
+    while (q < 16) {
+        if (q == 5) {
+            if (why.isEmpty()) { why = takes(r: v.setOcclusionGain(occlusionGain: 1), what: "setOcclusionGain(1)"); }
+            if (why.isEmpty()) { why = takes(r: v.setOcclusionFrequency(occlusionFrequency: 2000), what: "setOcclusionFrequency(2000)"); }
+            if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the start again"); }
+        }
+        if (q == 10) {
+            AudioParam blend = v.spatialBlend();
+            if (why.isEmpty()) { why = takes(r: v.setOcclusionGain(occlusionGain: 0.25), what: "setOcclusionGain(0.25)"); }
+            if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the third start"); }
+            if (why.isEmpty()) { why = takes(r: blend.setValueAtTime(value: 0, startTime: timeOf(frame: 1408)), what: "unpanned"); }
+            if (why.isEmpty()) { why = takes(r: blend.setValueAtTime(value: 1, startTime: timeOf(frame: 1536)), what: "placed again"); }
+        }
+        if (!why.isEmpty()) { return why; }
+        context.update();
+        q = q + 1;
+    }
+    Optional<AudioBuffer> ready = readyIn(r: r);
+    AudioBuffer out = match (give ready) { case Some(value: y): give y; case None: { return "the render was not ready"; } };
+    why = dueFrom(b: out, from: 0, steps: held(at: Through.behind(gain: 0.5, cutoff: 300, time: 0.1), quanta: 4), level: HALF, what: "its first playback");
+    if (why.isEmpty()) {
+        why = dueFrom(b: out, from: 640, steps: held(at: Through.behind(gain: 1, cutoff: 2000, time: 0.1), quanta: 4), level: HALF, what: "started again");
+    }
+    if (why.isEmpty()) {
+        why = dueFrom(b: out, from: 1280, steps: held(at: Through.behind(gain: 0.25, cutoff: 2000, time: 0.1), quanta: 1), level: HALF, what: "its third playback");
+    }
+    if (!why.isEmpty()) { return why; }
+    int64 f = 128;
+    while (f < 256) {
+        float64 bare = x[cast<isize>(f)];
+        float64 heard = cast<float64>(sampleIn(b: out, channel: 0, frame: 1280 + f));
+        if (heard != bare) { return "unpanned it held ${heard} at frame ${f}, where it played ${bare}"; }
+        f = f + 1;
+    }
+    // Placed again at frame 1536, on its sample 256.
+    DynamicArray<Through> again = held(at: Through.behind(gain: 0.25, cutoff: 2000, time: 0.1), quanta: 2);
+    DynamicArray<float64> rest = DynamicArray::<float64>.empty();
+    isize k = 256;
+    while (k < 512) { rest.add(item: x[k]); k = k + 1; }
+    DynamicArray<float64> due = heardThrough(x: rest, steps: again, rate: 48000);
+    f = 0;
+    while (f < 256) {
+        why = holdsNear(b: out, channel: 0, frame: 1536 + f, want: HALF * due[cast<isize>(f)], what: "placed again");
+        if (!why.isEmpty()) { return why; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A buffer of four channels, its placed half the stereo down-mix filtered, whole and half blended; and in nodes of one channel, a
+// mono voice's two sides summed, filtered.
+unsafe fn string ofMoreChannelsAndFewer() {
+    int32 which = 0;
+    while (which < 3) {
+        bool quad = which < 2;
+        float32 blend = which == 1 ? 0.5 : 1;
+        Optional<OfflineAudioContext> got = roomOf(quanta: 6, rate: 48000, carries: quad ? 4 : 1);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+        AudioBufferOptions bo = AudioBufferOptions.make(length: 768, sampleRate: 48000);
+        bo.numberOfChannels = quad ? 4 : 1;
+        Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+        AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return "the buffer was refused"; } };
+        DynamicArray<float64> left = DynamicArray::<float64>.empty();
+        DynamicArray<float64> right = DynamicArray::<float64>.empty();
+        int32 ch = 0;
+        while (ch < (quad ? 4 : 1)) {
+            DynamicArray<float64> x = noiseRun(seed: 50 + cast<uint64>(ch), frames: 768, period: 0);
+            DynamicArray<float32> run = DynamicArray::<float32>.empty();
+            isize k = 0;
+            while (k < 768) {
+                run.add(item: cast<float32>(x[k]));
+                // Web Audio's quad to stereo: each side's front and back, half each.
+                if (ch == 0) { left.add(item: quad ? 0.5 * x[k] : x[k]); }
+                if (ch == 1) { right.add(item: 0.5 * x[k]); }
+                if (ch == 2) { left[k] = left[k] + 0.5 * x[k]; }
+                if (ch == 3) { right[k] = right[k] + 0.5 * x[k]; }
+                k = k + 1;
+            }
+            Result<Unit, AudioError> w = b.copyToChannel(source: run.view(), channelNumber: ch, bufferOffset: 0);
+            ch = ch + 1;
+        }
+        VoiceOptions o = flat();
+        o.spatialBlend = blend;
+        o.occlusionGain = 0.5;
+        o.occlusionFrequency = 900;
+        Result<VoiceNode, AudioError> made = VoiceNode.make(context: context, options: o);
+        VoiceNode v = match (give made) { case Ok(value: n): give n; case Err(error: e): { return "the voice was refused"; } };
+        AudioDestinationNode d = context.destination();
+        string why = takes(r: v.setBuffer(buffer: give b), what: "the buffer");
+        if (why.isEmpty()) { why = takes(r: v.connect(destination: d), what: "the connection"); }
+        if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+        if (!why.isEmpty()) { return why; }
+        int32 q = 0;
+        while (q < 6) { context.update(); q = q + 1; }
+        Optional<AudioBuffer> ready = readyIn(r: r);
+        AudioBuffer out = match (give ready) { case Some(value: y): give y; case None: { return "the render was not ready"; } };
+        DynamicArray<Through> steps = held(at: Through.behind(gain: 0.5, cutoff: 900, time: 0.1), quanta: 6);
+        DynamicArray<float64> due = heardThrough(x: left, steps: steps, rate: 48000);
+        DynamicArray<float64> dueRight = quad ? heardThrough(x: right, steps: steps, rate: 48000) : DynamicArray::<float64>.empty();
+        float64 part = cast<float64>(blend);
+        int64 f = 0;
+        while (f < 768) {
+            isize at = cast<isize>(f);
+            float64 side = quad ? 1 : HALF;
+            why = holdsNear(b: out, channel: 0, frame: f, want: part * side * due[at] + (1 - part) * left[at],
+                            what: quad ? "four channels blended ${blend}" : "a node of one channel");
+            if (why.isEmpty() && quad) {
+                why = holdsNear(b: out, channel: 1, frame: f, want: part * dueRight[at] + (1 - part) * right[at],
+                                what: "four channels' right blended ${blend}");
+            }
+            if (!why.isEmpty()) { return why; }
+            f = f + 1;
+        }
+        which = which + 1;
+    }
+    return "";
+}
+
+// ---- its options and setters ----------------------------------------------------------------------------------------------------
+
+// A voice's four are 0, 1, 20,000 and 0.1 by default, a make's options and a setter's values answered as given, a copy's the node's
+// own; out of range `Range` at a make and at a setter, changing nothing; and each of their ends taken.
+unsafe fn string asSet() {
+    Optional<OfflineAudioContext> got = roomOf(quanta: 1, rate: 48000, carries: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    VoiceOptions plain = VoiceOptions.make();
+    if (plain.airAbsorption != 0 || plain.occlusionGain != 1 || plain.occlusionFrequency != 20000 || plain.occlusionTime != 0.1) { return "VoiceOptions' four were others than 0, 1, 20,000 and 0.1"; }
+    Result<VoiceNode, AudioError> r0 = VoiceNode.make(context: context, options: plain);
+    VoiceNode bare = match (give r0) { case Ok(value: n): give n; case Err(error: e): { return "a plain voice was refused"; } };
+    if (bare.airAbsorption() != 0 || bare.occlusionGain() != 1 || bare.occlusionFrequency() != 20000 || bare.occlusionTime() != 0.1) { return "a plain voice's four were others than 0, 1, 20,000 and 0.1"; }
+    VoiceOptions o = VoiceOptions.make();
+    o.airAbsorption = 0.7;
+    o.occlusionGain = 0.3;
+    o.occlusionFrequency = 1234.5;
+    o.occlusionTime = 0.02;
+    Result<VoiceNode, AudioError> r1 = VoiceNode.make(context: context, options: o);
+    VoiceNode v = match (give r1) { case Ok(value: n): give n; case Err(error: e): { return "a muffled voice was refused"; } };
+    VoiceNode other = copy v;
+    if (other.airAbsorption() != 0.7 || other.occlusionGain() != 0.3 || other.occlusionFrequency() != 1234.5 || other.occlusionTime() != 0.02) { return "a voice's four were others than its options'"; }
+    string why = takes(r: other.setAirAbsorption(airAbsorption: 0), what: "setAirAbsorption(0)");
+    if (why.isEmpty()) { why = takes(r: other.setAirAbsorption(airAbsorption: 12.3), what: "setAirAbsorption"); }
+    if (why.isEmpty()) { why = takes(r: other.setOcclusionGain(occlusionGain: 1), what: "setOcclusionGain(1)"); }
+    if (why.isEmpty()) { why = takes(r: other.setOcclusionGain(occlusionGain: 0), what: "setOcclusionGain(0)"); }
+    if (why.isEmpty()) { why = takes(r: other.setOcclusionFrequency(occlusionFrequency: 0.001), what: "setOcclusionFrequency(0.001)"); }
+    if (why.isEmpty()) { why = takes(r: other.setOcclusionFrequency(occlusionFrequency: 45678.9), what: "setOcclusionFrequency"); }
+    if (why.isEmpty()) { why = takes(r: other.setOcclusionTime(occlusionTime: 0), what: "setOcclusionTime(0)"); }
+    if (why.isEmpty()) { why = takes(r: other.setOcclusionTime(occlusionTime: 0.3), what: "setOcclusionTime"); }
+    if (!why.isEmpty()) { return why; }
+    float64 zero = 0;
+    float64 inf = 1.0 / zero;
+    InlineArray<float64>#(4) airs = [-0.001, inf, -inf, zero / zero];
+    InlineArray<float64>#(4) gains = [-0.001, 1.001, -inf, zero / zero];
+    InlineArray<float64>#(4) cutoffs = [0, inf, -1, zero / zero];
+    InlineArray<float64>#(4) times = [-0.001, inf, 1000000000000, zero / zero];
+    isize k = 0;
+    while (k < 4) {
+        why = refuses(r: v.setAirAbsorption(airAbsorption: airs[k]), want: "Range", what: "absorption ${k}");
+        if (why.isEmpty()) { why = refuses(r: v.setOcclusionGain(occlusionGain: gains[k]), want: "Range", what: "level ${k}"); }
+        if (why.isEmpty()) { why = refuses(r: v.setOcclusionFrequency(occlusionFrequency: cutoffs[k]), want: "Range", what: "cutoff ${k}"); }
+        if (why.isEmpty()) { why = refuses(r: v.setOcclusionTime(occlusionTime: times[k]), want: "Range", what: "time ${k}"); }
+        if (!why.isEmpty()) { return why; }
+        int32 which = 0;
+        while (which < 4) {
+            VoiceOptions bad = VoiceOptions.make();
+            if (which == 0) { bad.airAbsorption = airs[k]; }
+            if (which == 1) { bad.occlusionGain = gains[k]; }
+            if (which == 2) { bad.occlusionFrequency = cutoffs[k]; }
+            if (which == 3) { bad.occlusionTime = times[k]; }
+            Result<VoiceNode, AudioError> r = VoiceNode.make(context: context, options: bad);
+            string n = match (r) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+            if (n != "Range") { return "a make with refusal ${k} of its ${which} was ${n}, where Range was due"; }
+            which = which + 1;
+        }
+        k = k + 1;
+    }
+    if (v.airAbsorption() != 12.3 || v.occlusionGain() != 0 || v.occlusionFrequency() != 45678.9 || v.occlusionTime() != 0.3) { return "a voice's four were not as last set on its copy"; }
+    return "";
+}
+
+// A make sends each of the four that is not its default: a voice's nine commands with all four, its make's, its four chunks' and
+// theirs, are taken with room for nine and refused whole with room for eight.
+unsafe fn string aMakesRoom() {
+    VoiceOptions all = VoiceOptions.make();
+    all.airAbsorption = 1;
+    all.occlusionGain = 0.5;
+    all.occlusionFrequency = 500;
+    all.occlusionTime = 0;
+    isize room = 9;
+    while (room > 7) {
+        OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+        co.nodeCapacity = 4;
+        co.ringCapacity = 64;
+        co.backlogCapacity = room;
+        co.parameterCapacity = 8;
+        Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+        OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+        Result<VoiceNode, AudioError> r = VoiceNode.make(context: context, options: all);
+        string n = match (r) { case Ok(value: x): "taken"; case Err(error: e): named(e: e); };
+        string want = room == 9 ? "taken" : "TooManyCommands";
+        if (n != want) { return "a make of nine commands with room for ${room} was ${n}"; }
+        string why = flushSends(context: context, want: room == 9 ? 9 : 0);
+        if (!why.isEmpty()) { return why; }
+        room = room - 1;
+    }
+    return "";
+}
+
+unsafe fn void mufflingTests(ref Tally t) {
+    t.verdict(name: "air-absorption: noise at each distance is heard through the low-pass the standard's air makes there, at four rates", why: overItsDistance());
+    t.verdict(name: "air-absorption: a tone 7 to 300 m off is quieter by what the standard's air takes of it, near enough", why: asTheAirTakes());
+    t.verdict(name: "air-absorption: a voice of twice it is one twice as far, and by a hundredth it hears centimetres as metres", why: byItsAbsorption());
+    t.verdict(name: "air-absorption: near, a voice that absorbs is one that does not, to the bit, as is an occlusion open past 20 kHz", why: nearIsUntouched());
+    t.verdict(name: "air-absorption: moved each quantum, by hand and at random, its filter coming in and going out, a voice is as due at each frame", why: asItMoves());
+    t.verdict(name: "occlusion: its level and its cutoff glide to what is set over its time, from where they are, each frame as due", why: glidesToWhatIsSet());
+    t.verdict(name: "occlusion: set at random with the air, mono and stereo, whole and part blended, a voice is as due at each frame", why: atRandom());
+    t.verdict(name: "occlusion: no move and no set, of an occlusion or of the air, clicks", why: noneClicks());
+    t.verdict(name: "occlusion: a filter's tail ends, sounding exactly nothing", why: itsTailEnds());
+    t.verdict(name: "occlusion: a stop's fade and a pause's end a filtered voice at 0, and a resume goes on from there", why: endsWithItsFade());
+    t.verdict(name: "occlusion: a voice started again, or placed again, is what it is set to from its first frame, and unpanned what it plays", why: startsWhereItIs());
+    t.verdict(name: "occlusion: four channels are filtered as their stereo down-mix, and a mono voice in nodes of one channel is", why: ofMoreChannelsAndFewer());
+    t.verdict(name: "occlusion: a voice's four are open by default, answered as set, and Range out of range", why: asSet());
+    t.verdict(name: "occlusion: a make sends each of a voice's four that is not its default, and needs its room in the backlog", why: aMakesRoom());
+}

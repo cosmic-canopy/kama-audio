@@ -1,0 +1,288 @@
+// audio::graph's muffling (AUD-30's second part, step 7e; AGENTS.audio.md decision 135): what stands between a voice's
+// source and the listener, the air and whatever the program says is in the way, heard as one low-pass and a level. The
+// engine applies it to a placed voice's quantum before it is panned (`Engine.pan`).
+//
+// - **The air takes the highs first,** the farther the more (ISO 9613-1, at 20 °C, 50 % relative humidity and one
+//   atmosphere): a voice's filter is one low-pass of one pole twice over, its cutoff where the air has taken 3 dB over the
+//   distance (`airCutoff`), 7.8 kHz at 30 m and 4.0 kHz at 100. ISO's two relaxations make its loss at a frequency's square
+//   `u` a concave function of it, so Newton's method from the left comes to the cutoff without passing it, in 2 to 5 steps
+//   of a few divisions, and no transcendental function.
+// - **An occlusion is the program's,** a level and a cutoff, each gliding to what was last set over `occlusionTime`, the
+//   level in a straight line and the cutoff by equal ratios, a step a quantum: both arrive in the last of the quanta the time
+//   covers, one at least, so neither ever steps.
+// - **The lower cutoff of the two is the filter's,** and one at or past `openAt` is no filter: nothing is filtered, so a
+//   near voice costs a comparison.
+// - **No change clicks.** The filter's coefficients go from one quantum's to the next's in a straight line a frame, each
+//   set between two stable ones stable, the coefficients' region being convex; and the filter comes in and goes out by a
+//   crossfade over a quantum, started as if the frame it comes in at had always been.
+// - **A playback starts where it is,** its level and its cutoff what they are due from its first frame.
+// - **Its state is the node's,** past its attributes and its cone's gain, `MUFFLING_FLOATS` of float64 (decision 135).
+
+import { std::math::sqrt, std::math::sin, std::math::cos, std::math::pow, std::math::ceil, QUANTUM, PANNER_PARAMETERS,
+         AIR_ABSORPTION, OCCLUSION_GAIN, OCCLUSION_FREQUENCY, OCCLUSION_TIME, VOICE_MUFFLING };
+
+export { MUFFLING_FLOATS, MOST_CUTOFF, airCutoff, openAt, muffles, muffle, clearMuffling };
+
+// The highest cutoff there is, in Hz: what hears past it is no ear, and an occlusion there is open.
+comptime float64 MOST_CUTOFF = 20000;
+
+// The lowest a cutoff is worked at, in Hz, below what is heard.
+comptime float64 LEAST_CUTOFF = 10;
+
+// The part of the sample rate past which a low-pass is no more what it is below: at a rate under 44,444 Hz no filter
+// there either.
+comptime float64 OPEN_PART = 0.45;
+
+comptime float64 PI = 3.141592653589793;
+comptime float64 EACH_TO_BOTH = 1.5537739740300374;   // 1 / sqrt(sqrt(2) - 1), a one-pole's cutoff over that of two in a row
+comptime float64 LEAST_NORMAL = 1.1754943508222875e-38;
+
+// Where the state keeps what it does, from `VOICE_MUFFLING`: the occlusion's level its glide is to, and its level now; its
+// cutoff the glide is to, and now; the quanta left of the glide; the cutoff its coefficients are for, 0 with no filter; its
+// coefficients `a1` and `a2`, `b0` being a quarter of 1 + a1 + a2, `b1` twice it and `b2` it; and each of two channels' last
+// two inputs and two outputs.
+comptime isize GAIN_TO = 0;
+comptime isize GAIN = 1;
+comptime isize CUTOFF_TO = 2;
+comptime isize CUTOFF = 3;
+comptime isize LEFT = 4;
+comptime isize HELD = 5;
+comptime isize A1 = 6;
+comptime isize A2 = 7;
+comptime isize HISTORY = 8;
+comptime isize PAST = 4;   // the floats a channel's history takes
+comptime int64 MUFFLING_FLOATS = 16;
+
+// ISO 9613-1's absorption at 20 °C, 50 % and one atmosphere, in 8.686 dB a metre at the square `u` of a frequency:
+// u (A + B / (O + u) + C / (N + u)), the classical part, then oxygen's relaxation about 35,414 Hz and nitrogen's about 332,
+// `O` and `N` their squares; and the 3.01 dB a cutoff is at, in it.
+comptime float64 A = 1.84e-11;
+comptime float64 B = 0.21752647361205085;
+comptime float64 C = 0.000383361541126762;
+comptime float64 O = 1254141452.9591863;
+comptime float64 N = 110124.75061116222;
+comptime float64 HALF_POWER = 0.3465691868109385;
+
+@noheap fn float64 airLoss(float64 u) { return u * (A + B / (O + u) + C / (N + u)); }
+
+// The frequency the air has taken 3.01 dB at over `metres`, in Hz, no more than `most`: from the greater of two lines' answers
+// that the loss is never above, each step where the loss's tangent reaches it, so it comes up to it and never past.
+@noheap fn float64 airCutoff(float64 metres, float64 most) {
+    float64 loss = HALF_POWER / metres;
+    if (!(loss < airLoss(u: most * most))) { return most; }
+    float64 low = loss / (A + B / O + C / N);
+    float64 high = (loss - C) / (A + B / O);
+    float64 u = high > low ? high : low;
+    int32 k = 0;
+    while (k < 32) {
+        float64 o = O + u;
+        float64 n = N + u;
+        float64 step = (loss - airLoss(u: u)) / (A + B * O / (o * o) + C * N / (n * n));
+        u = u + step;
+        if (step <= u * 0.0001) { return sqrt(x: u); }
+        k = k + 1;
+    }
+    return sqrt(x: u);
+}
+
+// The cutoff from which there is no filter at `rate`.
+@noheap fn float64 openAt(float64 rate) {
+    float64 part = OPEN_PART * rate;
+    return part < MOST_CUTOFF ? part : MOST_CUTOFF;
+}
+
+@noheap fn float64 within(float64 cutoff, float64 open) {
+    if (cutoff < LEAST_CUTOFF) { return LEAST_CUTOFF; }
+    return cutoff > open ? open : cutoff;
+}
+
+// Where a voice's state keeps the attribute `which`, by its index in a panner.
+@noheap fn isize keptAt(int64 which) { return cast<isize>(which - PANNER_PARAMETERS); }
+
+// Whether a voice whose state is `kept` has anything to muffle or has been: its sound's air absorption, an occlusion, or
+// what one left that has not gone, a filter or a level.
+@noheap unsafe fn bool muffles(UnsafePtr<float64> kept) {
+    UnsafePtr<float64> at = addr(of: kept[cast<isize>(VOICE_MUFFLING)]);
+    return kept[keptAt(which: AIR_ABSORPTION)] > 0 || kept[keptAt(which: OCCLUSION_FREQUENCY)] < MOST_CUTOFF
+        || kept[keptAt(which: OCCLUSION_GAIN)] != 1 || at[HELD] != 0 || at[GAIN] != 1;
+}
+
+// A voice's muffling as its make leaves it: open, at its own level.
+@noheap unsafe fn void clearMuffling(UnsafePtr<float64> kept, float64 rate) {
+    UnsafePtr<float64> at = addr(of: kept[cast<isize>(VOICE_MUFFLING)]);
+    isize k = 0;
+    while (k < cast<isize>(MUFFLING_FLOATS)) { at[k] = 0; k = k + 1; }
+    at[GAIN_TO] = 1;
+    at[GAIN] = 1;
+    at[CUTOFF_TO] = openAt(rate: rate);
+    at[CUTOFF] = at[CUTOFF_TO];
+}
+
+// What a quantum goes through, each from its value before the quantum's first frame to its value at its last: the filter's
+// two coefficients, how much of the filtered is heard, and the level.
+type value Sweep {
+    public float64 a1 = 0;
+    public float64 a2 = 0;
+    public float64 toA1 = 0;
+    public float64 toA2 = 0;
+    public float64 wet = 1;
+    public float64 toWet = 1;
+    public float64 gain = 1;
+    public float64 toGain = 1;
+
+    public ctor make() { }
+}
+
+// A voice's quantum muffled in place, its left `l` and its right `r`, null in mono, its state `kept` its own, `distance`
+// units from the listener at the quantum's first frame, at `rate`; `fresh` its playback's first.
+@noheap unsafe fn void muffle(UnsafePtr<float64> kept, float64 distance, float64 rate, bool fresh, UnsafePtr<float32> l,
+                              UnsafePtr<float32> r) {
+    UnsafePtr<float64> at = addr(of: kept[cast<isize>(VOICE_MUFFLING)]);
+    float64 open = openAt(rate: rate);
+    float64 gain = kept[keptAt(which: OCCLUSION_GAIN)];
+    float64 cutoff = within(cutoff: kept[keptAt(which: OCCLUSION_FREQUENCY)], open: open);
+    Sweep by = Sweep.make();
+    if (fresh) {
+        clearMuffling(kept: kept, rate: rate);
+        at[GAIN_TO] = gain;
+        at[GAIN] = gain;
+        at[CUTOFF_TO] = cutoff;
+        at[CUTOFF] = cutoff;
+    } else if (gain != at[GAIN_TO] || cutoff != at[CUTOFF_TO]) {
+        float64 quanta = ceil(x: kept[keptAt(which: OCCLUSION_TIME)] * rate / cast<float64>(QUANTUM));
+        at[GAIN_TO] = gain;
+        at[CUTOFF_TO] = cutoff;
+        at[LEFT] = quanta > 1 ? quanta : 1;
+    }
+    by.gain = at[GAIN];
+    float64 left = at[LEFT];
+    if (left > 1) {
+        at[GAIN] = at[GAIN] + (gain - at[GAIN]) / left;
+        at[CUTOFF] = at[CUTOFF] * pow(x: cutoff / at[CUTOFF], y: 1 / left);
+        at[LEFT] = left - 1;
+    } else if (left == 1) {
+        at[GAIN] = gain;
+        at[CUTOFF] = cutoff;
+        at[LEFT] = 0;
+    }
+    by.toGain = at[GAIN];
+    float64 to = at[CUTOFF];
+    float64 air = kept[keptAt(which: AIR_ABSORPTION)];
+    if (air > 0) {
+        float64 most = airCutoff(metres: distance * air, most: open);
+        if (most < to) { to = within(cutoff: most, open: open); }
+    }
+    if (to >= open) { to = 0; }
+    float64 was = at[HELD];
+    if (was == 0 && to == 0) {
+        level(x: l, from: by.gain, to: by.toGain);
+        if (r != null) { level(x: r, from: by.gain, to: by.toGain); }
+        return;
+    }
+    by.a1 = at[A1];
+    by.a2 = at[A2];
+    by.toA1 = by.a1;
+    by.toA2 = by.a2;
+    if (to != 0 && to != was) {
+        float64 w = 2 * PI * to / rate;
+        float64 t = EACH_TO_BOTH * sin(x: w) / (1 + cos(x: w));   // the tangent of half the angle, for each pole
+        float64 pole = (1 - t) / (1 + t);
+        by.toA1 = -2 * pole;
+        by.toA2 = pole * pole;
+    }
+    if (was == 0) {
+        by.a1 = by.toA1;
+        by.a2 = by.toA2;
+        if (!fresh) {
+            by.wet = 0;
+            settle(past: addr(of: at[HISTORY]), at: cast<float64>(l[0]));
+            if (r != null) { settle(past: addr(of: at[HISTORY + PAST]), at: cast<float64>(r[0])); }
+        }
+    }
+    if (to == 0) { by.toWet = 0; }
+    filter(x: l, past: addr(of: at[HISTORY]), by: by);
+    if (r != null) { filter(x: r, past: addr(of: at[HISTORY + PAST]), by: by); }
+    at[A1] = by.toA1;
+    at[A2] = by.toA2;
+    at[HELD] = to;
+}
+
+// A channel's history as a filter's that has heard `at` for good.
+@noheap unsafe fn void settle(UnsafePtr<float64> past, float64 at) {
+    isize k = 0;
+    while (k < PAST) { past[k] = at; k = k + 1; }
+}
+
+// A quantum of a channel, `x`, times a level going from `from` to `to`, there at its last frame.
+@noheap unsafe fn void level(UnsafePtr<float32> x, float64 from, float64 to) {
+    if (from == 1 && to == 1) { return; }
+    isize frames = cast<isize>(QUANTUM);
+    isize i = 0;
+    if (from == to) {
+        while (i < frames) { x[i] = cast<float32>(cast<float64>(x[i]) * to); i = i + 1; }
+        return;
+    }
+    float64 each = (to - from) / cast<float64>(QUANTUM);
+    while (i < frames) {
+        x[i] = cast<float32>(cast<float64>(x[i]) * (from + each * cast<float64>(i + 1)));
+        i = i + 1;
+    }
+}
+
+// A quantum of a channel, `x`, filtered in place by `by`, its history `past`, direct form I, each frame worked in float64 and
+// rounded once; what is left of the history below float32's least normal is flushed, as a filter's is (decision 128).
+@noheap unsafe fn void filter(UnsafePtr<float32> x, UnsafePtr<float64> past, const ref Sweep by) {
+    isize frames = cast<isize>(QUANTUM);
+    float64 x1 = past[0];
+    float64 x2 = past[1];
+    float64 y1 = past[2];
+    float64 y2 = past[3];
+    float64 a1 = by.toA1;
+    float64 a2 = by.toA2;
+    float64 b0 = (1 + a1 + a2) / 4;
+    float64 gain = by.toGain;
+    isize i = 0;
+    if (by.a1 == a1 && by.a2 == a2 && by.wet == by.toWet && by.gain == gain) {
+        while (i < frames) {
+            float64 now = cast<float64>(x[i]);
+            float64 y = b0 * (now + 2 * x1 + x2) - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = now;
+            y2 = y1;
+            y1 = y;
+            x[i] = cast<float32>(y * gain);
+            i = i + 1;
+        }
+    } else {
+        float64 fromA1 = by.a1;
+        float64 fromA2 = by.a2;
+        float64 fromWet = by.wet;
+        float64 fromGain = by.gain;
+        float64 eachA1 = (a1 - fromA1) / cast<float64>(QUANTUM);
+        float64 eachA2 = (a2 - fromA2) / cast<float64>(QUANTUM);
+        float64 eachWet = (by.toWet - fromWet) / cast<float64>(QUANTUM);
+        float64 eachGain = (gain - fromGain) / cast<float64>(QUANTUM);
+        while (i < frames) {
+            float64 k = cast<float64>(i + 1);
+            a1 = fromA1 + eachA1 * k;
+            a2 = fromA2 + eachA2 * k;
+            float64 now = cast<float64>(x[i]);
+            float64 y = (1 + a1 + a2) / 4 * (now + 2 * x1 + x2) - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = now;
+            y2 = y1;
+            y1 = y;
+            x[i] = cast<float32>((now + (y - now) * (fromWet + eachWet * k)) * (fromGain + eachGain * k));
+            i = i + 1;
+        }
+    }
+    past[0] = x1;
+    past[1] = x2;
+    past[2] = y1;
+    past[3] = y2;
+    i = 0;
+    while (i < PAST) {
+        if (past[i] < LEAST_NORMAL && past[i] > -LEAST_NORMAL) { past[i] = 0; }
+        i = i + 1;
+    }
+}

@@ -1,5 +1,6 @@
 // `bench offline`: the script's acts handed to the bench itself over an offline context, and what is heard after each
-// held to what was due (src/script.kama), on every leg, with no page.
+// held to what was due (src/script.kama), on every leg, with no page. It is run twice: at a quick page's pace, and at a slow
+// one's that stalls, since what a page holds is not to turn on how often it is drawn.
 
 file @compileFor(!AUDIO_WORKLET_INSTANCE);
 
@@ -10,46 +11,65 @@ import {
 
 export { offline };
 
-comptime int64 PER_UPDATE = 512;   // the frames an update renders, a game's at 94 a second
-comptime int64 LENGTH = 1440000;   // 30 s, longer than the script
+comptime int64 PER_UPDATE = 512;   // the frames an update renders: drawn at each, a page is drawn 94 times a second
+comptime int64 SLOW = 9;           // the updates from one draw of a slow page's to the next, 96 ms: a machine loaded, or with no GPU
+comptime int64 STALL = 94;         // and across one that stalls, 1.003 s
+comptime int64 BETWEEN = 2;        // the times it is drawn from one stall to the next
+comptime int64 LENGTH = 7200000;   // 150 s, longer than the script at either pace
 
-fn uint8 failedAs(const ref string why) {
-    println(s: "FAIL bench, offline: ${why}");
-    println(s: "bench: offline, 1 failed");
+fn uint8 failedAs(const ref string run, const ref string why) {
+    println(s: "FAIL bench, ${run}: ${why}");
+    println(s: "bench: ${run}, 1 failed");
     return 1;
 }
 
 unsafe fn uint8 offline() {
+    uint8 quick = paced(run: "offline", draw: 1, stall: 1);
+    uint8 slow = paced(run: "slowly", draw: SLOW, stall: STALL);
+    return quick == 0 ? slow : quick;
+}
+
+// The script on a bench drawn every `draw` updates, and after `stall` once in `BETWEEN`, as a page is: the bench is updated where it
+// is drawn, what it asks for there lands once that update has read what is heard, and the context goes on by itself until the next.
+unsafe fn uint8 paced(const ref string run, int64 draw, int64 stall) {
     Result<BenchSounds, AudioError> noises = BenchSounds.make();
-    BenchSounds sounds = match (give noises) { case Ok(value: s): give s; case Err(error: e): { return failedAs(why: "a sound's buffer was refused: " + e.message()); } };
+    BenchSounds sounds = match (give noises) { case Ok(value: s): give s; case Err(error: e): { return failedAs(run: run, why: "a sound's buffer was refused: " + e.message()); } };
     Script<OfflineAudioContext> script = Script::<OfflineAudioContext>.make();
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
     o.numberOfChannels = 2;
     o.framesPerUpdate = PER_UPDATE;
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
-    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return failedAs(why: "the context was refused: " + e.message()); } };
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return failedAs(run: run, why: "the context was refused: " + e.message()); } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: mixerOptions());
-    Mixer<OfflineAudioContext> mixer = match (give rm) { case Ok(value: m): give m; case Err(error: e): { return failedAs(why: "the mixer was refused: " + e.message()); } };
+    Mixer<OfflineAudioContext> mixer = match (give rm) { case Ok(value: m): give m; case Err(error: e): { return failedAs(run: run, why: "the mixer was refused: " + e.message()); } };
     Result<Bench<OfflineAudioContext>, AudioError> rb = Bench::<OfflineAudioContext>.make(mixer: give mixer, noises: sounds);
-    Bench<OfflineAudioContext> bench = match (give rb) { case Ok(value: b): give b; case Err(error: e): { return failedAs(why: "the bench was refused: " + e.message()); } };
+    Bench<OfflineAudioContext> bench = match (give rb) { case Ok(value: b): give b; case Err(error: e): { return failedAs(run: run, why: "the bench was refused: " + e.message()); } };
     Result<RenderRequest, AudioError> started = bench.context().startRendering();
-    RenderRequest request = match (give started) { case Ok(value: r): give r; case Err(error: e): { return failedAs(why: "the render was refused: " + e.message()); } };
+    RenderRequest request = match (give started) { case Ok(value: r): give r; case Err(error: e): { return failedAs(run: run, why: "the render was refused: " + e.message()); } };
     string why = "";
     int64 updates = LENGTH / PER_UPDATE;
+    int64 drawn = 0;
     while (!script.done() && updates > 0) {
-        float64 now = bench.context().currentTime();
-        script.hold(bench: bench, now: now, run: "offline");
-        Optional<Act> act = script.next(now: now);
+        float64 after = bench.context().currentTime() + cast<float64>(PER_UPDATE) / 48000;
+        Result<Unit, AudioError> held = bench.context().holdUntil(time: after);
+        script.hold(bench: bench, run: run);
+        Optional<Act> act = script.next();
         match (act) {
-            case Some(value: a): { why = bench.apply(act: a); if (!why.isEmpty()) { return failedAs(why: why); } }
+            case Some(value: a): { why = bench.apply(act: a); if (!why.isEmpty()) { return failedAs(run: run, why: why); } }
             case None: {}
         };
         why = bench.update();
-        if (!why.isEmpty()) { return failedAs(why: why); }
-        updates = updates - 1;
+        if (!why.isEmpty()) { return failedAs(run: run, why: why); }
+        drawn = drawn + 1;
+        int64 each = drawn % BETWEEN == 0 ? stall : draw;
+        updates = updates - each;
+        while (each > 1) {
+            bench.context().update();
+            each = each - 1;
+        }
     }
     int32 failed = script.failures();
-    if (!script.done()) { return failedAs(why: "the render ended before the script"); }
-    println(s: "bench: offline, ${failed} failed");
+    if (!script.done()) { return failedAs(run: run, why: "the render ended before the script"); }
+    println(s: "bench: ${run}, ${failed} failed");
     return failed == 0 ? 0 : 1;
 }

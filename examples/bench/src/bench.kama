@@ -12,6 +12,8 @@
 // - **A `Reading` is what the bench says of a source:** where it is from the listener, and how loud it is in each ear,
 //   its bus's meter read after its level, so it is the audio side's word and not the settings' worked out again. One
 //   played again and again is silent between its plays, so its loudest over its period is held, and reads steadily.
+//   It says each ear's loudest sample too, which the meter holds for a loop once round, so a loop's is the same whenever it is
+//   read: what a script holds a loop's level by, for its level over a moment turns on which moment that was.
 
 import {
     std::collections::DynamicArray, std::math::sin, std::math::cos, std::math::sqrt, std::math::asin, std::math::atan2,
@@ -23,11 +25,12 @@ import {
     BenchSounds,
 };
 
-export { Bench, Act, Reading, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST,
+export { Bench, Act, Reading, LOOP, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST,
          INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL, SIDE,
          sourceName, mixerOptions };
 
 comptime isize SOURCES = 4;
+comptime float64 LOOP = 0.5;    // the seconds its loop goes round in, and its meters hold their loudest sample for
 
 // What an act does.
 comptime int32 MOVE = 0;     // source `index` to `a`, `b` on the ground's plane, x to the right and z behind
@@ -87,6 +90,9 @@ type value Reading {
     public float64 bearing = 0;   // its azimuth, in degrees, 0 ahead and 90 on the right
     public float64 left = 0;      // its RMS in each ear, linear, held over its period
     public float64 right = 0;
+    public float64 peakLeft = 0;  // its loudest sample in each ear, linear, of the last `LOOP` seconds
+    public float64 peakRight = 0;
+    public float64 at = 0;        // when its levels were read, on the context's clock
     public float64 faces = 0;     // which way it faces, in degrees round to the right of ahead
     public bool walled = false;
 
@@ -123,6 +129,8 @@ type resource Source {
     float64 left = 0;       // its level in each ear, held
     float64 right = 0;
     float64 heard = 0;      // when it was read
+    float64 peakLeft = 0;   // its loudest sample in each ear, as the meter holds it
+    float64 peakRight = 0;
 
     public ctor of(Bus bus, MeterNode meter, float64 every) {
         this.bus = give bus;
@@ -153,8 +161,11 @@ type resource Source {
     // Its meter read at `now`, its RMS in each ear: held where it is the loudest since its period began, and taken as it
     // is once a period has passed, or of a loop. A sound of one channel, unpanned, is the same in both.
     public fn void listen(float64 now) {
+        int32 other = this.meter.channels() > 1 ? 1 : 0;
+        this.peakLeft = cast<float64>(this.meter.peak(channel: 0));
+        this.peakRight = cast<float64>(this.meter.peak(channel: other));
         float64 l = cast<float64>(this.meter.rms(channel: 0));
-        float64 r = cast<float64>(this.meter.rms(channel: this.meter.channels() > 1 ? 1 : 0));
+        float64 r = cast<float64>(this.meter.rms(channel: other));
         if (l + r < this.left + this.right && this.every > 0 && now - this.heard < this.every + 0.05) { return; }
         this.left = l;
         this.right = r;
@@ -164,6 +175,10 @@ type resource Source {
     public const fn float64 leftLevel() { return this.left; }
 
     public const fn float64 rightLevel() { return this.right; }
+
+    public const fn float64 leftPeak() { return this.peakLeft; }
+
+    public const fn float64 rightPeak() { return this.peakRight; }
 }
 
 type resource Bench<C: BaseAudioContext> {
@@ -177,6 +192,7 @@ type resource Bench<C: BaseAudioContext> {
     InlineArray<bool>#(4) walled;     // and whether it is behind a wall
     bool narrows = true;
     float64 volume = 1;
+    float64 readAt = 0;               // when the meters were last read
 
     private ctor of(Mixer<C> mixer, DynamicArray<Sound> sounds, DynamicArray<Emitter> emitters,
                     DynamicArray<Source> sources, GameParameter lower) {
@@ -220,6 +236,8 @@ type resource Bench<C: BaseAudioContext> {
             BusOptions bo = BusOptions.make();
             MeterOptions meters = MeterOptions.make();
             meters.rmsTime = 0.1;
+            meters.hold = LOOP;
+            meters.release = 0;
             bo.meter = Optional::Some(value: meters);
             Bus master = m.master();
             Result<Bus, AudioError> rb = Bus.make(mixer: m, parent: master, options: bo);
@@ -358,6 +376,7 @@ type resource Bench<C: BaseAudioContext> {
             i = i + 1;
         }
         this.mixer.update();
+        this.readAt = this.mixer.context().currentTime();
         i = 0;
         while (i < SOURCES) {
             this.sources[i].listen(now: now);
@@ -383,6 +402,9 @@ type resource Bench<C: BaseAudioContext> {
         r.walled = this.walled[index];
         r.left = this.sources[index].leftLevel();
         r.right = this.sources[index].rightLevel();
+        r.peakLeft = this.sources[index].leftPeak();
+        r.peakRight = this.sources[index].rightPeak();
+        r.at = this.readAt;
         return r;
     }
 }

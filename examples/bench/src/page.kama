@@ -30,7 +30,7 @@ extern fn int32 bench_act(float64 kind, float64 index, float64 a, float64 b);
 extern fn int32 bench_shown(int32 index, UnsafePtr<float64> out);
 extern fn void bench_say(UnsafeConstPtr<cchar> text);
 
-comptime int64 PATIENCE_NS = 120000000000;   // the most `check` waits for the script, about 12 times its length
+comptime int64 PATIENCE_NS = 240000000000;   // the most `check` waits for the script, about 6 times its length
 comptime float64 SILENT_DB = -999;           // the page's level for silent (csrc/bench.h)
 
 fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
@@ -159,9 +159,8 @@ type resource BenchPage implements App {
 
 // The script's part of a tick: the act that settled held, and the next made by the page's hand. "" or what went wrong.
 unsafe fn string scripted(ref Bench<AudioContext> bench, ref Script<AudioContext> script) {
-    float64 now = bench.context().currentTime();
-    script.hold(bench: bench, now: now, run: "check");
-    Optional<Act> act = script.next(now: now);
+    script.hold(bench: bench, run: "check");
+    Optional<Act> act = script.next();
     return match (act) {
         case Some(value: a): bench_act(kind: cast<float64>(a.kind), index: cast<float64>(a.index), a: a.a, b: a.b) == 1
             ? "" : "the page has no control for an act of the script's";

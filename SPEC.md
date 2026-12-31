@@ -6991,27 +6991,36 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   - They are `examples/sfx`'s seven sounds by the same recipe, made by the program before their rounding to 16 bits
     (`src/noises.kama`), so the bench packs no file: kama takes no `assets` from outside a project.
   - A source's level is what its bus's meter reads, an RMS over 0.1 s, so the page says what the audio side rendered and
-    works out nothing itself. A source played again and again is silent between its plays, so its loudest over its period
-    is held.
+    works out nothing itself. A source played again and again is silent between its plays, so its loudest over its period is
+    held. The meter holds each ear's loudest sample for the loop's 0.5 s too, which the script below holds the hum's level
+    by.
 - **An `Act` is what a hand does,** four numbers: a source moved, raised, turned on or off, turned to face another way, or put
   behind a wall; a setting set; the
   narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
   takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
-- **It is held by a script of 32 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how
-  much louder it is in the right ear, within 0.15 dB, or at a side 0.5, where a pixel of a drag is most, of a number worked from the pan's law apart from the package, or in
-  one ear alone, or silent. The footstep is 0.19 dB to the right, in the right ear alone with the narrowing off, and
-  0.19 again with it on; the overhead hum 0.47, and silent once off. The hum dragged to the left is 22.08 dB louder there, and
-  from there past the listener to 0.5 m on the right 22.08 there, and 7.96 dB louder than 2.5 m off; with a `nearSpread` of 2
-  3.14, raised 0.5 m 2.19, and dragged 0.5 m ahead at that height 1.78; then with a `heightSpread` of 0 2.70, a
-  `sideSpread` of 0 3.01, a `refDistance` of 0.5 6.42, and a `nearSpread` of 0 7.66. Two settings leave it where it is and are heard in its level alone, its mean power over its loop within 0.4 dB,
-  since a page reads it at its own refreshes: 0.87 m off, a `maxDistance` of 0.6 makes it 3.19 dB louder than it was,
-  and a `rolloffFactor` of 0 1.58 more. Then it is as loud at any distance, and twelve acts are heard in its level alone: a
-  `coneInnerAngle` of 60, facing 106° off the listener, 4.17 dB quieter; facing 35° off 3.94 louder, and 145° off 7.17 quieter; a
-  `coneOuterAngle` of 120 4.64 quieter still; a `coneOuterGain` of 1 whole again; behind a wall 11.23 quieter, by a cutoff of
-  100 Hz 3.63 more, by a level of 1 10.46 louder, and with no wall 4.40 more; 190 m off 0.23 quieter, by an `airAbsorption` of 10
-  1.68 more, and by 0 1.92 louder. What each filter leaves of the hum is its loop's own power through a filter worked apart
-  from the package. With the volume at 0 it is silent.
-  - `bench offline` hands them to the bench over an offline context, with no page, on every leg;
+- **It is held by a script of 32 acts** (`src/script.kama`), a source heard after each but one, once 1.2 s are past: the
+  act's own coming in, what the meter held from before it let go, and the hum's loop once round. What is held does not turn
+  on when it is read, for a page reads when it is drawn: how a source leans is the two ears' at one moment, the same at any,
+  and how loud the hum is, is its loudest sample, which its meter holds until the loop comes round to it again. A source
+  played again and again is silent between its plays, so where one that is due reads silent the next reading is waited for,
+  5 s at the most. So a page drawn every 0.32 s or oftener is held as one drawn at every refresh is, with stalls of up to 2
+  s; at a hosted Mac's pace the mean over the readings there were missed what was due by 0.7 dB, and a footstep read between
+  two was silent. It is held to how much louder it is in the right ear, within 0.15 dB, or at a side 0.5, where a pixel of a
+  drag is most, of a number worked from the pan's law apart from the package, or in one ear alone, or silent. The footstep
+  is 0.19 dB to the right, in the right ear alone with the narrowing off, and 0.19 again with it on; the overhead hum 0.47,
+  and silent once off. The hum dragged to the left is 22.08 dB louder there, and from there past the listener to 0.5 m on
+  the right 22.08 there, and 7.96 dB louder than 2.5 m off; with a `nearSpread` of 2 3.14, raised 0.5 m 2.19, and dragged
+  0.5 m ahead at that height 1.78; then with a `heightSpread` of 0 2.70, a `sideSpread` of 0 3.01, a `refDistance` of 0.5
+  6.42, and a `nearSpread` of 0 7.66. Two settings leave it where it is and are heard in its level alone, within 0.05 dB:
+  0.87 m off, a `maxDistance` of 0.6 makes it 3.19 dB louder than it was, and a `rolloffFactor` of 0 1.58 more. Then it is
+  as loud at any distance, and twelve acts are heard in its level alone: a `coneInnerAngle` of 60, facing 106° off the
+  listener, 4.17 dB quieter; facing 35° off 3.94 louder, and 145° off 7.17 quieter; a `coneOuterAngle` of 120 4.64 quieter
+  still; a `coneOuterGain` of 1 whole again; behind a wall 11.43 quieter, by a cutoff of 100 Hz 5.27 more, by a level of 1
+  10.46 louder, and with no wall 6.24 more; 190 m off 0.28 quieter, by an `airAbsorption` of 10 2.11 more, and by 0 2.39
+  louder. What each filter leaves of the hum is its loop's own loudest sample through a filter worked apart from the
+  package. With the volume at 0 it is silent.
+  - `bench offline` hands them to the bench over an offline context, with no page, on every leg, at a page's quick pace and
+    again at a slow one's that stalls;
   - `bench check` makes each as a hand does, by the page's own events on its own controls, so each comes back through the
     page, and holds the page's text for each source to the bench's reading each time the page writes it, ten times a
     second. The gate runs it in each browser, on both routes, debug and release, on the browser's fake output, so nothing
@@ -10185,6 +10194,35 @@ What they changed:
 - **What a voice takes** (8): each of its six settings left as it was, none taken, or a voice played nowhere set too.
 - **When** (5): never owed or never asked; a refused command not tried again; the first voice node passed over; and a
   play that sets none.
+
+### How the bench's script hears (AUD-61, 2026-12-31)
+
+The script run at a slow page's pace was red, 18 of its 31 holds, against a level averaged over the readings there were, and
+the page was red in Chrome for Testing with each of its refreshes held up by 150 ms, 7 of its 31, as on CI's hosted Mac.
+
+**27 mutations: 26 caught** (`.scratch/pace/mut.sh`, by `bench offline`, natively in debug). **One is the same program**
+there: each reading said to be from the update before, since only the time between two is asked; its output is the same with
+the mixer's picks seeded.
+
+The slow pace, drawn after 0.1 s and 1.0 s by turns, was chosen by them, of 1,260 swept, as one at which the act's own time
+left out, the loop's once round left out, and a silent source not waited for are each caught. The run draws as a page does:
+what is asked for at a draw lands once that draw has read, and the context goes on by itself until the next. The sounds'
+picks are not seeded, and 1,500 runs passed.
+
+Three scripts before it passed at the pace they were written by and failed elsewhere: one kept a reading from before its act
+had come in, red in a page slowed by 250 ms; one held a footstep's loudest sample for as long as one waits for the next, so
+an ear could hold one step while the other held the next, 3 runs in 200; and one held it for longer still. So how a source
+leans is asked of no held sample.
+
+What they changed:
+- **The meter's** (8): its hold none, shorter or longer; its release; and an ear's loudest sample the other's or its RMS.
+- **When it is read** (2): the time of a reading lost, or the update's before.
+- **What is shown** (2): an ear's RMS the other's.
+- **What is waited for** (12): the act's own time, the loop once round, or all of it left out, and the loop half as long; a
+  silent source not waited for, or known by one ear; one that is due waited for though it is heard, or none known as due;
+  one that is not, waited for; and the first reading after the act not taken for its time, or never known, or taken for
+  another act's.
+- **What it is held to** (3): how loud it was before not kept, or in one ear alone, or by its RMS.
 
 ### `examples/bench` (AUD-61, AUD-30's second part, step 7b, 2026-12-30)
 

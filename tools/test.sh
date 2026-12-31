@@ -1457,8 +1457,9 @@ for host in native wasm; do
 done
 
 # examples/bench, the listening bench (AUD-61, AUD-30's second part, step 7b): `bench offline`, its script's 32 acts
-# handed to the bench with no page, on an offline context, and what is heard after each held, on every leg. Its page is
-# held by the browser leg, at the end.
+# handed to the bench with no page, on an offline context, and what is heard after each held, on every leg, at a quick
+# page's pace and again at a slow one's that stalls: a hosted Mac draws the page so seldom that a level read at its
+# refreshes missed what was due by 0.7 dB. Its page is held by the browser leg, at the end.
 benchHeld() {   # <log> <what> <run> <pattern>...: each pattern a line the run must print, and its 31 holds
     local log="$1" what="$2" run="$3" pattern absent="" held
     shift 3
@@ -1502,6 +1503,7 @@ for host in native wasm; do
             failed=1
         fi
         benchHeld "$log" "offline, $host, $mode" offline
+        benchHeld "$log" "offline at a slow page's pace, $host, $mode" slowly
     done
 done
 

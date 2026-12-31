@@ -1,7 +1,11 @@
 // What the bench is held to: a script of acts, one after another, and what is heard of a source once each has settled,
 // its level in each ear as the bench reads it. Its numbers were worked from the rules apart from the package (SPEC.md § A
 // voice in one node, and § The panner's render), so the settings, the drags and the meters are held together; and what a
-// filter leaves of the hum, from its loop's own power through the filter, worked apart from the package too.
+// filter leaves of the hum, from its loop's own loudest sample through the filter, worked apart from the package too.
+//
+// **What is held does not turn on when it is read.** A page reads when it is drawn, 60 times a second or 8, and a level is one
+// moment's. How a source leans is the two ears' at one moment, so it is the same at any; how loud a loop is, is not, so it is
+// its loudest sample, which the bench's meter holds until the loop comes round to it again.
 //
 // The offline run hands the acts to the bench itself (src/offline.kama); the page's check makes each as a hand does,
 // through the page's own events (src/webcheck.kama), so what the page sends is held too.
@@ -9,20 +13,20 @@
 import {
     core::println, std::collections::DynamicArray, std::math::log10, audio::BaseAudioContext,
     Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST, INNER, OUTER, OUTSIDE,
-    AIR, THROUGH, DULL, SIDE,
+    AIR, THROUGH, DULL, SIDE, LOOP,
 };
 
 export { Script };
 
-comptime float64 SETTLE = 0.7;       // the seconds of the context's clock an act is given before it is read
-comptime float64 AROUND = 0.5;       // the last of them, the hum's loop once: its mean power there is the same each time round
-comptime float64 RISE = 0.4;         // how near a rise is to what was due, in dB: a page reads the loop at its own refreshes
+comptime float64 GLIDES = 0.2;       // the seconds of the context's clock an act's change is given to have come in
+comptime float64 LATE = 5;           // the most a source due is waited for, where it reads silent
+comptime float64 RISE = 0.05;        // how near a rise is to what was due, in dB: a pixel of the drag it is held after
 comptime float64 ONLY = 999;         // the right ear alone
 comptime float64 SILENT = 1000;      // neither
 comptime float64 NOTHING = 1001;     // nothing to hold: the next act's first half
 
 // One act, then what source `source` is heard as: how much louder in the right ear, in dB, or one of the three above; and,
-// where it says, how much louder in all than when it was last heard.
+// where it says, how much louder in all than when it was last heard, a loop's.
 type value Step {
     public Act act;
     public isize source = 0;
@@ -79,13 +83,13 @@ fn DynamicArray<Step> written() {
     s.add(item: Step.louder(act: Act.make(kind: SET, index: OUTER, a: 120, b: 0), source: 1, lean: 7.656, rise: -4.635));
     s.add(item: Step.louder(act: Act.make(kind: SET, index: OUTSIDE, a: 1, b: 0), source: 1, lean: 7.656, rise: 12.041));
     // Behind a wall, then by what the wall does; and then 189.5 m off, by the air, and by ten times as much of it.
-    s.add(item: Step.louder(act: Act.make(kind: WALL, index: 1, a: 1, b: 0), source: 1, lean: 7.656, rise: -11.228));
-    s.add(item: Step.louder(act: Act.make(kind: SET, index: DULL, a: 100, b: 0), source: 1, lean: 7.656, rise: -3.627));
+    s.add(item: Step.louder(act: Act.make(kind: WALL, index: 1, a: 1, b: 0), source: 1, lean: 7.656, rise: -11.431));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: DULL, a: 100, b: 0), source: 1, lean: 7.656, rise: -5.267));
     s.add(item: Step.louder(act: Act.make(kind: SET, index: THROUGH, a: 1, b: 0), source: 1, lean: 7.656, rise: 10.458));
-    s.add(item: Step.louder(act: Act.make(kind: WALL, index: 1, a: 0, b: 0), source: 1, lean: 7.656, rise: 4.397));
-    s.add(item: Step.louder(act: Act.make(kind: MOVE, index: 1, a: 134, b: -134), source: 1, lean: 7.656, rise: -0.234));
-    s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 10, b: 0), source: 1, lean: 7.656, rise: -1.683));
-    s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 0, b: 0), source: 1, lean: 7.656, rise: 1.917));
+    s.add(item: Step.louder(act: Act.make(kind: WALL, index: 1, a: 0, b: 0), source: 1, lean: 7.656, rise: 6.240));
+    s.add(item: Step.louder(act: Act.make(kind: MOVE, index: 1, a: 134, b: -134), source: 1, lean: 7.656, rise: -0.282));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 10, b: 0), source: 1, lean: 7.656, rise: -2.109));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 0, b: 0), source: 1, lean: 7.656, rise: 2.391));
     s.add(item: Step.make(act: Act.make(kind: VOLUME, index: 0, a: 0, b: 0), source: 1, lean: SILENT));
     return s;
 }
@@ -137,9 +141,10 @@ fn bool shows<C: BaseAudioContext>(const ref Bench<C> bench, Act act) {
     return r.on == (act.a != 0);
 }
 
-// How much louder `r` is in the right ear, in dB: `ONLY` past 60, or below -60, and `SILENT` under a thousandth in both.
+// How much louder `r` is in the right ear, in dB: `ONLY` past 60, or below -60, and `SILENT` where its page says so of both,
+// under a ten-thousandth.
 fn float64 leanOf(Reading r) {
-    if (r.left < 0.001 && r.right < 0.001) { return SILENT; }
+    if (r.left < 0.0001 && r.right < 0.0001) { return SILENT; }
     if (r.right * 0.001 > r.left) { return ONLY; }
     if (r.left * 0.001 > r.right) { return -ONLY; }
     return 20 * log10(x: r.right / r.left);
@@ -161,10 +166,9 @@ type resource Script<C: BaseAudioContext> {
     DynamicArray<Step> steps;
     isize at = 0;
     bool handed = false;
-    float64 since = 0;
-    float64 power = 0;                               // the source due's, both ears', summed over `AROUND`
-    float64 reads = 0;
-    InlineArray<float64>#(4) loud = [SILENT; (4)];   // each source's mean there, in dB, when it was last heard
+    bool read = false;                               // whether the bench was read since
+    float64 since = 0;                               // when it first was
+    InlineArray<float64>#(4) loud = [SILENT; (4)];   // each source's loudest sample, both ears', in dB, when it was last heard
     int32 failed = 0;
 
     public ctor make() { this.steps = written(); }
@@ -173,25 +177,34 @@ type resource Script<C: BaseAudioContext> {
 
     public const fn int32 failures() { return this.failed; }
 
-    // The act to hand over at `now`, once: none while the last is settling.
-    public fn Optional<Act> next(float64 now) {
+    // The act to hand over, once: none while the last is settling.
+    public fn Optional<Act> next() {
         if (this.done() || this.handed) { return Optional::None; }
         this.handed = true;
-        this.since = now;
-        this.power = 0;
-        this.reads = 0;
+        this.read = false;
         Step s = this.steps[this.at];
         return Optional::Some(value: s.act);
     }
 
+    // Whether `r`, the bench's last reading of the source the act's step hears, is of what the act left it. The first after the act
+    // is where its time begins, for the clock is only as new as the last; then the change comes in, the meter lets go of what it
+    // held from before, and a loop goes once round. One played again and again reads silent between its plays, and a page that is
+    // drawn seldom plays it late, so where one `due` reads silent the next reading is waited for.
+    fn bool settled(Reading r, bool due) {
+        if (!this.read) {
+            this.read = true;
+            this.since = r.at;
+        }
+        float64 past = r.at - this.since - GLIDES - LOOP - LOOP;
+        return past >= (due && leanOf(r: r) == SILENT ? LATE : 0);
+    }
+
     // Once the act handed over has settled, what is heard is held to what was due, and said.
-    public fn void hold(const ref Bench<C> bench, float64 now, const ref string run) {
-        if (this.done() || !this.handed || now - this.since < SETTLE - AROUND) { return; }
+    public fn void hold(const ref Bench<C> bench, const ref string run) {
+        if (this.done() || !this.handed) { return; }
         Step s = this.steps[this.at];
         Reading r = bench.read(index: s.source);
-        this.power = this.power + r.left * r.left + r.right * r.right;
-        this.reads = this.reads + 1;
-        if (now - this.since < SETTLE) { return; }
+        if (!this.settled(r: r, due: s.lean != SILENT && s.lean != NOTHING)) { return; }
         string what = actName(act: s.act);
         string name = bench.nameOf(index: s.source);
         this.handed = false;
@@ -204,9 +217,9 @@ type resource Script<C: BaseAudioContext> {
         if (s.lean == NOTHING) { return; }
         float64 got = leanOf(r: r);
         string heard = heardAs(lean: got);
-        float64 mean = 10 * log10(x: this.power / this.reads + 0.000000000001);
-        float64 rise = mean - this.loud[s.source];
-        this.loud[s.source] = mean;
+        float64 loudest = 10 * log10(x: r.peakLeft * r.peakLeft + r.peakRight * r.peakRight + 0.000000000001);
+        float64 rise = loudest - this.loud[s.source];
+        this.loud[s.source] = loudest;
         if (s.rise != NOTHING) {
             heard = heard + ", and ${rise} dB louder than it was";
             if (!within(got: rise, want: s.rise, by: RISE)) {

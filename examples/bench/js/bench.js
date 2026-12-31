@@ -23,7 +23,7 @@ addToLibrary({
   bench_shown: (index, out) => {
     var said = window['benchPage']['shown'](index);
     if (!said) return 0;
-    for (var i = 0; i < 5; i++) HEAPF64[(out >> 3) + i] = said[i];
+    for (var i = 0; i < 6; i++) HEAPF64[(out >> 3) + i] = said[i];
     return window['benchPage']['wrote']() ? 1 : 2;
   },
   bench_say__deps: ['$UTF8ToString'],

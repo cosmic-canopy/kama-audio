@@ -9,6 +9,9 @@
 // - **A quantum is the engine's,** draining the command ring, rendering and staging its reports; then the snapshot is
 //   staged and published, and only then the reports (decision 55): so a row the way back has freed is never read from a
 //   snapshot older than its freeing, as `update()` reads the way back before it takes the snapshot.
+// - **The frames rendered are kept beside the snapshot too** (decision 137), so the program side can ask where a change
+//   sent now lands between two updates and leave the snapshot it took as it is. Stored before the snapshot is published,
+//   so what is read here is never behind a snapshot taken.
 // - **When the device's rate is the context's, the FIFO in front of the device needs no memory of its own** (decisions
 //   11 and 15): a callback renders the quanta it needs on the device's thread, and the frames one callback leaves are
 //   the rest of the last quantum's destination block, which the next callback reads from an offset, under one quantum.
@@ -17,7 +20,7 @@
 // - **So a callback never waits for a quantum:** it renders the one it needs. A callback that runs late is the device's
 //   underrun, which the device counts.
 
-import { audio::AudioMemory, audio::rt::Ring, audio::rt::Backlog, audio::rt::TripleBuffer, audio::dsp::RateConverter,
+import { std::concurrent::Atomic, std::concurrent::MemoryOrder, audio::AudioMemory, audio::rt::Ring, audio::rt::Backlog, audio::rt::TripleBuffer, audio::dsp::RateConverter,
          Command, Engine, Event, Snapshot, SnapshotRow, QUANTUM };
 
 export { AudioSide, Feed, renderFeed };
@@ -27,6 +30,7 @@ type resource AudioSide {
     Ring<Command, AudioMemory> commands;   // the program side stages and publishes; the audio side pops
     Ring<Event, AudioMemory> events;       // the audio side stages and publishes; the program side pops
     TripleBuffer<Snapshot, SnapshotRow, AudioMemory> snapshots;   // the audio side publishes; the program side takes
+    Atomic<int64> rendered;                // the frames rendered: the audio side stores, any thread reads
     int64 served = 128;                    // the audio side's: the last quantum's frames a device has been handed
 
     public ctor make(Engine engine, Ring<Command, AudioMemory> commands, Ring<Event, AudioMemory> events,
@@ -35,6 +39,7 @@ type resource AudioSide {
         this.commands = give commands;
         this.events = give events;
         this.snapshots = give snapshots;
+        this.rendered = Atomic.make(value: 0);
         this.served = QUANTUM;
     }
 
@@ -61,6 +66,9 @@ type resource AudioSide {
     // until the next take is of the one taken.
     public fn bool takeSnapshot() { return this.snapshots.take(); }
 
+    // The frames rendered by now, whatever the snapshot taken says: nothing is taken.
+    public fn int64 renderedNow() { return this.rendered.loadExplicit(order: MemoryOrder::Relaxed); }
+
     // The snapshot taken: the playhead and the counts. Before any, the frames rendered are 0.
     public const fn Snapshot snapshot() { return this.snapshots.header(); }
 
@@ -77,6 +85,7 @@ type resource AudioSide {
     @noheap public fn isize quantum() {
         isize applied = this.engine.renderQuantum(commands: this.commands, events: this.events);
         this.engine.stageSnapshot(into: this.snapshots);
+        this.rendered.storeExplicit(value: this.engine.rendered(), order: MemoryOrder::Relaxed);
         this.snapshots.publish();
         this.events.publish();
         return applied;

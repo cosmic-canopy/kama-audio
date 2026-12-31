@@ -18,7 +18,7 @@
 
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::FarOptions, PagePort, audio::graph::Feed, audio::graph::renderFeed,
          audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
-         audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, AudioEngineStats, BaseAudioContext, AudioDestinationNode, AudioListener, AudioDevice,
+         audio::graph::EvenClock, audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, AudioEngineStats, BaseAudioContext, Landing, AudioDestinationNode, AudioListener, AudioDevice,
          DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
          DeviceUnderruns, DeviceEvent,
          audio::store::Slots, audio::rt::CapacityError, std::memory::Shared, std::memory::Owned };
@@ -150,6 +150,7 @@ type resource AudioContext implements BaseAudioContext {
     int64 latencyLeast = 0;
     int64 latencyMost = 0;
     Slots<DeviceEvent, AudioMemory> deviceEvents;   // its device's events the last update read, oldest first (decision 101)
+    EvenClock even;                                 // how far past its even place each change lands (decision 137)
     int64 eventsRead = 0;
     int64 eventsDropped = 0;                        // those its device had no room to keep, as the last update read it
 
@@ -182,6 +183,7 @@ type resource AudioContext implements BaseAudioContext {
         this.latencyLeast = 0;
         this.latencyMost = 0;
         this.deviceEvents = give deviceEvents;
+        this.even = EvenClock.make(rate: cast<float64>(this.graph.sampleRate()));
         this.eventsRead = 0;
         this.eventsDropped = 0;
     }
@@ -335,6 +337,13 @@ type resource AudioContext implements BaseAudioContext {
             this.latencies = this.latencies + 1;
         }
         this.graph.settle();
+    }
+
+    // Where a change sent now lands, and how far past its even place, by its device's clock (decision 137): read once an
+    // update, since each reading joins the average its evenness is taken from.
+    public fn Landing landing() {
+        int64 frame = this.graph.renderedNow();
+        return Landing.make(frame: frame, late: this.even.late(frame: frame, nanos: this.device.nanosNow()));
     }
 
     // Web Audio's `state` (decision 57): `Running`, `Suspended` or `Closed`, as the device last reported at an update.

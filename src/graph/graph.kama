@@ -748,6 +748,10 @@ type resource ContextState {
     // rate, in seconds.
     public const fn float64 currentTime() { return cast<float64>(this.renderedSoFar) / cast<float64>(this.rate); }
 
+    // The frames rendered by now (decision 137): where a change sent now lands. The current time, each source's position
+    // and every other read stay as the last update settled them, of one snapshot.
+    public fn int64 renderedNow() { return this.link.renderedNow(); }
+
     // The engine's counts (AUD-48): the audio side's as the snapshot the last update took says, so they read the same on
     // every route, and the most held at once as the program side's tables keep them.
     public const fn AudioEngineStats engineStats() {

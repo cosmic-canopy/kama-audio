@@ -222,6 +222,7 @@ type resource SoundRecord {
     @field(default) float64 heightSpread = 1;
     @field(default) float64 sideSpread = 0.1;
     @field(default) float64 airAbsorption = 0;
+    @field(default) float64 dopplerFactor = 0;
     @field(default) bool loop = false;
     @field(default) float64 loopStart = 0;
     @field(default) float64 loopEnd = 0;
@@ -257,6 +258,7 @@ type resource SoundRecord {
         this.heightSpread = options.heightSpread;
         this.sideSpread = options.sideSpread;
         this.airAbsorption = options.airAbsorption;
+        this.dopplerFactor = options.dopplerFactor;
         this.loop = options.loop;
         this.loopStart = options.loopStart;
         this.loopEnd = options.loopEnd;
@@ -304,6 +306,7 @@ type resource SoundRecord {
         o.heightSpread = this.heightSpread;
         o.sideSpread = this.sideSpread;
         o.airAbsorption = this.airAbsorption;
+        o.dopplerFactor = this.dopplerFactor;
         o.loop = this.loop;
         o.loopStart = this.loopStart;
         o.loopEnd = this.loopEnd;

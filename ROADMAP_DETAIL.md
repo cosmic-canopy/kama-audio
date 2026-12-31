@@ -404,8 +404,10 @@ kyoten's fps example (KYR-65).
        default. FEATURES: Air absorption, Occlusion and transmission. *Built 2026-12-30, off by default (SPEC.md § A voice in
        one node, What muffles it; § Emitters and the listener; decision 135). Left to rows of their own: a curve over the
        filter's cutoff (AUD-62), and an occlusion of the direct sound alone (AUD-63).*
-     - **7f. Doppler,** `playbackRate` and `detune` a-rate for it, from the velocities 6e2 set, a virtual voice's clock at
-       the pitch it would have. Asked: its default strength. FEATURES: Doppler.
+     - **7f. Doppler,** from the velocities 6e2 set, a virtual voice's clock at the pitch it would have. Asked: its default
+       strength. FEATURES: Doppler. *Built 2026-12-31, off by default (SPEC.md § Emitters and the listener, How a pitch bends;
+       decision 137). Planned with `playbackRate` and `detune` a-rate, and built without: the roughness is the program's
+       frames', not the quanta's, so each update aims the pitch ahead instead, and both stay Web Audio's k-rate.*
      - **7g. head-relative sounds, and several listeners.** Asked: a sound heard by the nearest listener alone, or FMOD
        Studio's gain of the nearest and pan of all in range. FEATURES: Head-relative sounds, Listener.
      - **7h. sfx's uses, asked,** as 6f's were: its golden recorded again and its records raised, each with its reason.
@@ -426,9 +428,9 @@ kyoten's fps example (KYR-65).
   - the upper tier: sounds and their variations, sound definitions as data, voices, limits and stealing, virtual voices,
     priority, cooldown, buses, sends, ducking, game parameters and built-in parameters;
   - spatial sound: the listener, emitters, equal-power and HRTF panning (AUD-15), distance, cones, air absorption,
-    Doppler, head-relative sounds, occlusion and reverb sends as the program sets them. Two of them go past Web
-    Audio (the audit of 2026-12-16): Doppler's read ratio a frame needs `playbackRate` and `detune` a-rate, which
-    Web Audio fixes k-rate, and the distance settings add the inverse and exponential models held at
+    Doppler, head-relative sounds, occlusion and reverb sends as the program sets them. One of them goes past Web
+    Audio (the audit of 2026-12-16, which had Doppler for a second, needing `playbackRate` and `detune` a-rate: it does not,
+    decision 137): the distance settings add the inverse and exponential models held at
     `maxDistance`, which Web Audio's ignore past it, as miniaudio clamps every model's distance (line 51863);
   - pffft (AUD-16), the HRTF converter and the default set (AUD-17, AUD-18);
   - Vorbis and Opus (AUD-21), the voices' resampling ladder (AUD-23) and a whole buffer's conversion (AUD-24);

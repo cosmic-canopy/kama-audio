@@ -72,7 +72,7 @@ type value Landings {
 }
 
 type value Snapshot {
-    public int64 rendered = 0;    // the frames rendered: the first frame of the next quantum
+    public int64 rendered = 0;    // the frames rendered: the first frame of the next quantum. First, where `Posted` looks for it
     public int64 held = 0;        // the program's nodes the audio side holds
     public int64 refused = 0;     // the commands it has refused
     public int64 late = 0;        // the starts, stops and parameters' commands it applied late

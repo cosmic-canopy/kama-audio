@@ -11,6 +11,8 @@
 //   report waits in the inbox until the update's poll reads it, which a row's freeing bounds as on the shared route
 //   (decision 9); and the header and each row that changed go into the snapshot kept here, which a take answers fresh
 //   once a post has come since the last.
+// - **`renderedNow` looks past what was received** (decision 137) at the newest post waiting, for the frames rendered,
+//   and takes none of it.
 
 import { audio::AudioMemory, audio::PagePort, audio::PageSegment, audio::rt::Ring, audio::rt::Backlog,
          audio::store::Slots, Command, Event, Snapshot, SnapshotRow, noPlayhead, FarOptions, OPEN, FLUSH, POST_HEAD, putAt, getAt,
@@ -153,6 +155,12 @@ type resource Posted {
             if (more) { this.drained = this.drained + 1; }
         }
         this.fresh = true;
+    }
+
+    // The frames the far side has rendered, as the newest post says, received or waiting.
+    public unsafe const fn int64 renderedNow() {
+        int64 waiting = this.port.newest(at: POST_HEAD);   // `rendered` is the header's first field
+        return waiting < 0 ? this.header.rendered : waiting;
     }
 
     public fn Optional<Event> nextEvent() { return this.inbox.pop(); }

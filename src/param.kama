@@ -37,6 +37,8 @@ comptime float32 MOST_POSITIVE = 3.4028234663852886e38;
 type resource AudioParam implements Copyable<This>(bare: give) {
     // The tests' seam into a ramp after the last (decision 133), which the package's snapshots alone send.
     friend audiotests::rampAfterOn[rampAfter];
+    // A mixer's voice node, whose pitch is aimed two updates ahead by ramps that meet (decision 137).
+    friend audio::sound::Seat[rampAfter];
 
     NodeHold hold;
     int32 index = 0;

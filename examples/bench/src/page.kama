@@ -6,7 +6,7 @@
 //   that is the switch that turns a source on.
 // - `check` makes the script's acts as a hand makes them, by the page's own events on its own controls, so each comes
 //   back through the page as an act, and holds what is heard after each (src/script.kama). It holds the page's text to
-//   the bench's readings too, each source's place and its level in each ear.
+//   the bench's readings too, each source's place, its level in each ear and its pitch.
 
 file @compileFor(ARCH_WASM32, !AUDIO_WORKLET_INSTANCE);
 
@@ -115,7 +115,7 @@ type resource BenchPage implements App {
             bench_say(text: this.fault.cstr());
         } else {
             int64 n = this.texts;
-            println(s: "ok   bench, ${named}: the page's text is what the bench reads, each source's place and levels, ${n} times");
+            println(s: "ok   bench, ${named}: the page's text is what the bench reads, each source's place, levels and pitch, ${n} times");
         }
         println(s: "bench: ${named}, ${all} failed");
         quit(code: all == 0 ? 0 : 1);
@@ -138,7 +138,7 @@ type resource BenchPage implements App {
                     case None: {}
                 };
                 if (why.isEmpty()) { why = handed(bench: b); }
-                if (why.isEmpty()) { why = b.update(); }
+                if (why.isEmpty()) { why = b.update(at: cast<float64>(nowNs()) / 1000000000.0); }
                 if (why.isEmpty() && b.context().state() == AudioContextState::Closed) { why = "the context closed: its device was lost"; }
                 shown(bench: b);
                 if (why.isEmpty() && this.script.isSome()) { why = told(bench: b, held: held); }
@@ -180,7 +180,7 @@ unsafe fn string handed(ref Bench<AudioContext> bench) {
 
 // The bench handed to the page: whether it narrows, the volume, each setting, then each source's reading.
 unsafe fn void shown(const ref Bench<AudioContext> bench) {
-    DynamicArray<float64> state = DynamicArray::<float64>.withCapacity(capacity: 2 + SETTINGS + SOURCES * 11);
+    DynamicArray<float64> state = DynamicArray::<float64>.withCapacity(capacity: 2 + SETTINGS + SOURCES * 13);
     state.add(item: bench.isNarrowing() ? 1 : 0);
     state.add(item: bench.level());
     isize i = 0;
@@ -202,6 +202,8 @@ unsafe fn void shown(const ref Bench<AudioContext> bench) {
         state.add(item: r.right);
         state.add(item: r.faces);
         state.add(item: r.walled ? 1 : 0);
+        state.add(item: r.pitch);
+        state.add(item: r.flies ? 1 : 0);
         i = i + 1;
     }
     bench_show(state: state.dataPtr(), count: cast<int32>(state.length()));
@@ -210,7 +212,7 @@ unsafe fn void shown(const ref Bench<AudioContext> bench) {
 // The page's own text for each source, held to the bench's reading where the page has just written it: to its last digit,
 // an angle to its degree. "" or the first that differs, `held` raised by each held.
 unsafe fn string told(const ref Bench<AudioContext> bench, ref int64 held) {
-    InlineArray<float64>#(5) said = [0, 0, 0, 0, 0];
+    InlineArray<float64>#(6) said = [0, 0, 0, 0, 0, 0];
     isize i = 0;
     while (i < SOURCES) {
         string name = sourceName(index: i);
@@ -218,10 +220,10 @@ unsafe fn string told(const ref Bench<AudioContext> bench, ref int64 held) {
         if (shows == 0) { return "the page says nothing of ${name}"; }
         if (shows == 2) { return ""; }
         Reading r = bench.read(index: i);
-        InlineArray<float64>#(5) due = [r.distance, r.height, r.bearing, decibels(level: r.left), decibels(level: r.right)];
-        InlineArray<float64>#(5) by = [0.0051, 0.51, 0.51, 0.051, 0.051];
+        InlineArray<float64>#(6) due = [r.distance, r.height, r.bearing, decibels(level: r.left), decibels(level: r.right), r.pitch];
+        InlineArray<float64>#(6) by = [0.0051, 0.51, 0.51, 0.051, 0.051, 0.51];
         isize k = 0;
-        while (k < 5) {
+        while (k < 6) {
             float64 got = said[k];
             float64 want = due[k];
             if (!near(got: got, want: want, by: by[k])) { return "the page says ${got} of ${name}, where the bench reads ${want}, its value ${k}"; }

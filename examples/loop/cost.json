@@ -178,6 +178,13 @@
           "context": 2871580,
           "buffer": 384216,
           "why": "A panner's and a voice's attributes are in the node's own block and take nothing of the parameter pool (decision 135): the pool's default is 800 places where it was 1,440, 78,080 B less, and each of the mixer's 80 voice nodes draws a block of 112 B at its make."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2871588,
+          "buffer": 384216,
+          "why": "What a context says of where a change sent now lands (AUD-30's step 7f, decision 137): the frames rendered, kept beside the snapshot so that asking takes none of it, 8 bytes on each leg; the buffer draws what it did"
         }
       ]
     },
@@ -351,6 +358,13 @@
           "context": 2801064,
           "buffer": 384132,
           "why": "A panner's and a voice's attributes are in the node's own block and take nothing of the parameter pool (decision 135): the pool's default is 800 places where it was 1,440, 78,080 B less, and each of the mixer's 80 voice nodes draws a block of 112 B at its make."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2801072,
+          "buffer": 384132,
+          "why": "What a context says of where a change sent now lands (AUD-30's step 7f, decision 137): the frames rendered, kept beside the snapshot so that asking takes none of it, 8 bytes on each leg; the buffer draws what it did"
         }
       ]
     }

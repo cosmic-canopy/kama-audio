@@ -62,6 +62,12 @@ type enum Link {
         return match (this) { case InPlace(side: s): s.takeSnapshot(); case ByMessage(posted: p): p.takeSnapshot(); };
     }
 
+    // The frames rendered by now, by the audio side's own count or the newest post waiting: nothing is received or taken,
+    // so every read of the snapshot stays the last update's (decision 137).
+    public unsafe fn int64 renderedNow() {
+        return match (this) { case InPlace(side: s): s.renderedNow(); case ByMessage(posted: p): p.renderedNow(); };
+    }
+
     // The snapshot taken: the playhead and the counts.
     public const fn Snapshot snapshot() {
         return match (this) { case InPlace(side: s): s.snapshot(); case ByMessage(posted: p): p.snapshot(); };

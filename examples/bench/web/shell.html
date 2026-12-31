@@ -106,14 +106,23 @@
       <div class="row"><label for="set10">No highs through it past<small>occlusionFrequency, in Hz</small></label>
         <input type="range" id="set10" min="100" max="5000" step="50"><output for="set10"></output></div>
     </section>
+    <section>
+      <h2>How its pitch bends as it moves</h2>
+      <div class="row"><label for="set12">How much it bends<small>dopplerFactor: 1 is real</small></label>
+        <input type="range" id="set12" min="0" max="4" step="0.1"><output for="set12"></output></div>
+      <div class="row"><label for="set13">How fast it flies past<small>in m/s: a runner 7, a car 30</small></label>
+        <input type="range" id="set13" min="1" max="60" step="1"><output for="set13"></output></div>
+      <div class="row"><label for="set14">How far ahead of you it passes<small>in m</small></label>
+        <input type="range" id="set14" min="0.5" max="20" step="0.5"><output for="set14"></output></div>
+    </section>
   </div>
 </main>
 <script>
   (function () {
     // The acts' kinds and the state's order, src/bench.kama's and src/page.kama's.
-    const MOVE = 0, RAISE = 1, SOUND = 2, SET = 3, NARROW = 4, VOLUME = 5, FACE = 6, WALL = 7;
-    const SETTINGS = 12, HEAD = 2 + SETTINGS, EACH = 11;
-    const DIGITS = [1, 2, 1, 1, 1, 0, 0, 2, 1, 2, 0, 2];
+    const MOVE = 0, RAISE = 1, SOUND = 2, SET = 3, NARROW = 4, VOLUME = 5, FACE = 6, WALL = 7, FLY = 8;
+    const SETTINGS = 15, HEAD = 2 + SETTINGS, EACH = 13;
+    const DIGITS = [1, 2, 1, 1, 1, 0, 0, 2, 1, 2, 0, 2, 1, 0, 1];
     const MID = 320, HIT = 22;
     let perMetre = 80;      // the map's scale: 4 m from the head to its edge, 40 or 200
     const TINTS = ['#e69f00', '#56b4e9', '#ff7f6b', '#3fc79a'];
@@ -132,7 +141,7 @@
     const of = (index) => {
       const s = state.slice(HEAD + index * EACH, HEAD + (index + 1) * EACH);
       return { x: s[0], y: s[1], z: s[2], on: s[3] !== 0, distance: s[4], height: s[5], bearing: s[6], left: s[7], right: s[8],
-               faces: s[9], walled: s[10] !== 0 };
+               faces: s[9], walled: s[10] !== 0, pitch: s[11], flies: s[12] !== 0 };
     };
     // Where source `s` is drawn: at the map's edge where it is past it.
     const inside = (v) => Math.max(10, Math.min(630, MID + v * perMetre));
@@ -150,19 +159,20 @@
       const box = document.createElement('section');
       box.style.setProperty('--tint', TINTS[index % TINTS.length]);
       box.innerHTML = '<div class="top"><span class="dot"></span><b></b><span class="place"></span>' +
-        '<button class="wall" aria-pressed="false">Wall</button><button class="on" aria-pressed="false">Off</button></div>' +
+        '<button class="fly" aria-pressed="false">Fly past</button><button class="wall" aria-pressed="false">Wall</button><button class="on" aria-pressed="false">Off</button></div>' +
         '<div class="row"><label>Height from your ears</label>' +
         '<input class="height" type="range" min="-2" max="4" step="0.1"><output></output></div>' +
         '<div class="row"><label>Faces, 0° the way you do</label>' +
         '<input class="faces" type="range" min="-180" max="180" step="5"><output></output></div>' +
         '<div class="ears"><span>Left</span><div class="bar"><i></i></div><span></span>' +
-        '<span>Right</span><div class="bar"><i></i></div><span></span></div>';
+        '<span>Right</span><div class="bar"><i></i></div><span></span>' +
+        '<span>Pitch</span><div></div><span></span></div>';
       const q = (s) => box.querySelector(s);
       const bars = box.querySelectorAll('.bar i');
       const says = box.querySelectorAll('.ears span');
-      const row = { name: text, button: q('.on'), wall: q('.wall'), height: q('.height'), faces: q('.faces'),
+      const row = { name: text, button: q('.on'), wall: q('.wall'), fly: q('.fly'), height: q('.height'), faces: q('.faces'),
                     tall: box.querySelectorAll('output')[0], turned: box.querySelectorAll('output')[1], place: q('.place'),
-                    bars: [bars[0], bars[1]], levels: [says[1], says[3]] };
+                    bars: [bars[0], bars[1]], levels: [says[1], says[3]], pitch: says[5] };
       q('b').textContent = text;
       row.height.id = 'height' + index;
       q('label').htmlFor = row.height.id;
@@ -170,6 +180,8 @@
       box.querySelectorAll('label')[1].htmlFor = row.faces.id;
       row.button.setAttribute('aria-label', text);
       row.wall.setAttribute('aria-label', `A wall before ${text}`);
+      row.fly.setAttribute('aria-label', `Fly ${text} past`);
+      row.fly.addEventListener('click', () => push(FLY, index, 0));
       row.wall.addEventListener('click', () => push(WALL, index, of(index).walled ? 0 : 1));
       row.faces.addEventListener('input', () => push(FACE, index, +row.faces.value));
       row.button.addEventListener('click', () => push(SOUND, index, of(index).on ? 0 : 1));
@@ -245,6 +257,7 @@
       if (kind === SET) return slide($('set' + index), a);
       if (kind === FACE) return slide(rows[index].faces, a);
       if (kind === WALL) { if (of(index).walled !== (a !== 0)) rows[index].wall.click(); return true; }
+      if (kind === FLY) { rows[index].fly.click(); return true; }
       if (kind === NARROW) { if ($('narrow').checked !== (a !== 0)) $('narrow').click(); return true; }
       if (kind === VOLUME) return slide($('volume'), a);
       return false;
@@ -260,6 +273,8 @@
         if (document.activeElement !== row.height) row.height.value = s.y;
         row.tall.textContent = `${number(s.y, 1)} m`;
         row.wall.setAttribute('aria-pressed', s.walled);
+        row.fly.setAttribute('aria-pressed', s.flies);
+        row.pitch.textContent = `${number(s.pitch, 0)} cents`;
         if (document.activeElement !== row.faces) row.faces.value = s.faces;
         row.turned.textContent = `${number(s.faces, 0)}°`;
         row.place.textContent = `${s.distance.toFixed(2)} m away, ${signed(s.height, 'above', 'below', 'level')}, ` +
@@ -286,7 +301,7 @@
       if (!m) return null;
       const level = (text) => text === 'silent' ? SILENT : parseFloat(text.replace('\u2212', '-'));
       return [+m[1], (m[2] || 0) * (m[3] === 'below' ? -1 : 1), (m[4] || 0) * (m[5] === 'left' ? -1 : 1),
-              level(rows[index].levels[0].textContent), level(rows[index].levels[1].textContent)];
+              level(rows[index].levels[0].textContent), level(rows[index].levels[1].textContent), parseFloat(rows[index].pitch.textContent.replace('\u2212', '-'))];
     }
 
     function draw() {

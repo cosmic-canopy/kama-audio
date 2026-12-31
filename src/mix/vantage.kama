@@ -9,12 +9,29 @@
 //   degrees; how far round to the right of the listener's forward the voice faces, on the listener's plane, −180 to 180;
 //   and how far round to the right of −Z the listener faces, on the plane of X and Z. FMOD's third is from its +Z, forward
 //   in its left-handed space as −Z is here. One facing no way reads 0 for the first two.
+// - **How much the voice's pitch is shifted** (decision 137), the Doppler effect, by each velocity's part along the line
+//   between the two, now or some seconds on, both going on as they go.
 
-import { audio::graph::Vec3, audio::graph::distanceTo, audio::graph::azimuthOf, audio::graph::elevationOf, audio::graph::coneAngle, MOST_FLOAT };
+import { audio::graph::Vec3, audio::graph::distanceTo, audio::graph::azimuthOf, audio::graph::elevationOf, audio::graph::coneAngle, MOST_FLOAT,
+         std::math::log2 };
 
-export { Sense, senses, Vantage };
+export { Sense, senses, Vantage, SPEED_OF_SOUND };
 
 type enum Sense { None, Distance, Direction, Elevation, Speed, SpeedAbsolute, ConeAngle, Orientation, ListenerOrientation; }
+
+// How fast sound goes, in metres a second: Web Audio's first listener's, and OpenAL's.
+comptime float64 SPEED_OF_SOUND = 343.3;
+
+// The most a pitch is shifted either way, in cents: three octaves, an eighth or eight times, Godot's.
+comptime float64 MOST_SHIFT = 3600;
+
+// The most a shift is worked by, a finite number a float32's velocity times it may pass and no sum of them is undefined.
+comptime float64 MOST_BY = 1.0e300;
+
+// Where one at `at` going at `goes` is `seconds` on.
+fn Vec3 onward(Vec3 at, Vec3 goes, float64 seconds) {
+    return Vec3.of(x: at.x + goes.x * seconds, y: at.y + goes.y * seconds, z: at.z + goes.z * seconds);
+}
 
 // Whether `sense` is one its mixer works out itself.
 fn bool senses(Sense sense) {
@@ -86,5 +103,28 @@ type value Vantage {
             case ListenerOrientation: azimuthOf(source: this.forward, listener: Vec3.of(x: 0, y: 0, z: 0),
                                                 forward: Vec3.of(x: 0, y: 0, z: -1), up: Vec3.of(x: 0, y: 1, z: 0));
         };
+    }
+    // How many cents the voice's pitch is shifted as the listener hears it, `ahead` seconds on, both going on as they go
+    // (decision 137): times (1 − by·vl) / (1 − by·vs), `vs` and `vl` the parts of its velocity and of the listener's along
+    // the line from it to the listener, `by` its factor over the speed of sound in the program's units a second. Held to
+    // three octaves either way: down where the listener outruns its sound, up where it outruns its own. None where the two
+    // are at one place, with no line between them, nor where they go alike along it.
+    public const fn float64 shift(float64 by, float64 ahead) {
+        Vec3 from = onward(at: this.voice, goes: this.voiceGoes, seconds: ahead);
+        Vec3 to = onward(at: this.ear, goes: this.earGoes, seconds: ahead);
+        float64 far = distanceTo(source: from, listener: to);
+        if (!(far > 0)) { return 0; }
+        float64 x = (to.x - from.x) / far;
+        float64 y = (to.y - from.y) / far;
+        float64 z = (to.z - from.z) / far;
+        float64 vs = this.voiceGoes.x * x + this.voiceGoes.y * y + this.voiceGoes.z * z;
+        float64 vl = this.earGoes.x * x + this.earGoes.y * y + this.earGoes.z * z;
+        if (vs == vl) { return 0; }
+        float64 k = by < MOST_BY ? by : MOST_BY;
+        float64 heard = 1 - k * vl;
+        float64 made = 1 - k * vs;
+        if (heard <= 0 || (made > 0 && heard * 8 <= made)) { return -MOST_SHIFT; }
+        if (heard >= made * 8) { return MOST_SHIFT; }
+        return 1200 * log2(x: heard / made);
     }
 }

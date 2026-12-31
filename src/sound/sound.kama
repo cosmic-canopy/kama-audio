@@ -22,9 +22,11 @@
 //   Played at a position, or at an emitter that faces no way, it has none.
 // - **It may lose its highs as the air takes them** (decision 135), the farther the more: `airAbsorption`, 0 by default, off,
 //   and 1 as much as air, by its distance in the mixer's units, `MixerOptions.unitsPerMetre` of them a metre.
+// - **Its pitch may bend as it and the listener move** (decision 137), the Doppler effect: `dopplerFactor`, 0 by default,
+//   off, and 1 as much as in air, by the velocities the program sets (`Emitter.setVelocity`, `Mixer.setListenerVelocity`).
 // - **Its placing settings may be set as it plays,** its distance model and its three, its cone's three, its two
-//   spreads and its air absorption, by `setDistanceModel` to `setAirAbsorption`, as its curves are: every copy shares them, and each voice of it heard at a
-//   place is set to them by its mixer's next update.
+//   spreads, its air absorption and its Doppler factor, by `setDistanceModel` to `setDopplerFactor`, as its curves are:
+//   every copy shares them, and each voice of it heard at a place is set to them by its mixer's next update.
 // - **Its plays go to its bus** (decision 104): the master until `setBus(bus:)` names another of its mixer's, which every
 //   copy shares and later plays take, the voices playing keeping theirs.
 // - **Its level and its pitch may follow game parameters** (decision 133, `audio::sound::GameParameter`):
@@ -134,6 +136,7 @@ type value SoundOptions {
     public float64 heightSpread = 1;      // how far its height narrows it, times its elevation's sine squared, 0 off to 1
     public float64 sideSpread = 0.1;      // how far it narrows wherever it is, 0 off to 1: 0.1 leaves the far ear 22 dB under at a side (decision 136)
     public float64 airAbsorption = 0;     // how much of what air takes of the highs it loses, 1 as much, 0 off (decision 135)
+    public float64 dopplerFactor = 0;     // how much its pitch bends as it and the listener move, 1 as in air, 0 off (decision 137)
     public bool loop = false;             // whether each play loops until it is stopped or stolen (decision 126)
     public float64 loopStart = 0;         // the seconds into its buffer a loop goes back to, Web Audio's
     public float64 loopEnd = 0;           // the seconds into its buffer a loop ends at, 0 for its end, Web Audio's
@@ -360,7 +363,8 @@ fn bool placingIn(SoundOptions options) {
         && options.coneInnerAngle >= 0 && options.coneInnerAngle <= 360 && options.coneOuterAngle >= 0 && options.coneOuterAngle <= 360
         && options.coneOuterGain >= 0 && options.coneOuterGain <= 1
         && spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread, sideSpread: options.sideSpread)
-        && options.airAbsorption >= 0 && options.airAbsorption - options.airAbsorption == 0;
+        && options.airAbsorption >= 0 && options.airAbsorption - options.airAbsorption == 0
+        && options.dopplerFactor >= 0 && options.dopplerFactor - options.dopplerFactor == 0;
 }
 
 // `make`'s checks of a sound's weights' sum, `total`, and its `options` (decisions 103 to 106, 126 and 127): the refusal,
@@ -660,6 +664,12 @@ public fn Result<Unit, AudioError> setConeInnerAngle(float64 coneInnerAngle) {
         return this.place(options: o);
     }
 
+    public fn Result<Unit, AudioError> setDopplerFactor(float64 dopplerFactor) {
+        SoundOptions o = this.state.options();
+        o.dopplerFactor = dopplerFactor;
+        return this.place(options: o);
+    }
+
     private fn Result<Unit, AudioError> place(SoundOptions options) {
         if (!placingIn(options: options)) { return Result::Err(error: AudioError::Range); }
         this.state.placeBy(options: options);
@@ -815,5 +825,10 @@ public fn Result<Unit, AudioError> setConeInnerAngle(float64 coneInnerAngle) {
     public const fn float64 airAbsorption() {
         SoundOptions o = this.state.options();
         return o.airAbsorption;
+    }
+
+    public const fn float64 dopplerFactor() {
+        SoundOptions o = this.state.options();
+        return o.dopplerFactor;
     }
 }

@@ -12,8 +12,8 @@
 
 import {
     core::println, std::collections::DynamicArray, std::math::log10, audio::BaseAudioContext,
-    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST, INNER, OUTER, OUTSIDE,
-    AIR, THROUGH, DULL, SIDE, LOOP,
+    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, FLY, NEAR, HEIGHT, REF, ROLLOFF, MOST, INNER, OUTER, OUTSIDE,
+    AIR, THROUGH, DULL, SIDE, BEND, SPEED, ASIDE, LOOP,
 };
 
 export { Script };
@@ -25,13 +25,18 @@ comptime float64 ONLY = 999;         // the right ear alone
 comptime float64 SILENT = 1000;      // neither
 comptime float64 NOTHING = 1001;     // nothing to hold: the next act's first half
 
-// One act, then what source `source` is heard as: how much louder in the right ear, in dB, or one of the three above; and,
-// where it says, how much louder in all than when it was last heard, a loop's.
+
+// One act, then what source `source` is heard as: how much louder in the right ear, in dB, or one of the three above;
+// where it says, how much louder in all than when it was last heard, a loop's; and of a flight, the highest its pitch was and
+// the lowest, in cents, within `cents`, the source then back where it was.
 type value Step {
     public Act act;
     public isize source = 0;
     public float64 lean = 0;
     public float64 rise = NOTHING;
+    public float64 high = NOTHING;
+    public float64 low = NOTHING;
+    public float64 cents = 0;
 
     public ctor make(Act act, isize source, float64 lean) {
         this.act = act;
@@ -44,6 +49,15 @@ type value Step {
         this.source = source;
         this.lean = lean;
         this.rise = rise;
+    }
+
+    public ctor flown(isize source, float64 lean, float64 high, float64 low, float64 cents) {
+        this.act = Act.make(kind: FLY, index: source, a: 0, b: 0);
+        this.source = source;
+        this.lean = lean;
+        this.high = high;
+        this.low = low;
+        this.cents = cents;
     }
 }
 
@@ -90,6 +104,14 @@ fn DynamicArray<Step> written() {
     s.add(item: Step.louder(act: Act.make(kind: MOVE, index: 1, a: 134, b: -134), source: 1, lean: 7.656, rise: -0.282));
     s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 10, b: 0), source: 1, lean: 7.656, rise: -2.109));
     s.add(item: Step.louder(act: Act.make(kind: SET, index: AIR, a: 0, b: 0), source: 1, lean: 7.656, rise: 2.391));
+    // Flown past from 75 m on the left to 75 on the right, 3 ahead, at 30 m/s; then as far as 7 m/s goes, 10 ahead, its pitch bent
+    // twice as much and turning all the while, so a page that stalls reads its highest up to 3 cents under.
+    s.add(item: Step.make(act: Act.make(kind: SET, index: BEND, a: 1, b: 0), source: 1, lean: NOTHING));
+    s.add(item: Step.flown(source: 1, lean: 7.656, high: 158.174, low: -144.925, cents: 0.5));
+    s.add(item: Step.make(act: Act.make(kind: SET, index: SPEED, a: 7, b: 0), source: 1, lean: NOTHING));
+    s.add(item: Step.make(act: Act.make(kind: SET, index: ASIDE, a: 10, b: 0), source: 1, lean: NOTHING));
+    s.add(item: Step.make(act: Act.make(kind: SET, index: BEND, a: 2, b: 0), source: 1, lean: NOTHING));
+    s.add(item: Step.flown(source: 1, lean: 7.656, high: 62.391, low: NOTHING, cents: 3));
     s.add(item: Step.make(act: Act.make(kind: VOLUME, index: 0, a: 0, b: 0), source: 1, lean: SILENT));
     return s;
 }
@@ -101,6 +123,7 @@ fn string actName(Act act) {
     if (act.kind == NARROW) { return act.a != 0 ? "narrowed again" : "with no narrowing"; }
     if (act.kind == VOLUME) { return "with the master at 0"; }
     float64 v = act.a;
+    if (act.kind == FLY) { return "flown past"; }
     if (act.kind == FACE) { return "facing ${v} degrees"; }
     if (act.kind == WALL) { return act.a != 0 ? "behind a wall" : "with no wall"; }
     if (act.index == NEAR) { return "by a nearSpread of ${v}"; }
@@ -113,6 +136,9 @@ fn string actName(Act act) {
     if (act.index == OUTER) { return "by a coneOuterAngle of ${v}"; }
     if (act.index == OUTSIDE) { return "by a coneOuterGain of ${v}"; }
     if (act.index == AIR) { return "by an airAbsorption of ${v}"; }
+    if (act.index == BEND) { return "by a dopplerFactor of ${v}"; }
+    if (act.index == SPEED) { return "by a speed of ${v} m/s"; }
+    if (act.index == ASIDE) { return "by ${v} m aside"; }
     return act.index == THROUGH ? "by a wall's level of ${v}" : "by a wall's cutoff of ${v} Hz";
 }
 
@@ -138,6 +164,7 @@ fn bool shows<C: BaseAudioContext>(const ref Bench<C> bench, Act act) {
     if (act.kind == FACE) { return within(got: r.faces, want: act.a, by: 0.0001); }
     if (act.kind == WALL) { return r.walled == (act.a != 0); }
     if (act.kind == RAISE) { return within(got: r.y, want: act.a, by: 0.0001); }
+    if (act.kind == FLY) { return !r.flies; }
     return r.on == (act.a != 0);
 }
 
@@ -187,11 +214,11 @@ type resource Script<C: BaseAudioContext> {
     }
 
     // Whether `r`, the bench's last reading of the source the act's step hears, is of what the act left it. The first after the act
-    // is where its time begins, for the clock is only as new as the last; then the change comes in, the meter lets go of what it
+    // is where its time begins, for the clock is only as new as the last; a flight's, once it is back; then the change comes in, the meter lets go of what it
     // held from before, and a loop goes once round. One played again and again reads silent between its plays, and a page that is
     // drawn seldom plays it late, so where one `due` reads silent the next reading is waited for.
     fn bool settled(Reading r, bool due) {
-        if (!this.read) {
+        if (!this.read || r.flies) {
             this.read = true;
             this.since = r.at;
         }
@@ -225,6 +252,18 @@ type resource Script<C: BaseAudioContext> {
             if (!within(got: rise, want: s.rise, by: RISE)) {
                 this.failed = this.failed + 1;
                 println(s: "FAIL bench, ${run}: ${name}, ${what}, is heard ${heard}, where ${s.rise} louder was due");
+                return;
+            }
+        }
+        if (s.high != NOTHING) {
+            float64 up = r.high;
+            float64 down = r.low;
+            heard = heard + ", its pitch from ${up} cents to ${down}";
+            if (!within(got: up, want: s.high, by: s.cents) || (s.low != NOTHING && !within(got: down, want: s.low, by: s.cents))) {
+                float64 high = s.high;
+                float64 low = s.low;
+                this.failed = this.failed + 1;
+                println(s: "FAIL bench, ${run}: ${name}, ${what}, is heard ${heard}, where ${high} to ${low} was due");
                 return;
             }
         }

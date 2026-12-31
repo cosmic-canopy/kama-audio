@@ -322,6 +322,8 @@ type resource MiniaudioDevice implements AudioDevice {
 
     public fn DeviceTimestamp timestamp() { return this.inner.timestamp(); }
 
+    public unsafe fn int64 nanosNow() { return cast<int64>(monotonicNow().rawNanos); }
+
     public fn DeviceUnderruns underruns() { return this.inner.underruns(); }
 
     // None: its callback reaches the context's audio side in the program's own memory (decision 71).

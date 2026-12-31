@@ -148,6 +148,10 @@ type contract AudioDevice for resource {
     // Not `const`: a device that learns it on its callback's thread reads it through a crossing whose reading side moves.
     fn DeviceTimestamp timestamp();
 
+    // The moment now, in nanoseconds on the clock its timestamps and its events are told on (decision 137): kama's
+    // monotonic clock, where it is a real one's. Not `const`, as `timestamp()` is not.
+    fn int64 nanosNow();
+
     // What it has missed of what it played, or not known where it cannot count it (decision 59); not `const`, the same way.
     fn DeviceUnderruns underruns();
 
@@ -258,6 +262,11 @@ unsafe fn isize manualPageReceive(UnsafePtr user, UnsafePtr<uint8> into, isize c
     return state[0].pageReceive(into: into, capacity: capacity);
 }
 
+unsafe fn int64 manualPageNewest(UnsafePtr user, int64 at) {
+    UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
+    return state[0].pageNewest(at: at);
+}
+
 unsafe fn void manualFarCopy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
     UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
     state[0].farCopy(message: message, at: at, into: into, floats: floats);
@@ -290,9 +299,12 @@ type resource ManualState {
     DeviceRender callback;
     UnsafePtr user = null;
     int32 opened = 0;     // the channels the callback writes
+    int64 gave = 48000;   // the rate its open gave
     int64 last = 0;       // the frames the last callback wrote
     int64 calls = 0;
     DeviceTimestamp heard;   // as it was last told, on the thread that reads it
+    bool timed = false;      // whether it was told what its clock says, and what
+    int64 clock = 0;
     bool counts = true;      // whether it can count what it misses
     int64 events = 0;        // the misses it was told of, and their frames, on the thread that reads them
     int64 missed = 0;
@@ -325,9 +337,12 @@ type resource ManualState {
         this.callback = unopened;
         this.user = null;
         this.opened = 0;
+        this.gave = options.sampleRate;
         this.last = 0;
         this.calls = 0;
         this.heard = DeviceTimestamp.make();
+        this.timed = false;
+        this.clock = 0;
         this.counts = options.countsUnderruns;
         this.events = 0;
         this.missed = 0;
@@ -351,7 +366,7 @@ type resource ManualState {
     public unsafe fn Optional<PagePort> pagePort() {
         if (!this.paged) { return Optional::None; }
         return Optional::Some(value: PagePort.make(user: cast<UnsafePtr>(addr(of: this)), post: manualPagePost,
-                                                   receive: manualPageReceive));
+                                                   receive: manualPageReceive, newest: manualPageNewest));
     }
 
     // A copy of `bytes` bytes at `from`, in a block of the device's memory, or none when it has no room.
@@ -436,6 +451,13 @@ type resource ManualState {
                 := 0;
             }
         };
+    }
+
+    public unsafe fn int64 pageNewest(int64 at) {
+        isize waiting = this.toPage.length();
+        if (waiting == 0) { return -1; }
+        UnsafeConstPtr<int64> words = cast<UnsafeConstPtr<int64>>(this.toPage[waiting - 1].bodyAt());
+        return words[cast<isize>(at / 8)];
     }
 
     public unsafe fn void farCopy(int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
@@ -533,6 +555,7 @@ type resource ManualState {
         this.callback = render;
         this.user = user;
         this.opened = request.channels;
+        this.gave = rate;
         this.request = request;
         this.now = DeviceState::Stopped;
         return Result::Ok(value: DeviceFormat.make(sampleRate: rate, channels: request.channels, period: period));
@@ -643,6 +666,18 @@ type resource ManualState {
     }
 
     public fn DeviceTimestamp timestamp() { return this.heard; }
+
+    public fn void clockTo(int64 nanos) {
+        this.timed = true;
+        this.clock = nanos;
+    }
+
+    // Untold, its frames' own time, as a device that asks for each frame as it is due.
+    public fn int64 nanosNow() {
+        if (this.timed) { return this.clock; }
+        int64 played = this.asked.loadExplicit(order: MemoryOrder::Acquire);
+        return cast<int64>(cast<float64>(played) / cast<float64>(this.gave) * 1000000000.0);
+    }
 
     public const fn int64 farQuanta() { return this.host.rendered(); }
 
@@ -766,6 +801,12 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
     // an output latency of `latency` nanoseconds, as a real device learns it: `timestamp()` answers that until told again.
     // Told on the thread that reads it.
     public fn void hears(int64 frame, int64 at, int64 latency) { this.inner.hears(frame: frame, at: at, latency: latency); }
+
+    // Tells it that its clock says `nanos` nanoseconds, from now until told again (decision 137): untold, it says the time
+    // its callbacks' frames take. Told on the thread that reads it.
+    public fn void clockTo(int64 nanos) { this.inner.clockTo(nanos: nanos); }
+
+    public fn int64 nanosNow() { return this.inner.nanosNow(); }
 
     // Tells it that it ran dry for `frames` frames, as a real device learns it: true when taken, false for no frame or on a
     // device made not to count what it misses. Told on the thread that reads it.

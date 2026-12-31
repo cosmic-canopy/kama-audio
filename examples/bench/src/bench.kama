@@ -8,15 +8,22 @@
 // - **An `Act` is what a hand does,** a page's (js/bench.js) or a script's (src/script.kama): a source moved, raised,
 //   turned on or off, turned to face another way, or put behind a wall; what a wall does, a level and a low-pass's cutoff; a
 //   placed sound's setting set, on every source's sound at once, as they play; its narrowing near
-//   and above or below turned off, so it is panned by its bearing alone, and back on; and the master's volume.
+//   and above or below turned off, so it is panned by its bearing alone, and back on; the master's volume; and a source
+//   sent flying past the listener, from the left to the right, at a speed and as far ahead as two of the settings say.
+// - **Each source's velocity is what it does** (decision 137): a flight's own, to the bit, for the bench moves it; and a
+//   dragged one's from its moves, evened over a tenth of a second, a hand's being a pixel at a time. One that jumps goes nowhere.
+//   So its pitch bends as it goes. The bench is told the time at each update, on a clock that runs evenly, for a context's own
+//   steps by whole bursts of a device's frames.
 // - **A `Reading` is what the bench says of a source:** where it is from the listener, and how loud it is in each ear,
 //   its bus's meter read after its level, so it is the audio side's word and not the settings' worked out again. One
 //   played again and again is silent between its plays, so its loudest over its period is held, and reads steadily.
 //   It says each ear's loudest sample too, which the meter holds for a loop once round, so a loop's is the same whenever it is
-//   read: what a script holds a loop's level by, for its level over a moment turns on which moment that was.
+//   read: what a script holds a loop's level by, for its level over a moment turns on which moment that was. And it says how
+//   far its pitch is from its buffer's, in cents, by how far its voice read its buffer since the last update: the audio
+//   side's word again; and over its last flight, the highest and the lowest that was.
 
 import {
-    std::collections::DynamicArray, std::math::sin, std::math::cos, std::math::sqrt, std::math::asin, std::math::atan2,
+    std::collections::DynamicArray, std::math::sin, std::math::cos, std::math::sqrt, std::math::asin, std::math::atan2, std::math::log2, std::math::exp, std::math::round,
     audio::AudioError, audio::BaseAudioContext, audio::MeterNode, audio::MeterOptions,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Sound, audio::sound::SoundOptions,
     audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions,
@@ -25,8 +32,8 @@ import {
     BenchSounds,
 };
 
-export { Bench, Act, Reading, LOOP, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST,
-         INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL, SIDE,
+export { Bench, Act, Reading, LOOP, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, FLY, NEAR, HEIGHT, REF, ROLLOFF, MOST,
+         INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL, SIDE, BEND, SPEED, ASIDE,
          sourceName, mixerOptions };
 
 comptime isize SOURCES = 4;
@@ -41,6 +48,7 @@ comptime int32 NARROW = 4;   // the narrowing on, `a` 1, or off, 0
 comptime int32 VOLUME = 5;   // the master's gain to `a`
 comptime int32 FACE = 6;     // source `index` to face `a` degrees round to the right of ahead
 comptime int32 WALL = 7;     // source `index` behind a wall, `a` 1, or not, 0
+comptime int32 FLY = 8;      // source `index` flown past once, then back where it was
 
 // The settings, by an act's `index`.
 comptime isize NEAR = 0;
@@ -55,7 +63,10 @@ comptime isize AIR = 8;
 comptime isize THROUGH = 9;    // a wall's level
 comptime isize DULL = 10;      // and its cutoff, in Hz
 comptime isize SIDE = 11;       // how far a source narrows wherever it is
-comptime isize SETTINGS = 12;
+comptime isize BEND = 12;       // how much its pitch bends as it moves
+comptime isize SPEED = 13;      // a flight's, in m/s
+comptime isize ASIDE = 14;      // and how far ahead of the listener it passes, in metres
+comptime isize SETTINGS = 15;
 
 comptime float64 DEGREES = 57.29577951308232;
 
@@ -63,6 +74,10 @@ comptime float64 DEGREES = 57.29577951308232;
 // there until a hand brings it in, as by the package's own 10,000; and on its wider maps a source far off is as loud as one
 // here, so what the air leaves of it can be heard.
 comptime float64 FARTHEST = 10;
+
+comptime float64 FLIGHT = 5;          // the seconds a flight takes, nearest the listener halfway
+comptime float64 EVENED = 0.1;        // the seconds a dragged source's velocity is evened over
+comptime float64 MOST_DRAGGED = 100;  // m/s: past it a source did not go there, it was put there
 
 comptime float64 OUTSIDE_AT_FIRST = 0.25;   // its sounds' coneOuterGain, heard once a hand gives them a cone
 
@@ -95,6 +110,10 @@ type value Reading {
     public float64 at = 0;        // when its levels were read, on the context's clock
     public float64 faces = 0;     // which way it faces, in degrees round to the right of ahead
     public bool walled = false;
+    public float64 pitch = 0;     // how far its pitch is from its buffer's, in cents, since the last update
+    public float64 high = 0;      // the highest that was over its last flight, and the lowest
+    public float64 low = 0;
+    public bool flies = false;
 
     public ctor make() {}
 }
@@ -118,7 +137,8 @@ fn MixerOptions mixerOptions() {
 }
 
 // One source past its sound and its emitter: the bus it plays into and that bus's meter; how often it plays, 0 for a
-// loop; and whether it is on, its newest voice, and when its next play is due on the context's clock.
+// loop; whether it is on, its newest voice, and when its next play is due on the context's clock; how it goes, by a hand or in
+// flight; and its pitch.
 type resource Source {
     Bus bus;
     MeterNode meter;
@@ -131,13 +151,115 @@ type resource Source {
     float64 heard = 0;      // when it was read
     float64 peakLeft = 0;   // its loudest sample in each ear, as the meter holds it
     float64 peakRight = 0;
+    InlineArray<float64>#(3) was = [0; (3)];     // where it was at the last update
+    InlineArray<float64>#(3) goes = [0; (3)];    // how fast it goes and which way, in m/s
+    bool flies = false;
+    float64 began = -1;      // when its flight began, -1 before the update that begins it
+    float64 speed = 0;       // its flight's, and how far ahead it passes
+    float64 aside = 0;
+    float64 homeX = 0;       // where it goes back to
+    float64 homeZ = 0;
+    float64 own = 1;         // how fast it reads its buffer at rest
+    float64 head = -1;       // where its voice last read its buffer, in seconds, -1 for no reading, and when
+    float64 headAt = 0;
+    float64 cents = 0;
+    float64 high = 0;
+    float64 low = 0;
 
-    public ctor of(Bus bus, MeterNode meter, float64 every) {
+    public ctor of(Bus bus, MeterNode meter, float64 every, float64 own) {
         this.bus = give bus;
         this.meter = give meter;
         this.every = every;
+        this.own = own;
         this.voice = Voice.none();
     }
+
+    // It is at `x`, `y` and `z` as the bench begins, still.
+    public fn void starts(float64 x, float64 y, float64 z) { this.was = [x, y, z]; }
+
+    // Sent flying at `speed`, `aside` ahead of the listener, from where it is, `x` and `z`, or from where a flight under way began.
+    public fn void fly(float64 speed, float64 aside, float64 x, float64 z) {
+        if (!this.flies) {
+            this.homeX = x;
+            this.homeZ = z;
+        }
+        this.flies = true;
+        this.began = -1;
+        this.speed = speed;
+        this.aside = aside;
+    }
+
+    // A hand took it: its flight is over.
+    public fn void taken() { this.flies = false; }
+
+    public const fn bool isFlying() { return this.flies; }
+
+    // Where it is at `at` seconds, `dt` after the last update, from `x`, `y` and `z` as last set: on its flight, or where it was
+    // set; and how fast it goes. The update that ends a flight puts it back, still.
+    public fn InlineArray<float64>#(3) moves(float64 at, float64 dt, float64 x, float64 y, float64 z) {
+        InlineArray<float64>#(3) to = [x, y, z];
+        if (this.flies) {
+            if (this.began < 0) {
+                this.began = at;
+                this.high = -100000;
+                this.low = 100000;
+            }
+            float64 t = at - this.began - FLIGHT / 2;
+            if (t < FLIGHT / 2) {
+                to = [this.speed * t, y, -this.aside];
+                this.goes = [this.speed, 0, 0];
+            } else {
+                to = [this.homeX, y, this.homeZ];
+                this.goes = [0; (3)];
+            }
+        } else if (dt > 0) {
+            InlineArray<float64>#(3) went = [(x - this.was[0]) / dt, (y - this.was[1]) / dt, (z - this.was[2]) / dt];
+            float64 fast = sqrt(x: went[0] * went[0] + went[1] * went[1] + went[2] * went[2]);
+            if (fast > MOST_DRAGGED) {
+                this.goes = [0; (3)];
+            } else {
+                float64 part = 1 - exp(x: -dt / EVENED);
+                isize k = 0;
+                while (k < 3) {
+                    this.goes[k] = this.goes[k] + (went[k] - this.goes[k]) * part;
+                    k = k + 1;
+                }
+                float64 rest = sqrt(x: this.goes[0] * this.goes[0] + this.goes[1] * this.goes[1] + this.goes[2] * this.goes[2]);
+                if (fast == 0 && rest < 0.05) { this.goes = [0; (3)]; }
+            }
+        }
+        this.was = to;
+        return to;
+    }
+
+    public const fn float64 going(isize axis) { return this.goes[axis]; }
+
+    // Its voice reads its buffer at `head` seconds, or nothing sounds, at `now` on the context's clock: its pitch since the last
+    // reading, a loop's `LOOP` seconds gone round as often as its own pitch would have it.
+    public fn void reads(Optional<float64> at, float64 now) {
+        float64 to = match (at) { case Some(value: p): p; case None: -1; };
+        float64 dt = now - this.headAt;
+        if (to >= 0 && this.head >= 0 && dt > 0) {
+            float64 went = to - this.head;
+            if (this.every == 0) { went = went + LOOP * round(x: (dt * this.own - went) / LOOP); }
+            if (went > 0) { this.cents = 1200 * log2(x: went / dt); }
+            if (this.flies) {
+                if (this.cents > this.high) { this.high = this.cents; }
+                if (this.cents < this.low) { this.low = this.cents; }
+            }
+        }
+        if (dt > 0 || to < 0) {
+            this.head = to;
+            this.headAt = now;
+        }
+        if (this.flies && this.began >= 0 && this.goes[0] == 0) { this.flies = false; }
+    }
+
+    public const fn float64 pitch() { return this.head < 0 ? 0 : this.cents; }
+
+    public const fn float64 highest() { return this.high; }
+
+    public const fn float64 lowest() { return this.low; }
 
     public const fn bool isOn() { return this.on; }
 
@@ -156,6 +278,7 @@ type resource Source {
     public fn void played(Voice voice, float64 now) {
         this.voice = voice;
         this.due = now + this.every;
+        this.head = -1;
     }
 
     // Its meter read at `now`, its RMS in each ear: held where it is the loudest since its period began, and taken as it
@@ -187,12 +310,13 @@ type resource Bench<C: BaseAudioContext> {
     DynamicArray<Emitter> emitters;    // where each is
     DynamicArray<Source> sources;
     GameParameter lower;          // what lowers the hum overhead, never moved
-    InlineArray<float64>#(12) set;    // each setting as set, whether the narrowing is on or off
+    InlineArray<float64>#(15) set;    // each setting as set, whether the narrowing is on or off
     InlineArray<float64>#(4) faces;   // which way each source faces, in degrees
     InlineArray<bool>#(4) walled;     // and whether it is behind a wall
     bool narrows = true;
     float64 volume = 1;
     float64 readAt = 0;               // when the meters were last read
+    float64 toldAt = -1;              // the moment its last update was told, -1 before its first
 
     private ctor of(Mixer<C> mixer, DynamicArray<Sound> sounds, DynamicArray<Emitter> emitters,
                     DynamicArray<Source> sources, GameParameter lower) {
@@ -202,9 +326,9 @@ type resource Bench<C: BaseAudioContext> {
         this.sources = give sources;
         this.lower = give lower;
         SoundOptions given = SoundOptions.make();
-        // No cone but for its level behind, the air's own part, and a wall that a hand has yet to put up.
+        // No cone but for its level behind, the air's own part, a wall that a hand has yet to put up, and no bend of a pitch.
         this.set = [given.nearSpread, given.heightSpread, given.refDistance, given.rolloffFactor, FARTHEST, given.coneInnerAngle,
-                    given.coneOuterAngle, OUTSIDE_AT_FIRST, 1, 0.3, 800, given.sideSpread];
+                    given.coneOuterAngle, OUTSIDE_AT_FIRST, 1, 0.3, 800, given.sideSpread, given.dopplerFactor, 30, 3];
         this.faces = [0, 115, -125, 0];
         this.walled = [false; (4)];
     }
@@ -254,7 +378,9 @@ type resource Bench<C: BaseAudioContext> {
             Emitter at = match (give re) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
             sounds.add(item: give s);
             emitters.add(item: give at);
-            sources.add(item: Source.of(bus: give b, meter: give n, every: every[i]));
+            Source source = Source.of(bus: give b, meter: give n, every: every[i], own: i == 3 ? 0.7071067811865476 : 1);
+            source.starts(x: cast<float64>(xs[i]), y: cast<float64>(ys[i]), z: cast<float64>(zs[i]));
+            sources.add(item: give source);
             i = i + 1;
         }
         Result<GameParameter, AudioError> rp = GameParameter.make(mixer: m, options: GameParameterOptions.make());
@@ -287,10 +413,11 @@ type resource Bench<C: BaseAudioContext> {
     public fn string apply(Act act) {
         if (!(act.a - act.a == 0) || !(act.b - act.b == 0)) { return "an act's value is not a number"; }
         isize kinds = act.kind == SET ? SETTINGS : SOURCES;
-        if (act.kind < MOVE || act.kind > WALL || act.index < 0 || act.index >= kinds) { return "an act the bench has no part for"; }
+        if (act.kind < MOVE || act.kind > FLY || act.index < 0 || act.index >= kinds) { return "an act the bench has no part for"; }
         Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
         if (act.kind == MOVE) {
             float32 y = this.emitters[act.index].positionY();
+            this.sources[act.index].taken();
             r = this.emitters[act.index].setPosition(x: cast<float32>(act.a), y: y, z: cast<float32>(act.b));
         } else if (act.kind == RAISE) {
             float32 x = this.emitters[act.index].positionX();
@@ -314,6 +441,9 @@ type resource Bench<C: BaseAudioContext> {
         } else if (act.kind == WALL) {
             this.walled[act.index] = act.a != 0;
             r = this.occlude(index: act.index, gain: this.set[THROUGH], frequency: this.set[DULL]);
+        } else if (act.kind == FLY) {
+            this.sources[act.index].fly(speed: this.set[SPEED], aside: this.set[ASIDE], x: cast<float64>(this.emitters[act.index].positionX()),
+                                        z: cast<float64>(this.emitters[act.index].positionZ()));
         } else {
             Bus master = this.mixer.master();
             r = master.setGain(gain: cast<float32>(act.a));
@@ -350,6 +480,8 @@ type resource Bench<C: BaseAudioContext> {
             else if (index == OUTER) { r = this.sounds[i].setConeOuterAngle(coneOuterAngle: value); }
             else if (index == OUTSIDE) { r = this.sounds[i].setConeOuterGain(coneOuterGain: value); }
             else if (index == AIR) { r = this.sounds[i].setAirAbsorption(airAbsorption: value); }
+            else if (index == BEND) { r = this.sounds[i].setDopplerFactor(dopplerFactor: value); }
+            else if (index == SPEED || index == ASIDE) { }
             else if (index == THROUGH) { r = this.occlude(index: i, gain: value, frequency: this.set[DULL]); }
             else { r = this.occlude(index: i, gain: this.set[THROUGH], frequency: value); }
             match (r) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
@@ -358,11 +490,31 @@ type resource Bench<C: BaseAudioContext> {
         return Result::Ok(value: Unit::Unit);
     }
 
-    // A frame's work: each source on and due played where it is, the mixer's update, then each meter read. "" or why a
-    // play was refused.
-    public unsafe fn string update() {
+    // Each source where it is at `at`, and going as it goes: "" or why that was refused.
+    private fn string move(float64 at) {
+        float64 dt = this.toldAt < 0 ? 0 : at - this.toldAt;
+        this.toldAt = at;
+        isize i = 0;
+        while (i < SOURCES) {
+            InlineArray<float64>#(3) to = this.sources[i].moves(at: at, dt: dt, x: cast<float64>(this.emitters[i].positionX()),
+                                                                y: cast<float64>(this.emitters[i].positionY()),
+                                                                z: cast<float64>(this.emitters[i].positionZ()));
+            Result<Unit, AudioError> r = this.emitters[i].setPosition(x: cast<float32>(to[0]), y: cast<float32>(to[1]), z: cast<float32>(to[2]));
+            match (r) { case Ok(value: u): {} case Err(error: e): { return e.message(); } };
+            r = this.emitters[i].setVelocity(x: cast<float32>(this.sources[i].going(axis: 0)), y: cast<float32>(this.sources[i].going(axis: 1)),
+                                             z: cast<float32>(this.sources[i].going(axis: 2)));
+            match (r) { case Ok(value: u): {} case Err(error: e): { return e.message(); } };
+            i = i + 1;
+        }
+        return "";
+    }
+
+    // A frame's work at `at`, in seconds on a clock that runs evenly: each source moved, each on and due played where it is, the
+    // mixer's update, then each meter and each playhead read. "" or why a move or a play was refused.
+    public unsafe fn string update(float64 at) {
         float64 now = this.mixer.context().currentTime();
-        string why = "";
+        string why = this.move(at: at);
+        if (!why.isEmpty()) { return why; }
         isize i = 0;
         while (i < SOURCES) {
             bool sounding = this.mixer.playing(voice: this.sources[i].playing());
@@ -380,13 +532,16 @@ type resource Bench<C: BaseAudioContext> {
         i = 0;
         while (i < SOURCES) {
             this.sources[i].listen(now: now);
+            bool heard = this.mixer.playing(voice: this.sources[i].playing());
+            Optional<float64> head = heard ? this.mixer.position(voice: this.sources[i].playing()) : Optional::None;
+            this.sources[i].reads(at: head, now: this.readAt);
             i = i + 1;
         }
         return why;
     }
 
-    // What there is to say of source `index`: which way it faces, whether a wall is before it, where it is from the listener, at 0, 0, 0 facing ahead, and what its level
-    // was at the last update.
+    // What there is to say of source `index`: which way it faces, whether a wall is before it, where it is from the listener, at
+    // 0, 0, 0 facing ahead, and what its level and its pitch were at the last update.
     public const fn Reading read(isize index) {
         Reading r = Reading.make();
         r.x = cast<float64>(this.emitters[index].positionX());
@@ -405,6 +560,10 @@ type resource Bench<C: BaseAudioContext> {
         r.peakLeft = this.sources[index].leftPeak();
         r.peakRight = this.sources[index].rightPeak();
         r.at = this.readAt;
+        r.pitch = this.sources[index].pitch();
+        r.high = this.sources[index].highest();
+        r.low = this.sources[index].lowest();
+        r.flies = this.sources[index].isFlying();
         return r;
     }
 }

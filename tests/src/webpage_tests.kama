@@ -179,6 +179,7 @@ type resource KeptWeb implements AudioDevice {
     public unsafe fn void close() { this.inner[0].close(); }
     public unsafe const fn DeviceState state() { return this.inner[0].state(); }
     public unsafe fn DeviceTimestamp timestamp() { return this.inner[0].timestamp(); }
+    public unsafe fn int64 nanosNow() { return this.inner[0].nanosNow(); }
     public unsafe fn DeviceUnderruns underruns() { return this.inner[0].underruns(); }
     public unsafe fn Optional<PagePort> pagePort() { return this.inner[0].pagePort(); }
     public unsafe fn Optional<DeviceEvent> takeEvent() { return this.inner[0].takeEvent(); }
@@ -194,6 +195,7 @@ type resource WebPageCases implements App {
     bool mocked = false;      // on Firefox's mock output, whose clock runs slower than real time (decision 94)
     int32 index = 0;          // the case running
     int32 stage = 0;          // its step
+    int32 ahead = 0;          // the updates that found a post waiting past the last one's time
     int64 began = 0;          // when the case, or its step, began, in nanoseconds on kama's clock
     int64 posts = 0;          // the page's counts when a case began
     int64 made = 0;
@@ -365,6 +367,25 @@ type resource WebPageCases implements App {
     unsafe fn float64 time() { return match (this.context) { case Some(value: c): c.currentTime(); case None: 0.0; }; }
 
     unsafe fn int64 refused() { return match (this.context) { case Some(value: c): realtimeRefusedIn(context: c); case None: -1; }; }
+
+    // An update, and before it where a change would land, read twice (decision 137): no sooner than the current time, which stays
+    // as it was, and the update's own no sooner than it. `ahead` counts the updates that found it further on, by a post that
+    // was waiting. The first wrong reading is the case's fault.
+    unsafe fn void updateAsked() {
+        float64 was = this.time();
+        int64 lands = this.lands();
+        int64 again = this.lands();
+        float64 still = this.time();
+        this.update();
+        float64 now = this.time();
+        float64 at = cast<float64>(lands) / cast<float64>(RATE);
+        if (at > was) { this.ahead = this.ahead + 1; }
+        if (this.fault.isEmpty() && (at < was || again != lands || still != was || now < at)) {
+            this.fault = "a change was said to land at ${at} s, then at frame ${again}, the current time ${was} s before, ${still} s after and ${now} s at the update";
+        }
+    }
+
+    unsafe fn int64 lands() { return match (this.context) { case Some(value: c): c.landing().frame; case None: 0; }; }
 
     unsafe fn bool ended(int32 slot) {
         if (slot == 0) { return match (this.source) { case Some(value: s): s.ended(); case None: false; }; }
@@ -558,6 +579,7 @@ type resource WebPageCases implements App {
             if (why.isEmpty() && lostAs != 0) { why = "the page counted its far side lost as ${lostAs}, a far side lost before it not cleared"; }
             float64 nowMs = cast<float64>(pageNow()) / 1000000.0;
             if (why.isEmpty() && (pt > nowMs + 1000.0 || pt < nowMs - 1000.0)) { why = "its output timestamp is heard at ${pt} ms where now is ${nowMs} ms"; }
+            if (why.isEmpty()) { why = this.clockSaid(); }
             this.tally.verdict(name: name, why: why);
             this.began = pageNow();
             this.stage = 2;
@@ -566,17 +588,26 @@ type resource WebPageCases implements App {
         this.closing();
     }
 
+    // "" when the moment a web device says is between two reads of kama's clock, on which its timestamp is (decision 137).
+    unsafe fn string clockSaid() {
+        int64 before = pageNow();
+        int64 said = match (this.counts) { case Some(value: d): d.nanosNow(); case None: -1; };
+        int64 later = pageNow();
+        return said >= before && said <= later ? "" : "a web device said the moment was ${said} ns between kama's ${before} and ${later}";
+    }
+
     // ---- 6: a buffer crosses and plays to its end ----
     unsafe fn void ends() {
-        string name = "web page: a buffer crosses in its flush and its source plays to its end on the far side";
+        string name = "web page: a buffer crosses in its flush and its source plays to its end on the far side, and where a change lands is read from a post that waits on";
         if (this.stage == 0) {
             this.fault = this.contextUp();
             if (this.fault.isEmpty()) { this.fault = this.silentSource(frames: RATE / 4, offset: 0.0, slot: 0); }
+            this.ahead = 0;
             this.stage = 1;
             return;
         }
         if (this.stage == 1) {
-            this.update();
+            this.updateAsked();
             bool done = this.ended(slot: 0);
             if (!done && this.fault.isEmpty() && !this.late()) { return; }
             string why = copy this.fault;
@@ -588,6 +619,7 @@ type resource WebPageCases implements App {
             }
             if (why.isEmpty() && t < 0.25) { why = "its source of 0.25 s ended with the context at ${t} s"; }
             if (why.isEmpty() && r != 0) { why = "${r} commands were refused"; }
+            if (why.isEmpty() && this.ahead == 0) { why = "no post was ever seen waiting between two updates"; }
             this.tally.verdict(name: name, why: why);
             this.began = pageNow();
             this.stage = 2;

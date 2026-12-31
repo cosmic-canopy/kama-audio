@@ -783,6 +783,18 @@
           },
           "code": 190406,
           "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node, one product in its pan's width, which the engine links whether or not a program has a voice."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 111732,
+            "loop.js": 13905,
+            "loop-worklet.js": 65345
+          },
+          "code": 190982,
+          "why": "What a context says of where a change sent now lands (AUD-30's step 7f, decision 137): the average its device's bursts are measured against, the device's clock, and the newest post looked at where it waits, by the page's JS. The loop asks for none of it; it is in the contracts every context and device answers, and their tables link it"
         }
       ]
     },
@@ -1503,6 +1515,17 @@
           },
           "code": 125264,
           "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node, one product in its pan's width, which the engine links whether or not a program has a voice."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 111446,
+            "loop.js": 13946
+          },
+          "code": 125392,
+          "why": "As the page build's (AUD-30's step 7f, decision 137), without the page's far side, whose posts it looks at there"
         }
       ]
     },
@@ -2276,6 +2299,18 @@
           },
           "code": 188840,
           "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node, one product in its pan's width, which the engine links whether or not a program has a voice."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 110132,
+            "loop.js": 13912,
+            "loop-worklet.js": 65345
+          },
+          "code": 189389,
+          "why": "As the page build's (AUD-30's step 7f, decision 137): where a change sent now lands, in the contracts every context and device answers"
         }
       ]
     }

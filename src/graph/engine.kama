@@ -819,6 +819,9 @@ type resource Engine {
     // The listener's id (decision 105): the owner past the destination's, which no node holds.
     @noheap const fn int64 listenerId() { return FIRST_GENERATION_ID + this.chains.listener(); }
 
+    // The frames rendered: the first frame of the next quantum, as the snapshot's header says.
+    @noheap public const fn int64 rendered() { return this.clock; }
+
     // The destination's block of the quantum just rendered, its first `channels` channels of QUANTUM frames each after
     // the one before: what a device is fed. A silent or muted destination's block is cleared first, as `blockAt` reads
     // silence there; the next quantum writes it afresh either way.

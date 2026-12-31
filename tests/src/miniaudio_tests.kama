@@ -279,6 +279,22 @@ unsafe fn string refusesARequest() {
     return "";
 }
 
+// Its clock is kama's: what it says is between two reads of it, before its open and after its close.
+unsafe fn string itsClockIsKamas() {
+    Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
+    MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
+    isize k = 0;
+    while (k < 2) {
+        int64 before = cast<int64>(monotonicNow().rawNanos);
+        int64 said = d.nanosNow();
+        int64 after = cast<int64>(monotonicNow().rawNanos);
+        if (said < before || said > after) { return "it said ${said} ns between kama's ${before} and ${after}"; }
+        d.close();
+        k = k + 1;
+    }
+    return "";
+}
+
 unsafe fn string callsInOrder() {
     Optional<MiniaudioDevice> made = deviceWith(options: nullOptions());
     MiniaudioDevice d = match (give made) { case Some(value: x): give x; case None: { return "the null device was refused"; } };
@@ -938,6 +954,7 @@ unsafe fn void miniaudioTests(ref Tally t) {
     t.verdict(name: "miniaudio: a request it cannot play is NotSupported, and leaves it unopened", why: refusesARequest());
     t.verdict(name: "miniaudio: an output that would not open is NoOutput, no memory for it OutOfMemory, and leaves it unopened", why: answersNoOutput());
     t.verdict(name: "miniaudio: its calls answer in order", why: callsInOrder());
+    t.verdict(name: "miniaudio: the moment it says is kama's monotonic clock's", why: itsClockIsKamas());
     t.verdict(name: "miniaudio: its callback runs only while started, with its user pointer, the channels, interleaved strides and the program's floating point",
               why: callbackRunsOnlyWhileStarted());
     t.verdict(name: "miniaudio: the null device's clock is its callbacks' entry, and its underruns unknown",
@@ -1115,6 +1132,7 @@ type resource LatencyScript implements AudioDevice {
         this.read = this.read + 1;
         return t;
     }
+    public fn int64 nanosNow() { return 0; }
     public fn DeviceUnderruns underruns() { return DeviceUnderruns.make(); }
     public fn Optional<PagePort> pagePort() { return Optional::None; }
     public fn Optional<DeviceEvent> takeEvent() { return Optional::None; }

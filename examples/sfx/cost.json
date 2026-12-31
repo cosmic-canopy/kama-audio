@@ -315,6 +315,14 @@
           "mixer": 501582,
           "buffers": 381672,
           "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): each of the mixer's 80 voice nodes' blocks holds one more attribute on both sides, 16 B, 1,280 in all, and what it was last set to, 8, 640; each of its 512 voices its sound's, 8 B, 4,096; and each of the scene's three sounds 8."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2871780,
+          "mixer": 526182,
+          "buffers": 381672,
+          "why": "A placed sound's pitch bends as it passes (AUD-30's step 7f, decision 137): each of the mixer's 512 voices keeps its sound's Doppler factor, its pitch before the bend, the bend where it is and at the next two updates, and when it was aimed and to what frame, 48 bytes, 24,576 of them; the mixer the pace it aims by, 24; and the context the frames rendered, 8. The scene sets no factor, so its samples are the golden's to the bit"
         }
       ]
     },
@@ -632,6 +640,14 @@
           "mixer": 392406,
           "buffers": 381084,
           "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): each of the mixer's 80 voice nodes' blocks holds one more attribute on both sides, 16 B, 1,280 in all, and what it was last set to, 8, 640; each of its 512 voices its sound's, 8 B, 4,096; and each of the scene's three sounds 8."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2801264,
+          "mixer": 417006,
+          "buffers": 381084,
+          "why": "A placed sound's pitch bends as it passes (AUD-30's step 7f, decision 137): each of the mixer's 512 voices keeps its sound's Doppler factor, its pitch before the bend, the bend where it is and at the next two updates, and when it was aimed and to what frame, 48 bytes, 24,576 of them; the mixer the pace it aims by, 24; and the context the frames rendered, 8. The scene sets no factor, so its samples are the golden's to the bit"
         }
       ]
     }

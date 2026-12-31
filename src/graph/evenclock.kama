@@ -1,0 +1,49 @@
+// audio::graph::EvenClock: how far past its even place each change a program sends lands (decision 137). A device asks for
+// its frames in bursts, so the frames rendered stand still between two and then step by the whole of one, and what an
+// update sends lands at the next burst's first frame: up to a burst sooner or later than the last update's did, however
+// even the updates are. Something moving is heard rough by it, unless each update aims where it will be once its change
+// lands.
+//
+// - **The frames rendered are laid against the program's own clock,** at each update: how many frames of the context's rate
+//   that clock says, taken from how many were rendered. That is averaged over the last
+//   `FOLLOWS` seconds, each reading weighed by the time since the one before, so at any frame rate, and a device faster
+//   or slower than the clock is followed.
+// - **A landing past `MOST` seconds from the average starts it again,** on time: a device stopped, or a program that was.
+// - **The first readings are averaged evenly,** so the clock is right within a burst of its start.
+
+export { EvenClock };
+
+comptime float64 NANOS = 1000000000;
+comptime float64 FOLLOWS = 0.3;   // seconds
+comptime float64 MOST = 0.25;     // seconds: past any device's burst
+
+type value EvenClock {
+    float64 rate = 48000;   // the context's frames a second
+    int64 last = 0;         // the last reading's moment
+    float64 held = 0;       // the average, in frames
+    float64 weight = 0;     // the seconds it was averaged over, up to `FOLLOWS`
+    bool read = false;
+
+    public ctor make(float64 rate) { this.rate = rate; }
+
+    // The seconds past its even place that a change lands which is sent at `nanos` nanoseconds with `frame` frames
+    // rendered: below 0 for one sooner.
+    public fn float64 late(int64 frame, int64 nanos) {
+        float64 at = cast<float64>(frame) - cast<float64>(nanos) / NANOS * this.rate;
+        float64 off = at - this.held;
+        if (!this.read || off > MOST * this.rate || off < -MOST * this.rate) {
+            this.read = true;
+            this.held = at;
+            this.last = nanos;
+            this.weight = 0;
+            return 0;
+        }
+        float64 apart = nanos > this.last ? cast<float64>(nanos - this.last) / NANOS : 0;
+        this.last = nanos;
+        if (this.weight == 0) { this.weight = apart; }
+        this.weight = this.weight + apart;
+        if (this.weight > FOLLOWS) { this.weight = FOLLOWS; }
+        if (this.weight > 0) { this.held = this.held + off * apart / this.weight; }
+        return (at - this.held) / this.rate;
+    }
+}

@@ -1,0 +1,205 @@
+// bursts: where a change sent from now lands on a context, and how far past its even place (AGENTS.audio.md decision 137).
+// - A device's frames come in bursts, so changes sent at even moments land unevenly: each is said to be as late as it is against
+//   the average of the landings, at the context's rate by the device's clock.
+// - A device faster or slower than its clock is followed; one that stopped starts the average again, on time.
+// - A context's landing is at the frames rendered by now, which its last update need not have read, by either route to its audio
+//   side; an offline one's is at its next frame, never late.
+
+import { Tally, audio::Landing, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioContext,
+         audio::AudioContextOptions, audio::AudioMemory, audio::AudioDevice, audio::AudioError, audio::ManualDevice, audio::ManualDeviceOptions,
+         audio::DeviceError, audio::RenderRequest, audio::boxDevice, audio::AudioBufferSourceNode, playedIn, std::memory::Owned, std::math::abs, std::math::ceil };
+
+export { burstsTests };
+
+comptime float64 SECOND = 1000000000;
+
+// A context on a manual device of its own rate, which the case drives, its audio side the far side's `byMessage`.
+type resource Driven {
+    ManualDevice device;
+    AudioContext context;
+
+    public ctor make(ManualDevice device, AudioContext context) { this.device = give device; this.context = give context; }
+
+    public fn ref ManualDevice output() { return this.device; }
+    public fn ref AudioContext sounds() { return this.context; }
+
+    // Where a change lands that is sent once its clock says `nanos`, `quanta` more quanta played first, in one burst or two.
+    public fn Landing sentAt(int64 nanos, int64 quanta) {
+        int64 left = quanta * 128;
+        while (left > 0) {
+            int64 n = left > 4096 ? 4096 : left;
+            bool ran = this.device.render(frames: n) || this.device.renderFar(frames: n);
+            left = ran ? left - n : 0;
+        }
+        this.device.clockTo(nanos: nanos);
+        Landing l = this.context.landing();
+        this.context.update();
+        return l;
+    }
+}
+
+unsafe fn Optional<Driven> drivenIn(bool byMessage, float32 rate) {
+    ManualDeviceOptions d = ManualDeviceOptions.make();
+    d.byMessage = byMessage;
+    Result<ManualDevice, DeviceError> md = ManualDevice.make(options: d);
+    ManualDevice device = match (give md) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: copy device);
+    Owned<AudioDevice, AudioMemory> output = match (give boxed) { case Some(value: b): give b; case None: { return Optional::None; } };
+    AudioContextOptions o = AudioContextOptions.make();
+    o.sampleRate = rate;
+    Result<AudioContext, AudioError> made = AudioContext.make(options: o, device: give output);
+    AudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    return Optional::Some(value: Driven.make(device: give device, context: give context));
+}
+
+// Updates every `apart` seconds on a device of `rate` frames a second by its clock, playing `burst` frames at once, to a context that
+// has it at 48,000: "" when each of the last 60 of 600 is said to land as late as it does past the mean, within `most` frames.
+unsafe fn string saysEach(int64 burst, float64 apart, float64 rate, float64 most) {
+    Optional<Driven> made = drivenIn(byMessage: false, rate: 48000);
+    Driven d = match (give made) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    float64 worst = 0;
+    float64 least = 0;
+    float64 latest = 0;
+    int64 played = 0;
+    int64 k = 0;
+    while (k < 600) {
+        float64 at = cast<float64>(k) * apart;
+        int64 frames = cast<int64>(ceil(x: at * rate / cast<float64>(burst) - 0.000001)) * burst;
+        Landing l = d.sentAt(nanos: 7000000000 + cast<int64>(at * SECOND), quanta: (frames - played) / 128);
+        played = frames;
+        if (l.frame != frames) { return "with ${frames} frames played it landed elsewhere"; }
+        if (k >= 540) {
+            // a change waits half a burst for the next, as a mean
+            float64 late = l.late * 48000;
+            float64 off = abs(x: late - (cast<float64>(frames) - at * rate - cast<float64>(burst) / 2));
+            if (off > worst) { worst = off; }
+            if (late < least) { least = late; }
+            if (late > latest) { latest = late; }
+        }
+        k = k + 1;
+    }
+    if (worst > most) { return "in bursts of ${burst}, ${apart} s apart, a landing was said ${worst} frames off how late it was"; }
+    if (latest - least < cast<float64>(burst) / 2) { return "in bursts of ${burst}, ${apart} s apart, every landing was said to be even"; }
+    return "";
+}
+
+unsafe fn string howLate() {
+    string why = saysEach(burst: 512, apart: 1.0 / 60.0, rate: 48000, most: 30);
+    if (why.isEmpty()) { why = saysEach(burst: 1024, apart: 1.0 / 60.0, rate: 48000, most: 60); }
+    if (why.isEmpty()) { why = saysEach(burst: 512, apart: 1.0 / 144.0, rate: 48000, most: 30); }
+    // 3 bursts and an eighth an update: the landings go up a step at a time over the time it averages, and it follows them some way
+    if (why.isEmpty()) { why = saysEach(burst: 512, apart: 1.0 / 30.0, rate: 48000, most: 75); }
+    // a device a thousandth fast, which a clock not followed would be 480 frames off by the end of
+    if (why.isEmpty()) { why = saysEach(burst: 512, apart: 1.0 / 60.0, rate: 48048, most: 45); }
+    return why;
+}
+
+// Two landings, the second 64 frames on past its even place: halfway between them. Then a stop of a second, after which the average
+// starts at the next; one of 0.2 s, which it follows by two thirds; the same moment
+// again, which moves nothing; and a burst of 0.5 s, played while the program stood still, after which the average starts again; and that moment again.
+unsafe fn string startsAgain() {
+    Optional<Driven> made = drivenIn(byMessage: false, rate: 48000);
+    Driven d = match (give made) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    InlineArray<int64>#(8) at = [5, 100000005, 1100000005, 1200000005, 1400000005, 1400000005, 1500000005, 1500000005];
+    InlineArray<int64>#(8) quanta = [70, 38, 0, 38, 0, 0, 200, 0];
+    InlineArray<float64>#(8) due = [0, 32, 0, 32, -3189.3333333333335, -3189.3333333333335, 0, 0];
+    isize k = 0;
+    while (k < 8) {
+        Landing l = d.sentAt(nanos: at[k], quanta: quanta[k]);
+        float64 late = l.late * 48000;
+        if (!(abs(x: late - due[k]) <= 0.000001)) { return "landing ${k} was said ${late} frames late, where ${due[k]} was due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+unsafe fn string onARoute(bool byMessage) {
+    string way = byMessage ? "by message" : "in place";
+    Optional<Driven> made = drivenIn(byMessage: byMessage, rate: 48000);
+    Driven d = match (give made) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    if (d.output().nanosNow() != 0) { return "a device that has played nothing did not say 0"; }
+    d.sounds().update();
+    Landing none = d.sounds().landing();
+    if (none.frame != 0 || none.late != 0) { return "${way}, before any frame it landed at ${none.frame}, ${none.late} s late"; }
+    int64 k = 0;
+    while (k < 6) {
+        if (!d.output().render(frames: 512) && !d.output().renderFar(frames: 512)) { return "the device did not run"; }
+        k = k + 1;
+    }
+    // untold, its clock says its frames' own time: they are never late
+    if (d.output().nanosNow() != 64000000) { return "a device of 3,072 frames played said other than their 64 ms"; }
+    Landing l = d.sounds().landing();
+    if (l.frame != 3072 || abs(x: l.late) > 0.000000001) { return "${way}, with 3,072 frames rendered since its update it landed at ${l.frame}, ${l.late} s late"; }
+    if (d.sounds().currentTime() != 0) { return "${way}, reading where a change lands moved the current time"; }
+    d.sounds().update();
+    if (d.sounds().currentTime() != 0.064) { return "${way}, the update after did not read the frames rendered"; }
+    // told, it says that: 10 ms past them, so the change sent then lands early by what the average has not followed
+    d.output().clockTo(nanos: 74000000);
+    Landing early = d.sounds().landing();
+    if (early.frame != 3072 || !(early.late < -0.005 && early.late > -0.01)) { return "${way}, 10 ms on it landed at ${early.frame}, ${early.late} s late"; }
+    // one opened at another rate says its frames' own time by that
+    Optional<Driven> slow = drivenIn(byMessage: byMessage, rate: 32000);
+    Driven s = match (give slow) { case Some(value: x): give x; case None: { return "the context at 32,000 was refused"; } };
+    if (!s.output().render(frames: 3200) && !s.output().renderFar(frames: 3200)) { return "the device at 32,000 did not run"; }
+    int64 said = s.output().nanosNow();
+    if (said != 100000000) { return "3,200 frames played at 32,000 a second were said to be ${said} ns"; }
+    return "";
+}
+
+// Reading where a change lands takes nothing: a source's position stays where the last update read it, with the current time, however
+// often it is asked, and the next update reads both.
+unsafe fn string takesNothing(bool byMessage) {
+    string way = byMessage ? "by message" : "in place";
+    Optional<Driven> made = drivenIn(byMessage: byMessage, rate: 48000);
+    Driven d = match (give made) { case Some(value: x): give x; case None: { return "the context was refused"; } };
+    d.sounds().update();
+    Optional<AudioBufferSourceNode> got = Optional::None;
+    string why = playedIn(context: d.sounds(), frames: 48000, loop: false, into: got);
+    if (!why.isEmpty()) { return why; }
+    AudioBufferSourceNode s = match (give got) { case Some(value: n): give n; case None: { return "no source was made"; } };
+    d.sounds().update();
+    int64 k = 1;
+    while (k < 4) {
+        if (!d.output().render(frames: 512) && !d.output().renderFar(frames: 512)) { return "the device did not run"; }
+        if (k > 1) {
+            int64 lands = d.sounds().landing().frame;
+            int64 again = d.sounds().landing().frame;
+            if (lands != k * 512 || again != lands) { return "${way}, with ${k} bursts played a change was said to land at ${lands}, then at ${again}"; }
+            float64 kept = match (s.playbackPosition()) { case Some(value: p): p * 48000; case None: -1; };
+            float64 then = d.sounds().currentTime() * 48000;
+            if (abs(x: kept - then) > 0.000001) { return "${way}, asked where a change lands, a source was at ${kept} where the current time was ${then} frames"; }
+        }
+        d.sounds().update();
+        float64 at = match (s.playbackPosition()) { case Some(value: p): p * 48000; case None: -1; };
+        if (abs(x: at - cast<float64>(k) * 512) > 0.000001) { return "${way}, the update after ${k} bursts read the source at ${at}"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+unsafe fn string offline() {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 1024, sampleRate: 48000);
+    o.framesPerUpdate = 256;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    if (!started.isOk()) { return "the render was refused"; }
+    int64 k = 0;
+    while (k < 4) {
+        Landing l = context.landing();
+        if (l.frame != k * 256 || l.late != 0) { return "at update ${k} it landed at ${l.frame}, ${l.late} s late"; }
+        context.update();
+        k = k + 1;
+    }
+    return "";
+}
+
+unsafe fn void burstsTests(ref Tally t) {
+    t.verdict(name: "bursts: a change on a device that asks for its frames in bursts is said to be as late as it lands past the mean, at any frame rate, on a device off its rate", why: howLate());
+    t.verdict(name: "bursts: the average starts halfway between its first two, again after a stop, and moves by nothing at a moment read twice", why: startsAgain());
+    t.verdict(name: "bursts: it is at the frames rendered by now, read before any update, and the current time stays the last update's", why: onARoute(byMessage: false));
+    t.verdict(name: "bursts: so it is with its audio side the far side's, by message", why: onARoute(byMessage: true));
+    t.verdict(name: "bursts: and reading it takes nothing: a source's position stays the last update's too", why: takesNothing(byMessage: false));
+    t.verdict(name: "bursts: nor does it by message", why: takesNothing(byMessage: true));
+    t.verdict(name: "bursts: an offline context's is at its next frame, never late", why: offline());
+}

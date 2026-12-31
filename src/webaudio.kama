@@ -40,7 +40,7 @@ file @compileFor(ARCH_WASM32);
 
 import { AudioMemory, AudioDevice, PagePort, PageSegment, DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceEvent, DeviceEventKind,
          DeviceTimestamp, DeviceUnderruns, audio::graph::MOST_CHANNELS, audio::rt::TripleBuffer, audio::rt::CapacityError,
-         std::memory::Owned };
+         std::memory::Owned, std::time::monotonicNow };
 
 export { WebAudioDevice, WebAudioDeviceOptions };
 
@@ -92,6 +92,7 @@ extern fn void kama_audio_web_suspend_behind(int32 context);
 extern fn void kama_audio_web_page_post(UnsafePtr block, UnsafeConstPtr<uint8> head, isize bytes,
                                         UnsafeConstPtr<PageSegment> segments, isize count);
 extern fn isize kama_audio_web_page_receive(UnsafePtr block, UnsafePtr<uint8> into, isize capacity);
+extern fn int64 kama_audio_web_page_newest(UnsafePtr block, int64 at);
 
 comptime int32 SHARED = 1;   // the routes kama_audio_web_supported answers (decision 71)
 comptime int32 PAGED = 2;
@@ -107,6 +108,8 @@ unsafe fn void webPagePost(UnsafePtr user, UnsafeConstPtr<uint8> head, isize byt
 unsafe fn isize webPageReceive(UnsafePtr user, UnsafePtr<uint8> into, isize capacity) {
     return kama_audio_web_page_receive(block: user, into: into, capacity: capacity);
 }
+
+unsafe fn int64 webPageNewest(UnsafePtr user, int64 at) { return kama_audio_web_page_newest(block: user, at: at); }
 
 // A web device's make: the bytes of the worklet's stack kept for the render, beyond emscripten's copy of each quantum's
 // frames (decision 68), and the program's memory, which the open draws the stack from.
@@ -347,11 +350,15 @@ type resource WebAudioDevice implements AudioDevice {
         return t;
     }
 
+    // kama's monotonic clock, `emscripten_get_now()`'s, which the timestamp is put on.
+    public unsafe fn int64 nanosNow() { return cast<int64>(monotonicNow().rawNanos); }
+
     // The page route's port once opened there (decision 71), through which a context reaches its far side; none on the
     // shared route, where the callback reaches the context's audio side in the program's memory.
     public unsafe fn Optional<PagePort> pagePort() {
         if (!this.paged || this.context == 0) { return Optional::None; }
-        return Optional::Some(value: PagePort.make(user: this.block, post: webPagePost, receive: webPageReceive));
+        return Optional::Some(value: PagePort.make(user: this.block, post: webPagePost, receive: webPageReceive,
+                                                   newest: webPageNewest));
     }
 
     // The oldest of its events not yet taken (decision 101): the page's context fired `error`, Rerouted where it still

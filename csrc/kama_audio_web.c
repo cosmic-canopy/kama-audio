@@ -59,6 +59,7 @@ extern void kama_audio_webjs_page_begin(int32_t context, const char *module, int
 extern void kama_audio_webjs_page_post(int32_t context, const uint8_t *head, int32_t bytes, const void *segments,
                                        int32_t count);
 extern int32_t kama_audio_webjs_page_receive(int32_t context, uint8_t *into, int32_t capacity);
+extern double kama_audio_webjs_page_newest(int32_t context, int32_t at);
 
 #define PROCESSOR "kama-audio"
 
@@ -366,6 +367,10 @@ ptrdiff_t kama_audio_web_page_receive(void *block, uint8_t *into, ptrdiff_t capa
     const control *c = (const control *)block;
     int32_t room = capacity > 0x7fffffff ? 0x7fffffff : (int32_t)capacity;
     return (ptrdiff_t)kama_audio_webjs_page_receive(c->context, into, room);
+}
+
+int64_t kama_audio_web_page_newest(void *block, int64_t at) {
+    return (int64_t)kama_audio_webjs_page_newest(((const control *)block)->context, (int32_t)at);
 }
 
 void kama_audio_web_resume(int32_t context, void *block) {

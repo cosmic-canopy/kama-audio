@@ -502,8 +502,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
     audio side, an enum held by value in the state, its end in place; no change of behaviour.
   - on 2026-12-08, the second session that day, **step 2.4's second part, the page route by message** (decisions 71 to
     73 and 76; SPEC.md § The page route by message), natively and under node through `ManualDevice`'s in-process port:
-    - `audio::PagePort` and `PageSegment`, the page's half of a device's port, a user pointer and two functions;
-      `AudioDevice.pagePort()`, none on every device but `ManualDevice` made `byMessage`;
+    - `audio::PagePort` and `PageSegment`, the page's half of a device's port, a user pointer and two functions (a third since
+      2026-12-31, decision 137); `AudioDevice.pagePort()`, none on every device but `ManualDevice` made `byMessage`;
     - the by-message end, `audio::graph::Posted`: an outbox ring standing for the far side's, so a flush's room is the
       capacity less what is in flight; one message a flush, an install's address crossing as null and its samples
       appended; every post read at the top of the update's settling; `audio::rt::Ring.stagedAt(k:)`;
@@ -1965,19 +1965,32 @@ natively. What it built is SPEC.md; how, session by session, follows.
            held 31 of the script's holds where the gate still wrote 29. The number is moved, and the twelve passed run
            again. The tests are 1,235 cases natively and 1,213 on wasm.
          - *The rest was heard and stands:* the height's 1, a cone, the air at 1, and a wall at 0.3 and 800 Hz.
+       - **At the session of 2026-12-31** (the owner: "lets start the next session"; the plan approved, and one question of the
+         package's answered, decision 137: "Package off, kyoten on"): AUD-30's step 7f, Doppler, test-first.
+         - *What was wrong:* a car passing at 30 m/s was at one pitch, coming and going, where air drops it three semitones.
+         - *Built:* `dopplerFactor` on a sound and its record, 0 until asked for; each update aims a voice's pitch at where the two
+           will be over the next two; and a context's `landing()`, by which the aim is not moved by a device's bursts. 16 cases, nine
+           of the bend and seven of the landing.
+         - *Beyond the plan:* `landing()`. The plan's model had each update heard as it is sent, and a device takes them in bursts,
+           which cost most of what the aim had won. It adds `AudioDevice.nanosNow()` and a `PagePort`'s `newest`, so a program with
+           a device of its own writes one or two more functions.
+         - *Against the plan:* `playbackRate` and `detune` stay read once a quantum. Read at every sample, the bend was no smoother.
+         - *82 mutations,* all caught, 21 of them only once a case was sharpened, and three lines that did nothing gone; 16 of the
+           bench's, 14 caught (SPEC.md § Proved by mutation, How a pitch bends).
+         - *The bench has it:* its slider, and **Fly past**, a source going by at a speed and a distance set. Its script is 38 acts.
+         - *What it costs a sound that does not ask:* sfx's web code 3,746 B more on the page route and 3,910 isolated, and 24,600 B
+           more of its mixer's memory, 48 in each of its 512 voices; the loop's 576 B more, 549 and 128 by route, and 8 of its
+           context. sfx's golden is the same to the bit. Its instructions are CI's to count.
+         - *The gate:* `tools/test.sh` on 0.9.1232 in its three parts, every one of its 84 steps in one of them: all passed but the
+           nine costs above, over their records then and recorded since. The tests are 1,252 cases natively and 1,229 on wasm.
+         - *kama's newest that day,* 0.9.1420: every KAUD entry's repro answers as KAMA_GAPS.md says, and `kama check` passes. No
+           bump.
        - **Next:**
-         0. *The start:* CI on this session's last push, `701a204` (run 52958223544), is green on all three jobs, its Mac's the
-            first to hold the bench's script whole. On `89e0917` (run 52922615956) Linux and Windows were
-            green, the loop's instructions at their record and sfx's 18,265 a second of audio under theirs, recorded since; and
-            the Mac failed 7 of the bench's 31 holds in Chrome for Testing, the first of its jobs to run them, no runner having
-            taken the two before. The sound was right and the script was not: it averaged a level over the readings there were,
-            and a hosted Mac draws the page too seldom for that. The hum's level is held by its loudest sample now, which its
-            meter holds (SPEC.md § `examples/bench`), within 0.05 dB where it was 0.4, and `bench offline` runs the script at a
-            slow page's pace too.
-         1. **AUD-30's step 7, from 7f on** (ROADMAP_DETAIL.md § AUD-30, step 7): Doppler, which reads `unitsPerMetre` and an
-            emitter's velocity; head-relative sounds and several listeners; and sfx's uses, the FEATURES rows that name sfx.
-            Each opens with a question for the owner. Doppler gets its control on the bench, and is heard the same way: the
-            agent plays each test and asks one plain question at a time.
+         0. *The start:* read CI's run on the newest push. The one before 7f, on `701a204` (run 52958223544), is green on all three
+            jobs. Its Linux job counts sfx's and the loop's instructions with 7f in: record them with its reason.
+         1. **AUD-30's step 7, from 7g on** (ROADMAP_DETAIL.md § AUD-30, step 7): head-relative sounds and several listeners, which
+            opens with a question for the owner; and sfx's uses, the FEATURES rows that name sfx, asked too.
+         2. *The owner's ear on the bend,* on the bench: nobody has heard it yet.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -9238,6 +9251,21 @@ Those questions stay in kyoten's `audio.md`.
        left out: with bursts of 512 frames the aimed pitch is −33 against the glide's −29, and with bursts of 1,024, −26
        against −24. Aimed from when it lands, by a clock smoothed over the updates, −51 and −44. So on a real output each
        aim is moved by how late it lands, against the usual; an offline render has no such clock and lands where it is.
+     - **Built so on 2026-12-31** (SPEC.md § Emitters and the listener, How a pitch bends, and § Proved by mutation, the same).
+       Heard through the package: offline at 60 updates a second the phase of a 1 kHz tone is −53.9 dB rough where a glide to
+       where the source is leaves −28.9, and at an uneven 30, −31.6 against −12.0.
+       - *When a change lands* is a context's `landing()`: the frame, which its audio side has rendered up to by now and not by
+         the last update, and how late that is against the average over 0.3 s, by the device's own clock. A device says its
+         clock, `nanosNow()`, the contract's new call, so a program with a device of its own adds one. In bursts of 512 frames
+         at 60 updates a second it takes the roughness from −33.0 dB to −49.7, and at 1,024 and uneven from −28.2 to −50.3.
+       - *Asking takes nothing.* Built first by reading the newest snapshot, which made every source's position newer than the
+         current time for the rest of the mixer's update, and a virtual bed handed over at the wrong place: sfx's live run
+         said so, and the tests did not. So the frames rendered are kept beside the snapshot in place, and by message they are
+         looked up in the newest post where it waits, a `PagePort`'s third function.
+       - *0.3 s was measured against 1 and 3:* the three are as smooth as one another, and the shortest comes right soonest
+         after a stall.
+       - *Written for anything that moves,* not Doppler alone: a program that schedules by `currentTime()` can read where its
+         changes land too.
 
 ## Where the truth is
 

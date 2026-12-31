@@ -1,0 +1,680 @@
+// doppler: a placed voice's pitch as it and the listener move (AUD-30's second part, step 7f; AGENTS.audio.md decision 137).
+// - A sound's `dopplerFactor`, 0 by default, off: times (c − k·vl) / (c − k·vs), `vs` and `vl` each velocity's part along the
+//   line from the voice to the listener, `c` 343.3 m/s by the mixer's `unitsPerMetre`, held from an eighth to eight.
+// - A voice that asks for none, one whose program sets no velocity, one not placed, and one that moves as the listener does,
+//   are each to the bit the voice without.
+// - A voice starts at its shifted pitch, over its drawn pitch and its curves', and a virtual voice's clock runs at it.
+// - A source passing is heard as the shift due at each frame, its playhead within a few of its frames of the shift's own sum,
+//   and as smoothly as a pitch aimed ahead is, at any frame rate.
+//
+// Where a playhead is is read from the render: a buffer whose frame k holds k + 1, heard at one gain wherever it is.
+
+import { Tally, named, noted, playedFrom, readyIn, sampleAt, keptSamples, updated, positionAs, virtualAs, emitterIn, Axis, less, f32, put, builtIn, pitchBy, between2,
+         roomFor, takes, refuses, filledTo, gainOf, workedIn, audio::GainNode,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::RenderRequest,
+         audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound, audio::sound::SoundOptions, audio::sound::Variation,
+         audio::BaseAudioContext, audio::AudioContext, audio::AudioContextOptions, audio::AudioMemory, audio::AudioDevice, audio::ManualDevice, audio::ManualDeviceOptions, audio::DeviceError, audio::boxDevice,
+         audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Voice, audio::sound::GameParameter, audio::sound::ParameterType,
+         std::collections::DynamicArray, std::math::sqrt, std::math::log2, std::math::log10, std::math::pow, std::math::abs, std::random::Rng, std::memory::Owned };
+
+export { dopplerTests };
+
+comptime float64 SOUND = 343.3;
+comptime float64 RATE = 48000;
+
+// ---- parts --------------------------------------------------------------------------------------------------------------------
+
+// A mixer over an offline context of `frames` frames at 48 kHz in one channel, 128 an update, of `units` a metre.
+fn Optional<Mixer<OfflineAudioContext>> airMixer(int64 frames, float64 units) {
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 2;
+    m.fadeCapacity = 1;
+    m.virtualCapacity = 4;
+    m.soundCapacity = 8;
+    m.busCapacity = 2;
+    m.unitsPerMetre = units;
+    m.seed = Optional::Some(value: 5);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: frames, sampleRate: 48000);
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 16;
+    o.connectionCapacity = 32;
+    o.bufferCapacity = 8;
+    o.eventCapacity = 256;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A sound's options, by a Doppler factor of `factor`: placed, and heard at one gain and in the middle wherever it is.
+fn SoundOptions airOptions(float64 factor) {
+    SoundOptions o = SoundOptions.make();
+    o.placed = true;
+    o.rolloffFactor = 0;
+    o.sideSpread = 1;
+    o.loop = true;
+    o.dopplerFactor = factor;
+    return o;
+}
+
+// A sound of one variation whose frame k holds (k + 1) / 2,048, 192,000 frames of it, played as `options` says; or none.
+unsafe fn Optional<Sound> rampSound<C: BaseAudioContext>(ref Mixer<C> mixer, SoundOptions options, ref string why) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = keptSamples(frames: 192000, value: 0, ramp: true);
+    match (give b) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
+    Result<Sound, AudioError> made = Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
+    return match (give made) {
+        case Ok(value: s): Optional::Some(value: give s);
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "the sound was ${n}"; } return Optional::None; }
+    };
+}
+
+fn void goes(ref Emitter emitter, Axis v, ref string why) {
+    noted(why: why, r: emitter.setVelocity(x: f32(v: v.x), y: f32(v: v.y), z: f32(v: v.z)), what: "an emitter's velocity");
+}
+
+fn void hears(ref Mixer<OfflineAudioContext> mixer, Axis at, Axis v, ref string why) {
+    noted(why: why, r: mixer.setListenerPosition(x: f32(v: at.x), y: f32(v: at.y), z: f32(v: at.z)), what: "the listener's place");
+    noted(why: why, r: mixer.setListenerVelocity(x: f32(v: v.x), y: f32(v: v.y), z: f32(v: v.z)), what: "the listener's velocity");
+}
+
+fn Axis nowhere() { return Axis.of(x: 0, y: 0, z: 0); }
+
+// The ratio due of a voice at `p` going at `v` to a listener at `e` going at `w`, by a factor of 1 in metres.
+fn float64 ratioDue(Axis p, Axis v, Axis e, Axis w) {
+    Axis d = less(a: e, b: p, k: 1);
+    float64 r = d.size();
+    if (r == 0) { return 1; }
+    return (SOUND - w.along(other: d) / r) / (SOUND - v.along(other: d) / r);
+}
+
+fn float64 centsOf(float64 ratio) { return 1200 * log2(x: ratio); }
+
+// Where `voice` reads, in frames of its buffer.
+fn float64 headOf(ref Mixer<OfflineAudioContext> mixer, Voice voice, ref string why) {
+    Optional<float64> at = mixer.position(voice: voice);
+    return match (at) { case Some(value: p): p * RATE; case None: { if (why.isEmpty()) { why = "the voice had no position"; } return 0; } };
+}
+
+// "" when the pitch `voice` moved by over `n` updates of 128 frames is `cents`, within a ten-thousandth of a cent.
+fn string pitchIs(ref Mixer<OfflineAudioContext> mixer, Voice voice, isize n, float64 cents, const ref string what) {
+    string why = "";
+    float64 from = headOf(mixer: mixer, voice: voice, why: why);
+    updated(mixer: mixer, n: n);
+    float64 to = headOf(mixer: mixer, voice: voice, why: why);
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    float64 got = centsOf(ratio: (to - from) / (128 * cast<float64>(n)));
+    float64 off = got - cents;
+    return off < 0.0001 && off > -0.0001 ? "" : "${what} was shifted ${got} cents, where ${cents} were due";
+}
+
+// ---- the shift ----------------------------------------------------------------------------------------------------------------
+
+// Seventeen voices each held still at a place with a velocity, the listener too: the shift of each worked apart from the package, in
+// cents. Toward and away; across; the listener toward; both askew, by half; in centimetres; by four; from below; near the speed of
+// sound and away as near, past the bounds; past it, each way; the two alike past it; the listener the faster of the two past it; the
+// two at one place, going otherwise; by a factor past any number's room; and one that its velocity would take past the listener
+// before its aim is spent, aimed at one pitch and then another, at rest at the first.
+unsafe fn string eachShift() {
+    InlineArray<float64>#(102) at = [
+        100, 0, 0, -30, 0, 0,     100, 0, 0, 30, 0, 0,      0, 0, -5, 30, 0, 0,      100, 0, 0, 0, 0, 0,
+        3, 4, 12, 10, -20, 5,     10000, 0, 0, -3000, 0, 0, 100, 0, 0, -30, 0, 0,    0, -3, 0, 0, 4, 0,
+        100, 0, 0, -335, 0, 0,    100, 0, 0, 0, 0, 0,       100, 0, 0, -1000, 0, 0,  100, 0, 0, 0, 0, 0,
+        100, 0, 0, -1000, 0, 0,   100, 0, 0, -1000, 0, 0,   0, 0, 0, 30, 0, 0,       100, 0, 0, 30, 0, 0,
+        -10, 0, 0, 400, 0, 0];
+    InlineArray<float64>#(102) ear = [
+        0, 0, 0, 0, 0, 0,         0, 0, 0, 0, 0, 0,         0, 0, 0, 0, 0, 0,        0, 0, 0, 30, 0, 0,
+        -1, 2, 0, 7, 7, -7,       0, 0, 0, 0, 0, 0,         0, 0, 0, 0, 0, 0,        0, 2, 0, 1, -6, 2,
+        0, 0, 0, 0, 0, 0,         0, 0, 0, -340, 0, 0,      0, 0, 0, 0, 0, 0,        0, 0, 0, -1000, 0, 0,
+        0, 0, 0, -1000, 0, 0,     0, 0, 0, -1100, 0, 0,     0, 0, 0, 0, 0, 0,        0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0];
+    InlineArray<float64>#(17) factor = [1, 1, 1, 1, 0.5, 1, 4, 1, 1, 1, 1, 1, 1, 1, 1, 1.0e308, 1];
+    InlineArray<float64>#(17) units = [1, 1, 1, 1, 1, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.0000000001, 1];
+    InlineArray<float64>#(17) due = [158.31010510344353, -145.03878161497573, 0, 145.03878161497585, -20.062765238551222, 158.31010510344353,
+                                     744.5839273617396, 50.286255220665495, 3600, -3600, 3600, -3600,
+                                     0, -3600, 0, -3600, 3600];
+    isize k = 0;
+    while (k < 17) {
+        string why = "";
+        Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: 8192, units: units[k]);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Result<RenderRequest, AudioError> started = m.context().startRendering();
+        RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+        Optional<Sound> rs = rampSound(mixer: m, options: airOptions(factor: factor[k]), why: why);
+        Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        Optional<Emitter> re = emitterIn(mixer: m, why: why);
+        Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+        isize a = k * 6;
+        put(emitter: car, at: Axis.of(x: at[a], y: at[a + 1], z: at[a + 2]), why: why);
+        goes(emitter: car, v: Axis.of(x: at[a + 3], y: at[a + 4], z: at[a + 5]), why: why);
+        hears(mixer: m, at: Axis.of(x: ear[a], y: ear[a + 1], z: ear[a + 2]), v: Axis.of(x: ear[a + 3], y: ear[a + 4], z: ear[a + 5]), why: why);
+        Voice v = playedFrom(r: m.playAt(sound: s, emitter: car), why: why);
+        // moved no more, it comes to rest at the shift of where it is
+        updated(mixer: m, n: 40);
+        if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 8, cents: due[k], what: "voice ${k}"); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A voice played at a position, which stands still, to a listener going by; then its listener standing.
+unsafe fn string atAPosition() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: 16384, units: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    Optional<Sound> rs = rampSound(mixer: m, options: airOptions(factor: 1), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    hears(mixer: m, at: nowhere(), v: Axis.of(x: 30, y: 0, z: 0), why: why);
+    Voice v = playedFrom(r: m.playAtPosition(sound: s, x: 100, y: 0, z: 0), why: why);
+    updated(mixer: m, n: 40);
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 8, cents: 145.03878161497585, what: "to a listener going to it"); }
+    hears(mixer: m, at: nowhere(), v: nowhere(), why: why);
+    updated(mixer: m, n: 20);
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 8, cents: 0, what: "to one that stopped"); }
+    return why;
+}
+
+// ---- where none is due ---------------------------------------------------------------------------------------------------------
+
+// What a source does over a run of 40 updates: still at 5 m; passing at 30 m/s; passing with the listener beside it at the same
+// velocity; and at the listener's own place, going.
+type enum Way { Still, Passing, Beside, Within }
+
+// 5,120 frames of a voice of `factor`, going `way`, its velocity and the listener's set only where `told`, and placed or not; or none.
+unsafe fn Optional<AudioBuffer> heardGoing(float64 factor, Way way, bool told, bool placed, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: 5120, units: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    SoundOptions o = airOptions(factor: factor);
+    o.placed = placed;
+    o.randomPitch = 300;
+    Optional<Sound> rs = rampSound(mixer: m, options: o, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Voice v = Voice.none();
+    isize u = 0;
+    while (u < 40) {
+        float64 t = cast<float64>(u) * 128 / RATE;
+        Axis speed = Axis.of(x: 30, y: 0, z: -7);
+        Axis p = Axis.of(x: 3 + 30 * t, y: 1, z: -4 - 7 * t);
+        Axis e = Axis.of(x: 30 * t, y: 0, z: -7 * t);
+        bool beside = match (way) { case Beside: true; case Within: true; case _: false; };
+        bool stands = match (way) { case Still: true; case _: false; };
+        bool within = match (way) { case Within: true; case _: false; };
+        if (stands) { p = Axis.of(x: 3, y: 1, z: -4); }
+        if (within) { p = e; }
+        put(emitter: car, at: p, why: why);
+        Axis earSpeed = beside && !within ? speed : nowhere();
+        if (told) { goes(emitter: car, v: stands ? nowhere() : speed, why: why); }
+        hears(mixer: m, at: beside ? e : nowhere(), v: told ? earSpeed : nowhere(), why: why);
+        if (u == 0) { v = playedFrom(r: m.playAt(sound: s, emitter: car), why: why); }
+        m.update();
+        u = u + 1;
+    }
+    return readyIn(r: q);
+}
+
+unsafe fn string sameSound(float64 factor, float64 other, Way way, bool told, bool otherTold, bool placed, const ref string what) {
+    string why = "";
+    Optional<AudioBuffer> ra = heardGoing(factor: factor, way: way, told: told, placed: placed, why: why);
+    AudioBuffer a = match (give ra) { case Some(value: x): give x; case None: { return "${what}: ${why}"; } };
+    Optional<AudioBuffer> rb = heardGoing(factor: other, way: way, told: otherTold, placed: placed, why: why);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "${what}: ${why}"; } };
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    float32 last = sampleAt(b: a, frame: 5119);
+    if (!(last > 1)) { return "${what}: nothing was heard"; }
+    int64 f = 0;
+    while (f < 5120) {
+        float32 x = sampleAt(b: a, frame: f);
+        float32 y = sampleAt(b: b, frame: f);
+        if (x != y) { return "${what}: frame ${f} was ${x}, where ${y} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+unsafe fn string noneDue() {
+    string why = sameSound(factor: 0, other: 0, way: Way::Passing, told: true, otherTold: false, placed: true, what: "by a factor of 0, its velocity set");
+    if (why.isEmpty()) { why = sameSound(factor: 1, other: 0, way: Way::Passing, told: false, otherTold: false, placed: true, what: "with no velocity set"); }
+    if (why.isEmpty()) { why = sameSound(factor: 1, other: 0, way: Way::Still, told: true, otherTold: true, placed: true, what: "still"); }
+    if (why.isEmpty()) { why = sameSound(factor: 1, other: 0, way: Way::Beside, told: true, otherTold: true, placed: true, what: "beside the listener"); }
+    if (why.isEmpty()) { why = sameSound(factor: 1, other: 0, way: Way::Passing, told: true, otherTold: true, placed: false, what: "not placed"); }
+    if (why.isEmpty()) {
+        string moved = sameSound(factor: 1, other: 0, way: Way::Passing, told: true, otherTold: true, placed: true, what: "passing");
+        if (moved.isEmpty()) { why = "a voice passing was heard as one that asks for none"; }
+    }
+    return why;
+}
+
+// ---- a source passing ------------------------------------------------------------------------------------------------------------
+
+// `a` averaged over `width` about each of its values, by its running sum.
+fn DynamicArray<float64> averaged(const ref DynamicArray<float64> a, isize width) {
+    isize n = a.length();
+    DynamicArray<float64> sum = DynamicArray::<float64>.withCapacity(capacity: n + 1);
+    sum.add(item: 0);
+    isize i = 0;
+    while (i < n) { sum.add(item: sum[i] + a[i]); i = i + 1; }
+    DynamicArray<float64> out = DynamicArray::<float64>.withCapacity(capacity: n);
+    isize half = width / 2;
+    i = 0;
+    while (i < n) {
+        isize l = i > half ? i - half : 0;
+        isize r = i + half + 1 < n ? i + half + 1 : n;
+        out.add(item: (sum[r] - sum[l]) / cast<float64>(r - l));
+        i = i + 1;
+    }
+    return give out;
+}
+
+// How a source passing was heard: how far its playhead was from the shift's own sum, in its frames, and how rough its pitch was,
+// a 1 kHz tone's phase off that sum once what moves slower than two updates is taken from it, in decibels of a radian.
+type value Passing {
+    public float64 off = 0;
+    public float64 rough = 0;
+
+    public ctor make() {}
+}
+
+comptime float32 RAISED = 700;   // the cents a curve holds a passing voice up by
+
+// A source going at `speed` along x, `aside` m off, or where `ears` the listener past it so, the other way, from 0.7 s before it is
+// nearest to 0.7 s after: moved each update or each `every`th, its pitch held up by its distance's curve where `raised`, a mixer's update
+// every `even` quanta, or with `uneven` that and up to `uneven` more or fewer, at random.
+unsafe fn Passing passedAt(float64 speed, float64 aside, bool ears, float64 even, isize uneven, isize every, bool raised, ref string why) {
+    Passing heard = Passing.make();
+    int64 frames = 67200;
+    Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: frames, units: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return heard; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: e): { why = "the render was refused"; return heard; } };
+    Optional<Sound> rs = rampSound(mixer: m, options: airOptions(factor: 1), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return heard; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return heard; } };
+    if (raised) {
+        Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Distance, why: why);
+        GameParameter far = match (give rp) { case Some(value: x): give x; case None: { return heard; } };
+        pitchBy(why: why, sound: s, by: far, points: between2(at: 0, to: RAISED, at2: 100, to2: RAISED));
+    }
+    if (!ears) { goes(emitter: car, v: Axis.of(x: speed, y: 0, z: 0), why: why); }
+    put(emitter: car, at: Axis.of(x: 0, y: 0, z: -aside), why: why);
+    Rng rng = Rng.fromSeed(seed: 7);
+    Voice v = Voice.none();
+    isize quantum = 0;
+    isize update = 0;
+    float64 due = 0;
+    while (quantum < 525 && why.isEmpty()) {
+        float64 t = cast<float64>(quantum) * 128 / RATE - 0.7;
+        if (ears) {
+            hears(mixer: m, at: Axis.of(x: -speed * t, y: 0, z: 0), v: Axis.of(x: -speed, y: 0, z: 0), why: why);
+        } else if (update % every == 0) {
+            put(emitter: car, at: Axis.of(x: speed * t, y: 0, z: -aside), why: why);
+        }
+        update = update + 1;
+        if (quantum == 0) { v = playedFrom(r: m.playAt(sound: s, emitter: car), why: why); }
+        m.update();
+        quantum = quantum + 1;
+        due = due + even;
+        isize next = cast<isize>(due + 0.5);
+        if (uneven > 0) { next = next + cast<isize>(rng.nextFloat() * cast<float64>(2 * uneven + 1)) - uneven; }
+        while (quantum < next && quantum < 525) { m.context().update(); quantum = quantum + 1; }
+    }
+    Optional<AudioBuffer> ready = readyIn(r: q);
+    AudioBuffer out = match (give ready) { case Some(value: x): give x; case None: { if (why.isEmpty()) { why = "the render was not ready"; } return heard; } };
+    DynamicArray<float32> played = DynamicArray::<float32>.withCapacity(capacity: cast<isize>(frames));
+    int64 f = 0;
+    while (f < frames) { played.add(item: sampleAt(b: out, frame: f)); f = f + 1; }
+    return judged(played: played, speed: speed, aside: aside, ears: ears, own: raised ? cast<float64>(RAISED) : 0, apart: even * 128, behind: 0);
+}
+
+// How the source passing at `speed`, `aside` m off, or the listener so where `ears`, was heard in what `played`, at `own` cents of its
+// own, its updates `apart` frames apart, each heard `behind` frames after where it had the source.
+fn Passing judged(const ref DynamicArray<float32> played, float64 speed, float64 aside, bool ears, float64 own, float64 apart, float64 behind) {
+    Passing heard = Passing.make();
+    Axis going = ears ? nowhere() : Axis.of(x: speed, y: 0, z: 0);
+    Axis ear = ears ? Axis.of(x: -speed, y: 0, z: 0) : nowhere();
+    isize frames = played.length();
+    // one gain throughout, read from its first frame, where its playhead is at its buffer's first
+    float64 gain = cast<float64>(played[0]) * 2048;
+    DynamicArray<float64> phase = DynamicArray::<float64>.withCapacity(capacity: frames);
+    float64 sum = 0;
+    float64 raised = pow(x: 2, y: own / 1200);
+    isize f = 0;
+    while (f < frames) {
+        float64 head = cast<float64>(played[f]) * 2048 / gain - 1;
+        float64 off = head - sum;
+        if (abs(x: off) > heard.off) { heard.off = abs(x: off); }
+        phase.add(item: off * 2 * 3.141592653589793 * 1000 / RATE);
+        // the shift at the middle of this frame, where the source is then
+        float64 t = (cast<float64>(f) + 0.5 - behind) / RATE - 0.7;
+        sum = sum + raised * ratioDue(p: Axis.of(x: speed * t, y: 0, z: -aside), v: going, e: nowhere(), w: ear);
+        f = f + 1;
+    }
+    isize width = cast<isize>(apart) * 2 + 1;
+    DynamicArray<float64> slow = averaged(a: phase, width: width);
+    slow = averaged(a: slow, width: width);
+    slow = averaged(a: slow, width: width);
+    float64 square = 0;
+    isize i = 9600;
+    while (i < 57600) {
+        float64 r = phase[i] - slow[i];
+        square = square + r * r;
+        i = i + 1;
+    }
+    heard.rough = 10 * log10(x: square / 48000);
+    return heard;
+}
+
+// A car at 30 m/s passing 3 m off, a runner at 7 m/s 1 m off: at 60 frames a second even and uneven, at 120 and at 30 uneven; and the listener
+// at 30 m/s past a source that stands; the car moved at every other of 60 updates; and at every one, a curve
+// holding its pitch 700 cents up; each no farther from the shift's own sum than `off` frames, nor rougher than `rough`.
+unsafe fn string passes() {
+    InlineArray<float64>#(9) speed = [30, 30, 30, 30, 7, 7, 30, 30, 30];
+    InlineArray<float64>#(9) aside = [3, 3, 3, 3, 1, 1, 3, 3, 3];
+    InlineArray<float64>#(9) even = [6.25, 6.25, 3.125, 12.5, 6.25, 12.5, 6.25, 6.25, 6.25];
+    InlineArray<isize>#(9) uneven = [0, 1, 1, 3, 1, 3, 0, 0, 0];
+    InlineArray<float64>#(9) off = [1.5, 2, 1, 6, 0.5, 1, 1.5, 4, 2.2];
+    InlineArray<float64>#(9) rough = [-53, -50, -62, -31, -65, -49, -53, -40, -50];
+    string said = "";
+    isize k = 0;
+    while (k < 9) {
+        string why = "";
+        Passing p = passedAt(speed: speed[k], aside: aside[k], ears: k == 6, even: even[k], uneven: uneven[k], every: k == 7 ? 2 : 1, raised: k == 8, why: why);
+        if (!why.isEmpty()) { return "pass ${k}: ${why}"; }
+        if (!(p.off <= off[k]) || !(p.rough <= rough[k])) {
+            said = said + "pass ${k} was ${p.off} frames off and rough at ${p.rough} dB, where ${off[k]} and ${rough[k]} were due; ";
+        }
+        k = k + 1;
+    }
+    return said;
+}
+
+// ---- a real device's bursts ------------------------------------------------------------------------------------------------------
+
+// The context and the mixer on a manual device that asks for a burst of frames at a time, its audio side the far side's `byMessage`.
+type resource Live {
+    ManualDevice device;
+    Mixer<AudioContext> mixer;
+
+    public ctor make(ManualDevice device, Mixer<AudioContext> mixer) { this.device = give device; this.mixer = give mixer; }
+
+    public fn ref ManualDevice output() { return this.device; }
+    public fn ref Mixer<AudioContext> sounds() { return this.mixer; }
+}
+
+unsafe fn Optional<Live> liveIn(bool byMessage) {
+    ManualDeviceOptions d = ManualDeviceOptions.make();
+    d.channels = 1;
+    d.byMessage = byMessage;
+    Result<ManualDevice, DeviceError> md = ManualDevice.make(options: d);
+    ManualDevice device = match (give md) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = 1;
+    m.fadeCapacity = 1;
+    m.virtualCapacity = 1;
+    m.soundCapacity = 2;
+    m.busCapacity = 0;
+    m.seed = Optional::Some(value: 5);
+    AudioContextOptions o = AudioContextOptions.make();
+    o.numberOfChannels = 1;
+    Optional<Owned<AudioDevice, AudioMemory>> boxed = boxDevice(memory: AudioMemory.global(), device: copy device);
+    Owned<AudioDevice, AudioMemory> output = match (give boxed) { case Some(value: b): give b; case None: { return Optional::None; } };
+    Result<AudioContext, AudioError> made = AudioContext.make(options: o, device: give output);
+    AudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<AudioContext>, Refusal<AudioContext>> rm = Mixer.make(context: give context, options: m);
+    Mixer<AudioContext> mixer = match (give rm) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
+    return Optional::Some(value: Live.make(device: give device, mixer: give mixer));
+}
+
+comptime int64 STARTED = 5000000000;   // what the device's clock says at the first update, in nanoseconds
+
+// As `passedAt`, on a device that asks for `burst` frames at once, each burst as the first of them is due by its clock, and a mixer's
+// update `rate` times a second by that clock, up to `uneven` of that sooner or later at random: each is heard half a burst late, as a mean.
+unsafe fn Passing passedLive(float64 speed, float64 aside, int64 burst, float64 rate, float64 uneven, bool byMessage, ref string why) {
+    Passing heard = Passing.make();
+    Optional<Live> made = liveIn(byMessage: byMessage);
+    Live live = match (give made) { case Some(value: v): give v; case None: { why = "the live mixer was refused"; return heard; } };
+    Optional<Sound> rs = rampSound(mixer: live.sounds(), options: airOptions(factor: 1), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return heard; } };
+    Result<Emitter, AudioError> re = Emitter.make(mixer: live.sounds(), options: EmitterOptions.make());
+    Emitter car = match (give re) { case Ok(value: x): give x; case Err(error: e): { why = "the emitter was refused"; return heard; } };
+    goes(emitter: car, v: Axis.of(x: speed, y: 0, z: 0), why: why);
+    DynamicArray<float32> played = DynamicArray::<float32>.withCapacity(capacity: 67200 + cast<isize>(burst));
+    Rng rng = Rng.fromSeed(seed: 7);
+    float64 at = 0;   // the update's moment, in seconds
+    bool first = true;
+    while (played.length() < 67200 && why.isEmpty()) {
+        while (cast<float64>(played.length()) / RATE < at) {
+            if (!live.output().render(frames: burst) && !live.output().renderFar(frames: burst)) { why = "the device did not run"; return heard; }
+            int64 f = 0;
+            while (f < burst) {
+                Optional<float32> x = live.output().sampleAt(channel: 0, frame: f);
+                played.add(item: match (x) { case Some(value: v): v; case None: 0; });
+                f = f + 1;
+            }
+        }
+        put(emitter: car, at: Axis.of(x: speed * (at - 0.7), y: 0, z: -aside), why: why);
+        if (first) { Voice v = playedFrom(r: live.sounds().playAt(sound: s, emitter: car), why: why); }
+        first = false;
+        live.output().clockTo(nanos: STARTED + cast<int64>(at * 1000000000));
+        live.sounds().update();
+        at = at + (1 + uneven * (2 * rng.nextFloat() - 1)) / rate;
+    }
+    if (!why.isEmpty()) { return heard; }
+    return judged(played: played, speed: speed, aside: aside, ears: false, own: 0, apart: RATE / rate, behind: cast<float64>(burst) / 2);
+}
+
+// A car and a runner passing, heard through a device in bursts of 128, 480, 512 and 1,024 frames, at 60 updates a second even and uneven,
+// through the page route, and at 30 and 144, each no farther from the shift's own sum than `off` frames, nor rougher than `rough`. Aimed with no word of when a burst comes, the
+// car's are rough at -42 dB in bursts of 128, -33 in 512 and -28 in 1,024, and at 30 and 144 updates a second at -26 and -41.
+unsafe fn string passesLive() {
+    InlineArray<float64>#(10) speed = [30, 30, 30, 30, 30, 7, 7, 30, 30, 30];
+    InlineArray<int64>#(10) burst = [128, 480, 512, 512, 1024, 512, 1024, 512, 512, 512];
+    InlineArray<float64>#(10) rate = [60, 60, 60, 60, 60, 60, 60, 60, 30, 144];
+    InlineArray<float64>#(10) uneven = [0, 0, 0, 0.2, 0.2, 0.2, 0.2, 0, 0.1, 0.2];
+    InlineArray<float64>#(10) off = [3, 4, 5, 10, 6, 2.5, 2, 5, 13, 1];
+    InlineArray<float64>#(10) rough = [-53, -47, -48, -47.5, -49, -64, -65, -48, -31, -63];
+    string said = "";
+    isize k = 0;
+    while (k < 10) {
+        string why = "";
+        Passing p = passedLive(speed: speed[k], aside: speed[k] == 7 ? 1 : 3, burst: burst[k], rate: rate[k], uneven: uneven[k], byMessage: k == 7, why: why);
+        if (!why.isEmpty()) { return "live pass ${k}: ${why}"; }
+        if (!(p.off <= off[k]) || !(p.rough <= rough[k])) {
+            said = said + "live pass ${k} was ${p.off} frames off and rough at ${p.rough} dB, where ${off[k]} and ${rough[k]} were due; ";
+        }
+        k = k + 1;
+    }
+    return said;
+}
+
+// ---- with the rest ----------------------------------------------------------------------------------------------------------------
+
+// A voice drawn anywhere in 300 cents, its pitch raised by its distance's curve, 200 cents at 100 m, going to the listener: from its
+// first frame its shift over both, as the same draw without; then its factor set as it plays, to a half, to 0, and to a half again.
+unsafe fn string overItsPitch() {
+    InlineArray<float64>#(2) heads = [0, 0];
+    isize k = 0;
+    string why = "";
+    while (k < 2) {
+        Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: 32768, units: 1);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Result<RenderRequest, AudioError> started = m.context().startRendering();
+        RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+        SoundOptions o = airOptions(factor: k == 0 ? 0 : 1);
+        o.randomPitch = 300;
+        Optional<Sound> rs = rampSound(mixer: m, options: o, why: why);
+        Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Distance, why: why);
+        GameParameter far = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+        pitchBy(why: why, sound: s, by: far, points: between2(at: 0, to: 0, at2: 100, to2: 200));
+        Optional<Emitter> re = emitterIn(mixer: m, why: why);
+        Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+        put(emitter: car, at: Axis.of(x: 100, y: 0, z: 0), why: why);
+        goes(emitter: car, v: Axis.of(x: -30, y: 0, z: 0), why: why);
+        Voice v = playedFrom(r: m.playAt(sound: s, emitter: car), why: why);
+        m.update();
+        heads[k] = headOf(mixer: m, voice: v, why: why);
+        if (!why.isEmpty()) { return why; }
+        if (k == 1) {
+            float64 own = centsOf(ratio: heads[0] / 128);
+            if (!(own > 200.5 || own < 199.5)) { return "the draw was none, so nothing is told of it"; }
+            float64 got = centsOf(ratio: heads[1] / heads[0]);
+            if (!(abs(x: got - 158.31010510344353) < 0.001)) { return "its first quantum was shifted ${got} cents over its own pitch, where 158.3101 were due"; }
+            updated(mixer: m, n: 20);
+            why = pitchIs(mixer: m, voice: v, n: 8, cents: own + 158.31010510344353, what: "over its own pitch");
+            noted(why: why, r: s.setDopplerFactor(dopplerFactor: 0.5), what: "a factor of 0.5 set");
+            updated(mixer: m, n: 20);
+            if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 8, cents: own + centsOf(ratio: SOUND / (SOUND - 15)), what: "by a factor set from 1 to a half"); }
+            noted(why: why, r: s.setDopplerFactor(dopplerFactor: 0), what: "a factor of 0 set");
+            updated(mixer: m, n: 20);
+            if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 8, cents: own, what: "by a factor set to 0"); }
+            noted(why: why, r: s.setDopplerFactor(dopplerFactor: 0.5), what: "a factor of 0.5 set");
+            updated(mixer: m, n: 20);
+            if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 8, cents: own + centsOf(ratio: SOUND / (SOUND - 15)), what: "by a factor set to a half"); }
+        }
+        k = k + 1;
+    }
+    return why;
+}
+
+// `n` quanta played with no update of the mixer's.
+unsafe fn void unmixed(ref Mixer<OfflineAudioContext> mixer, isize n) {
+    isize k = 0;
+    while (k < n) { mixer.context().update(); k = k + 1; }
+}
+
+// A voice begun as it passes 3 m ahead at 30 m/s, its pitch falling 1.6 cents a millisecond: its first quantum is at the shift of its
+// middle, and the three after it go on down with no update. Then after a quarter of a second with none it is turned: it is at its new
+// shift within `MOST_AHEAD`. Then one whose velocity is set again and again, past the speed of sound each time, so at one shift: nothing is sent of it,
+// moved or at rest. Then its velocity turned with no room in the backlog: it is aimed at the next update, not once the aim it had is spent.
+unsafe fn string sentAnew() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: 32768, units: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<GainNode> rf = gainOf(context: m.context(), value: 1);
+    GainNode filler = match (give rf) { case Some(value: g): give g; case None: { return "the filler was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    Optional<Sound> rs = rampSound(mixer: m, options: airOptions(factor: 1), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    put(emitter: car, at: Axis.of(x: 0, y: 0, z: -3), why: why);
+    goes(emitter: car, v: Axis.of(x: 30, y: 0, z: 0), why: why);
+    Voice v = playedFrom(r: m.playAt(sound: s, emitter: car), why: why);
+    m.update();
+    float64 middle = ratioDue(p: Axis.of(x: 30 * 64 / RATE, y: 0, z: -3), v: Axis.of(x: 30, y: 0, z: 0), e: nowhere(), w: nowhere());
+    float64 off = centsOf(ratio: headOf(mixer: m, voice: v, why: why) / 128) - centsOf(ratio: middle);
+    if (why.isEmpty() && abs(x: off) > 0.001) { return "a voice begun as it passes was ${off} cents off the shift of its first quantum's middle"; }
+    float64 due = 0;
+    isize f = 0;
+    while (f < 512) {
+        due = due + ratioDue(p: Axis.of(x: 30 * (cast<float64>(f) + 0.5) / RATE, y: 0, z: -3), v: Axis.of(x: 30, y: 0, z: 0), e: nowhere(), w: nowhere());
+        f = f + 1;
+    }
+    unmixed(mixer: m, n: 3);
+    off = headOf(mixer: m, voice: v, why: why) - due;
+    if (why.isEmpty() && abs(x: off) > 0.05) { return "with no update for three quanta, a voice begun as it passes was ${off} frames off"; }
+    put(emitter: car, at: Axis.of(x: 100, y: 0, z: 0), why: why);
+    updated(mixer: m, n: 20);
+    unmixed(mixer: m, n: 90);
+    goes(emitter: car, v: Axis.of(x: -30, y: 0, z: 0), why: why);
+    updated(mixer: m, n: 20);
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 1, cents: centsOf(ratio: SOUND / (SOUND - 30)), what: "turned after a stall"); }
+    put(emitter: car, at: Axis.of(x: 100, y: 0, z: 0), why: why);
+    isize u = 0;
+    while (u < 60) {
+        if (u < 40) { goes(emitter: car, v: Axis.of(x: u % 2 == 0 ? -1000 : -1100, y: 0, z: 0), why: why); }
+        m.update();
+        int64 ended = match (workedIn(context: m.context(), what: 0)) { case Some(value: n): n; case None: -1; };
+        if (u >= 20 && ended != 0) { return "at one shift, update ${u}'s quantum ended ${ended} parameters"; }
+        u = u + 1;
+    }
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 4, cents: 3600, what: "past the speed of sound"); }
+    goes(emitter: car, v: Axis.of(x: 1000, y: 0, z: 0), why: why);
+    if (!filledTo(filler: filler, context: m.context(), room: 0)) { return "the backlog did not fill"; }
+    // the backlog's calls reach the ring over two updates and more, then the glide takes four; waiting for its aim to be spent takes eleven
+    updated(mixer: m, n: 8);
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 1, cents: centsOf(ratio: SOUND / (SOUND + 1000)), what: "turned with no room"); }
+    return why;
+}
+
+// A voice too quiet to be real, going to the listener, then away, then its factor set to 0: its clock runs at the shift of each.
+unsafe fn string whileVirtual() {
+    string why = "";
+    Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: 32768, units: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Result<RenderRequest, AudioError> started = m.context().startRendering();
+    RenderRequest q = match (give started) { case Ok(value: x): give x; case Err(error: e): { return "the render was refused"; } };
+    SoundOptions o = airOptions(factor: 1);
+    o.gain = 0.0001;
+    Optional<Sound> rs = rampSound(mixer: m, options: o, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = emitterIn(mixer: m, why: why);
+    Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    put(emitter: car, at: Axis.of(x: 100, y: 0, z: 0), why: why);
+    goes(emitter: car, v: Axis.of(x: -30, y: 0, z: 0), why: why);
+    Voice v = playedFrom(r: m.playAt(sound: s, emitter: car), why: why);
+    updated(mixer: m, n: 4);
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: v, want: true, what: "the quiet voice"); }
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 16, cents: 158.31010510344353, what: "virtual and coming"); }
+    goes(emitter: car, v: Axis.of(x: 30, y: 0, z: 0), why: why);
+    m.update();
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 16, cents: -145.03878161497573, what: "virtual and going"); }
+    noted(why: why, r: s.setDopplerFactor(dopplerFactor: 0), what: "a factor of 0 set");
+    m.update();
+    if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 16, cents: 0, what: "virtual, by a factor set to 0"); }
+    return why;
+}
+
+// ---- what is refused ------------------------------------------------------------------------------------------------------------------
+
+unsafe fn string eachRefused() {
+    string why = "";
+    SoundOptions given = SoundOptions.make();
+    if (given.dopplerFactor != 0) { return "SoundOptions' factor was ${given.dopplerFactor}, not 0"; }
+    Optional<Mixer<OfflineAudioContext>> rm = airMixer(frames: 1024, units: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    SoundOptions o = airOptions(factor: 1.25);
+    Optional<Sound> rs = rampSound(mixer: m, options: o, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    if (s.dopplerFactor() != 1.25) { return "a sound's factor was another than its options'"; }
+    Sound other = copy s;
+    why = takes(r: other.setDopplerFactor(dopplerFactor: 7.7), what: "setDopplerFactor(7.7)");
+    if (!why.isEmpty()) { return why; }
+    float64 none = 0;
+    InlineArray<float64>#(4) bad = [-0.001, 1.0 / none, none / none, -1.0 / none];
+    isize k = 0;
+    while (k < 4) {
+        why = refuses(r: s.setDopplerFactor(dopplerFactor: bad[k]), want: "Range", what: "factor ${k}");
+        if (!why.isEmpty()) { return why; }
+        SoundOptions b = airOptions(factor: bad[k]);
+        b.placed = k < 2;
+        string said = "";
+        Optional<Sound> made = rampSound(mixer: m, options: b, why: said);
+        if (made.isSome() || said != "the sound was Range") { return "a sound of factor ${k} was not Range: ${said}"; }
+        k = k + 1;
+    }
+    if (s.dopplerFactor() != 7.7) { return "a sound's factor was not as last set on its copy"; }
+    return "";
+}
+
+unsafe fn void dopplerTests(ref Tally t) {
+    t.verdict(name: "doppler: a voice's pitch is shifted as OpenAL's rule has it, by its velocity and the listener's, its factor and the mixer's units, held from an eighth to eight", why: eachShift());
+    t.verdict(name: "doppler: a voice at a position is shifted by the listener's velocity alone, and by none once it stands", why: atAPosition());
+    t.verdict(name: "doppler: with a factor of 0, no velocity set, still, beside the listener or not placed, a voice is to the bit the one without", why: noneDue());
+    t.verdict(name: "doppler: a source passing is heard at the shift due at each frame, and smoothly, at any frame rate", why: passes());
+    t.verdict(name: "doppler: a source passing is heard as smoothly on a device that asks for its frames in bursts, whatever their size", why: passesLive());
+    t.verdict(name: "doppler: its shift is over its drawn pitch and its curves' from its first frame, and its factor may be set as it plays", why: overItsPitch());
+    t.verdict(name: "doppler: it begins at the shift of its first quantum's middle and goes on from there, is soon at one set after a stall, sends nothing while its shift is one, and is aimed afresh where the backlog had no room", why: sentAnew());
+    t.verdict(name: "doppler: a virtual voice's clock runs at its shifted pitch", why: whileVirtual());
+    t.verdict(name: "doppler: a sound's factor is its options', 0 by default, and one below 0 or not finite is Range, changing nothing", why: eachRefused());
+}

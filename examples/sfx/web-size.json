@@ -747,6 +747,18 @@
           },
           "code": 267755,
           "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node and one product in its pan's width, held twice on the page route; and the mixer's, a sound's and its record's sideSpread, read from JSON by its name."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 192062,
+            "sfx.js": 14033,
+            "sfx-worklet.js": 65406
+          },
+          "code": 271501,
+          "why": "A placed sound's pitch bends as it passes (AUD-30's step 7f, decision 137): how fast it and the listener close, worked at each update for where they are and will be over the next two, the two ramps that aim its node's pitch there, the factor in a sound and its record, and where a change sent now lands. The scene sets no factor: a mixer's update holds the code for the sound that does"
         }
       ]
     },
@@ -1434,6 +1446,17 @@
           },
           "code": 203091,
           "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node and one product in its pan's width, held twice on the page route; and the mixer's, a sound's and its record's sideSpread, read from JSON by its name."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 192950,
+            "sfx.js": 14051
+          },
+          "code": 207001,
+          "why": "As the page build's (AUD-30's step 7f, decision 137): the bend, its aim, the factor in a sound and its record, and where a change lands"
         }
       ]
     }

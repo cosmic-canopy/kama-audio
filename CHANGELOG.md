@@ -7,6 +7,16 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A placed sound's pitch bends as it and the listener move, the Doppler effect (decision 137, 2026-12-31). Off until asked for.
+  - **`dopplerFactor`** on `SoundOptions` and `SoundRecord`, with `Sound.setDopplerFactor`: 0 by default, and 1 as much as in
+    air, by the velocities `Emitter.setVelocity` and `Mixer.setListenerVelocity` set. A program that sets none hears none.
+  - It moves along the bend at any frame rate, and on a device that plays in bursts, without a step a frame.
+  - **`landing()`** on `BaseAudioContext` says where a change sent from now lands and how far past its even place, for a program
+    that moves a parameter of its own each frame.
+  - **Changed: an `AudioDevice` has one method more,** `nanosNow()`, the moment on its timestamps' clock. A program's own device
+    answers `std::time`'s `monotonicNow()`. A `ManualDevice` is told it by `clockTo(nanos:)`.
+  - **Changed: a `PagePort` takes one function more,** `newest`, a count read from the newest post waiting, which stays waiting.
+
 - A placed sound at a side is never in one ear alone, and one near is as plainly on its side (decision 136, 2026-12-30). Over
   headphones a far ear left silent was felt as a pressure in it, and a sound 1 m off was hard to tell the side of.
   - **`sideSpread`** on `VoiceOptions`, `SoundOptions` and `SoundRecord`, with setters: how far a sound narrows toward the

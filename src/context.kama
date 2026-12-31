@@ -21,7 +21,7 @@ import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::Com
          audio::graph::stateFrom, audio::graph::OfflineRender, audio::graph::offlineFrom, audio::graph::shapeSupported, audio::graph::MOST_CHANNELS, AudioMemory, RenderRequest,
          AudioDestinationNode, AudioListener, AudioBuffer, std::memory::Shared };
 
-export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError, AudioEngineStats };
+export { BaseAudioContext, OfflineAudioContext, OfflineAudioContextOptions, AudioError, AudioEngineStats, Landing };
 
 // Why a context or a node was not made.
 type enum AudioError implements Error {
@@ -58,6 +58,20 @@ type enum AudioError implements Error {
     }
 }
 
+// Where a change sent from now lands (decision 137): at `frame`, the frames the context has rendered by now, `late`
+// seconds past its even place, below 0 for sooner, since a device asks for its frames in bursts and a change waits for
+// the next. A program moving a parameter at each of its frames aims it where it will be `late` seconds on, and what it
+// moves is then heard as even as the frames are.
+type value Landing {
+    public int64 frame = 0;
+    public float64 late = 0;
+
+    public ctor make(int64 frame, float64 late) {
+        this.frame = frame;
+        this.late = late;
+    }
+}
+
 type contract BaseAudioContext for resource {
     // The sample rate, in Hz, at which the context renders.
     const fn float32 sampleRate();
@@ -70,6 +84,9 @@ type contract BaseAudioContext for resource {
 
     // Web Audio's `currentTime`, in seconds: the frames the context has rendered, as its last update read them.
     const fn float64 currentTime();
+
+    // Where a change sent now lands, not Web Audio's (decision 137): read at each update, before it is sent.
+    fn Landing landing();
 
     // The context's work for a frame of the program's (decision 10): flushes the program's commands, reads the way back,
     // and, offline, renders. The upper tier's mixer drives either context through it (decision 104).
@@ -224,6 +241,9 @@ type resource OfflineAudioContext implements BaseAudioContext {
         if (!this.render.startRendering()) { return Result::Err(error: AudioError::InvalidState); }
         return Result::Ok(value: RenderRequest.of(render: copy this.render));
     }
+
+    // The next frame it renders, never late: it renders when it is asked to, in its updates alone (decision 137).
+    public fn Landing landing() { return Landing.make(frame: this.state.renderedNow(), late: 0); }
 
     // The program's call once a frame (decisions 10 and 37): the calls made since the last one flushed to the audio side,
     // then, once the render has started, at least `options.framesPerUpdate` frames rendered in whole quanta, or the rest,

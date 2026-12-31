@@ -48,6 +48,7 @@ addToLibrary({
   kama_audio_webjs_page_begin: (context, module, channels, event, block) => {},
   kama_audio_webjs_page_post: (context, head, bytes, segments, count) => {},
   kama_audio_webjs_page_receive: (context, into, capacity) => 0,
+  kama_audio_webjs_page_newest: (context, at) => -1,
   kama_audio_webjs_page_count: (which) => 0,
 #else
   // The page route (decision 71): 2 on a page that has AudioWorklet, 0 on one that has not.
@@ -170,6 +171,16 @@ addToLibrary({
     HEAPU8.set(new Uint8Array(d['p'], 0, n), into);
     page.back.push(d['p']);
     return n;
+  },
+
+  // The count at byte `at` of the newest post not yet read, or -1 when none waits (decision 137): a look, so the post
+  // waits on for the next read, and no buffer goes back.
+  kama_audio_webjs_page_newest__deps: ['$kamaAudioTable'],
+  kama_audio_webjs_page_newest: (context, at) => {
+    var c = kamaAudioTable()[context];
+    var page = c && c['kamaAudioPage'];
+    if (!page || !page.posts.length) return -1;
+    return Number(new DataView(page.posts[page.posts.length - 1]['p'])['getBigInt64'](at, true));
   },
 
   // The processor, appended to the program's worklet instance at its load (decision 74), which ends

@@ -24,7 +24,7 @@ import { Tally, named, takes, framed, unframed, placed, unplaced, countedIn, rou
          audio::BiquadFilterNode, audio::BiquadFilterOptions, audio::DynamicsCompressorNode,
          audio::DynamicsCompressorOptions, audio::MeterNode, audio::MeterOptions };
 
-export { byMessageTests };
+export { byMessageTests, playedIn };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 

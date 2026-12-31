@@ -15,7 +15,7 @@ comptime int64 PER_UPDATE = 512;   // the frames an update renders: drawn at eac
 comptime int64 SLOW = 9;           // the updates from one draw of a slow page's to the next, 96 ms: a machine loaded, or with no GPU
 comptime int64 STALL = 94;         // and across one that stalls, 1.003 s
 comptime int64 BETWEEN = 2;        // the times it is drawn from one stall to the next
-comptime int64 LENGTH = 7200000;   // 150 s, longer than the script at either pace
+comptime int64 LENGTH = 9600000;   // 200 s, longer than the script at either pace
 
 fn uint8 failedAs(const ref string run, const ref string why) {
     println(s: "FAIL bench, ${run}: ${why}");
@@ -58,7 +58,7 @@ unsafe fn uint8 paced(const ref string run, int64 draw, int64 stall) {
             case Some(value: a): { why = bench.apply(act: a); if (!why.isEmpty()) { return failedAs(run: run, why: why); } }
             case None: {}
         };
-        why = bench.update();
+        why = bench.update(at: bench.context().currentTime());
         if (!why.isEmpty()) { return failedAs(run: run, why: why); }
         drawn = drawn + 1;
         int64 each = drawn % BETWEEN == 0 ? stall : draw;

@@ -338,6 +338,12 @@ it. Its members:
 - `destination()`, Web Audio's `destination` (§ The destination and the render's order);
 - `listener()`, Web Audio's `listener` (§ Space: the panner and the listener);
 - `currentTime()`, Web Audio's `currentTime`, as the context's last update read it;
+- `landing()`, where a change sent from now lands, not Web Audio's (decision 137): a **`Landing`**, its `frame` the frames
+  rendered by now, which the last update need not have read, and `late`, the seconds past its even place that is, below 0
+  for sooner. A device asks for its frames in bursts, and a change waits for the next, so changes sent at even moments
+  land unevenly; a program that moves a parameter at each of its frames aims it where it will be `late` seconds on, and what
+  it moves is heard as even as the frames are. Read once an update, before what is sent, and it leaves `currentTime()` as
+  it was. An offline context's is its next frame, never late (§ `audio::AudioContext`, for a real-time one's);
 - `update()`, the context's work for a frame of the program's (decision 10), by which the upper tier's mixer drives
   either context (decision 104);
 - `stateFor(key:)`, the state a node holds. Its key's type is in `audio::graph`, which no program can import, so only
@@ -470,8 +476,8 @@ made:
   | `parameterCapacity` | 800 | 122 | 122 | 97,600 | 97,600 | 3.4 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 8,156 | 7,272 | 0.3 % |
-  | **the context** | | | | **2,872,092** | **2,801,576** | |
+  | the rest | | | | 8,164 | 7,280 | 0.3 % |
+  | **the context** | | | | **2,872,100** | **2,801,584** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
     float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.5 % of the context, then its
@@ -3385,7 +3391,7 @@ public API alone (decision 2), so a program could build it itself.
   at once, 64 by default, from 0 (§ Buses); `emitterCapacity`, the emitters held at once, 1,024 by default, from 0 (§
   Emitters and the listener); `memory`, the `AudioMemory` its own state and every sound's, bus's, emitter's and
   snapshot's is drawn from (decision 36), the global heap by default; `unitsPerMetre`, how many of the program's units a metre
-  is, by which the air absorbs, FMOD's distance factor, 1 by default (decision 135); `seed`, an `Optional<uint64>` its plays' random
+  is, by which the air absorbs and a pitch bends, FMOD's distance factor, 1 by default (decisions 135 and 137); `seed`, an `Optional<uint64>` its plays' random
   picks draw from, none by default (§ The picks); and `master`, its master's `BusOptions`, a bus's defaults by default:
   its level from its first frame, its smoothing time and its meter (§ Buses; decision 132).
 - **Its state is drawn from its memory at its make,** eleven blocks: the bus each voice node is wired into, one a
@@ -3462,17 +3468,18 @@ public API alone (decision 2), so a program could build it itself.
   - `airAbsorption`, how much of what the air takes of its highs it loses over its distance, a `float64`, 0 by default for none
     and 1 for as much (§ A voice in one node, What muffles it; decision 135). Its distance is in metres by the mixer's
     `unitsPerMetre`;
+  - `dopplerFactor`, how much its pitch bends as it and the listener move, a `float64`, 0 by default for none and 1 for as
+    much as in air (§ Emitters and the listener, How a pitch bends; decision 137);
   - `loop`, `loopStart` and `loopEnd`, `AudioBufferSourceNode`'s names and defaults (decision 126): whether each play
     loops, false by default, and the seconds into its buffer its loop goes back to and ends at, each a `float64` from 0
     by default, a `loopEnd` of 0 the buffer's end. Each play's voice node is set to them where they differ from what it
     last played with, kept on the program's side until the start sends them, so a looping play sounds the region again
     and again, the voice playing, until it is stopped or stolen, and the next voice on its node keeps nothing of it.
-- **Its eleven placing settings may be set as it plays** (AUD-30's second part, steps 7b, 7d and 7e), as its curves are:
+- **Its twelve placing settings may be set as it plays** (AUD-30's second part, steps 7b, 7d, 7e and 7f), as its curves are:
   `setDistanceModel(distanceModel:)`, `setRefDistance(refDistance:)`, `setMaxDistance(maxDistance:)`,
   `setRolloffFactor(rolloffFactor:)`, `setConeInnerAngle(coneInnerAngle:)`, `setConeOuterAngle(coneOuterAngle:)`,
-  `setConeOuterGain(coneOuterGain:)`, `setNearSpread(nearSpread:)`, `setHeightSpread(heightSpread:)`, `setSideSpread(sideSpread:)` and
-  `setAirAbsorption(airAbsorption:)`, each refused as
-  its make refuses it, `Range`, changing nothing. Unity's `AudioSource`, FMOD Studio's event instances and Unreal's audio
+  `setConeOuterGain(coneOuterGain:)`, `setNearSpread(nearSpread:)`, `setHeightSpread(heightSpread:)`, `setSideSpread(sideSpread:)`,
+  `setAirAbsorption(airAbsorption:)` and `setDopplerFactor(dopplerFactor:)`, each refused as its make refuses it, `Range`, changing nothing. Unity's `AudioSource`, FMOD Studio's event instances and Unreal's audio
   components take theirs as they play.
   - Every copy shares what was set, each getter answers it at once, and a play after takes it.
   - Each voice of it playing at a place is set to it by its mixer's next update, one command for each setting that
@@ -3491,7 +3498,7 @@ public API alone (decision 2), so a program could build it itself.
     10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
     `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, a cone's angle outside 0 to 360 or its
     outer gain outside 0 to 1, a `nearSpread` below 0 or
-    not finite, a `heightSpread` or a `sideSpread` outside 0 to 1, and an `airAbsorption` below 0 or not finite, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
+    not finite, a `heightSpread` or a `sideSpread` outside 0 to 1, an `airAbsorption` or a `dopplerFactor` below 0 or not finite, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
@@ -3561,7 +3568,7 @@ public API alone (decision 2), so a program could build it itself.
   gives an `isize` no wire form.
 - **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
   `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`,
-  `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain`, `nearSpread`, `heightSpread`, `sideSpread`, `airAbsorption`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
+  `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain`, `nearSpread`, `heightSpread`, `sideSpread`, `airAbsorption`, `dopplerFactor`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
   `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label`, `to` and
   `bend`. A record read from `{}` holds the defaults and writes them all.
 - **A bus's definition is a record too, `BusRecord`:** `BusOptions`' `gain` and `smoothingTime`, under their names and
@@ -4285,7 +4292,7 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
 - **`setVelocity(x:, y:, z:)`** sets how fast the emitter goes and which way, in the program's units a second, 0 until
   set and held until set again, so one that stops is set to 0; `velocityX()`, `velocityY()` and `velocityZ()` read it.
   It moves nothing, its place being what `setPosition` says, and is read by a curve by its voices' speed (§ Game
-  parameters) alone. A program with physics sets both each frame.
+  parameters) and by how their pitch bends (below). A program with physics sets both each frame.
 - **`playAt(sound:, emitter:)`** plays a placed sound where the emitter is: its voice node set there, with the
   sound's distance settings, by the update that starts it, where the emitter was last set then, and following the
   emitter as it moves. **`playAtPosition(sound:, x:, y:, z:)`** plays it at a fixed place, its voice node never moved.
@@ -4311,6 +4318,34 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   context's listener before plays on. The context's `AudioListener` stays the lower tier's, for a program's own panners:
   a program with a mixer moves the listener through the mixer, as FMOD Core's page tells a Studio program, and one
   moved through the context's own parameters moves what is heard but not the mixer's record.
+- **How a pitch bends** (decision 137), the Doppler effect, for a placed voice whose sound's `dopplerFactor` is above 0:
+  - **By how much:** times (1 − k·vl) / (1 − k·vs), OpenAL's rule, `vs` and `vl` the parts of the voice's velocity and of the
+    listener's along the line from it to the listener, and `k` its factor over 343.3 metres a second, Web Audio's and OpenAL's
+    speed of sound, in the mixer's `unitsPerMetre`. A car at 30 m/s is 1.58 semitones up as it comes and 1.45 down as it goes.
+    Held to three octaves either way, Godot's, so one at the speed of sound or past it divides by nothing.
+  - **By velocities the program sets,** never by how far a place moved: a program that sets none hears none, and a voice set
+    down elsewhere does not shriek. A voice at a position has none of its own. At the listener's own place there is no line,
+    and no bend; nor where the two go alike along it, to the bit.
+  - **Over its pitch and its curves',** as its `detune`, which `playbackRate` and `detune` read once a quantum, as Web Audio's
+    do. A voice starts at its bent pitch from its first frame, and a virtual voice's clock runs at it.
+  - **Aimed ahead.** Each `update()` sends the pitch toward where the two will be at the next, then at the one after, each
+    going on as it goes, by two ramps that meet: so it moves along the bend, not in a step a frame, and one late frame does
+    not stop it. How far off the next is, is how far the last two were apart, from 10 ms to 50. Nothing is sent while nothing
+    is set anew, but once more when what was aimed at is reached: a voice left where it was comes to rest at the bend of where
+    it is.
+  - **Aimed by when it lands,** as `landing()` says, so a device's bursts are not heard in it.
+  - **How smooth that is,** as the phase of a 1 kHz tone off the bend's own sum, in decibels of a radian, once what is slower
+    than two updates is taken from it; and the most the playhead was off it, in frames:
+
+    | 30 m/s passing 3 m off | aimed | a glide of 10 ms to where it is |
+    |---|---|---|
+    | offline, 60 updates a second | −53.9, 1.3 frames | −28.9, 112 |
+    | the same, uneven by up to a sixth | −50.8, 1.7 | −28.7, 114 |
+    | the same, 30 a second, uneven by a quarter | −31.6, 5.3 | −12.0, 189 |
+    | a device in bursts of 512, 60 a second | −49.7, 4.0 | |
+    | the same, bursts of 1,024, uneven by a fifth | −50.3, 5.0 | |
+
+    Aimed with no word of when it lands, the last two are −33.0 and −28.2.
 - **A placed voice is weighed where it is, by which way it faces and by the level through what stands before it** when a mixer
   steals (§ Limits and stealing): its distance's gain, its cone's and its occlusion's count, not its cutoff,
   in how loud it is heard, and `StealRule::Farthest` takes a sound's farthest, each from where its emitter or its place
@@ -4844,6 +4879,32 @@ the thirteenth, written for two mutations the others missed, is proved by them (
 - and a car's engine that passes a listener who turns after it, its level by its distance and its direction and its
   pitch by its elevation, held to the voice by hand and to the golden `builtin-params`.
 
+`tests/src/doppler_tests.kama`, the `doppler` cases, nine of them (AUD-30's second part, step 7f). Six were seen red against a
+stub whose factor bent nothing, the bursts' red with no word of when a change lands, and what is refused, with the case
+written for the mutations, is proved by mutation (§ Proved by mutation, How a pitch bends). How far a pitch is bent is read from the playhead, of a buffer whose frame k holds k + 1, heard at one gain:
+- seventeen voices held still at a place, each with a velocity, the listener too, are bent by the cents worked apart from the
+  package, within a ten-thousandth of one: toward and away; across, by none; the listener toward; both askew, by half; in
+  centimetres; by four; from below; near the speed of sound, past the bounds; past it, each way, the two alike, by none, and
+  the listener the faster; at one place, by none; by a factor past any number's room; and one that would be past the listener
+  before its aim is spent, at rest at the bend of where it is;
+- a voice at a position is bent by the listener's velocity alone, and by none once the listener stops;
+- with a factor of 0, no velocity set, still, beside a listener going as it goes, at the listener's own place or not placed,
+  a voice is to the bit the one that asks for none; and one passing is not;
+- a source passing at 30 m/s 3 m off and at 7 m/s 1 m off, at 120, 60 and 30 updates a second, even and uneven, and the
+  listener passing one that stands, is as near the bend's own sum and as smooth as § Emitters and the listener's figures have
+  it; with its pitch held up seven semitones by a curve, −50.3 dB; and moved at every other update alone, −40.3;
+- the same on a manual device that asks for 128, 480, 512 and 1,024 frames at once, updated by a clock of its own, at 144, 60
+  and 30 updates a second, and by the page route;
+- a voice begun as it passes is at the bend of its first quantum's middle, within a thousandth of a cent, and goes on down it
+  for three quanta more with no update; turned after a stall of a quarter of a second, it is at its new bend 50 ms on; its
+  velocity set at every update and its bend the same, nothing is sent; and turned with no room in the backlog, it is aimed at
+  the next update;
+- a voice drawn anywhere in 300 cents, its pitch raised by a curve of its distance, is bent over both from its first
+  quantum, and as its factor is set to 0.5, to 0 and to 0.5 as it plays;
+- a virtual voice's clock runs at the bend, coming, going, and with its factor set to 0;
+- the factor is its options', 0 by default, and shared by its copies; one below 0 or not finite is `Range`, placed or not,
+  changing nothing.
+
 `tests/src/speed_params_tests.kama`, the `speed-params` cases, five of them, a scene and a golden: a voice's speeds,
 each red against a stub that took a velocity and its two types and kept and worked nothing out:
 - the two speeds of a voice at an emitter, one at a position and one played nowhere, each as last set with no update
@@ -5218,6 +5279,8 @@ hand. Built before the context, which is its first user, so the context's own lo
   - `nanos`: when it is heard, in nanoseconds on kama's monotonic clock (`std::time`'s `monotonicNow`);
   - `latency`: its output latency, in nanoseconds from a callback to its first frame heard;
   - `known`: false until it has heard a frame.
+- **`nanosNow()`** answers the moment now in nanoseconds on the clock its timestamps and events are told on (decision 137),
+  kama's monotonic clock for a real one: what a context lays the frames rendered against, to say how late a change lands.
 - **`underruns()`** answers a **`DeviceUnderruns`** (decisions 15 and 59): the `events` it ran dry, the `frames` it
   missed, and the `total` it played, the missed among them, at its own rate. `known` is false where it cannot count
   them, as a page in Firefox cannot.
@@ -5277,6 +5340,8 @@ hand. Built before the context, which is its first user, so the context's own lo
 - **It is told what a real device learns** (decision 59):
   - **`hears(frame:, at:, latency:)`** sets what `timestamp()` answers until it is told again: that frame of its
     callbacks' stream is heard at `at` nanoseconds, with that latency;
+  - **`clockTo(nanos:)`** sets what `nanosNow()` answers until it is told again (decision 137); untold, it answers the time
+    the frames its callbacks were asked for take, so a context on it is never late;
   - **`misses(frames:)`** adds a miss of that many frames, an event, answering whether it was taken. It is refused for
     no frame, and on a device made not to count, whose `underruns()` is then unknown.
 
@@ -5426,7 +5491,7 @@ hand. Built before the context, which is its first user, so the context's own lo
     collide;
   - on Apple, `MA_NO_RUNTIME_LINKING`, with CoreAudio, AudioUnit, AudioToolbox and CoreFoundation as macOS `ldflags`;
   - on Linux, `pthread`, `m` and `dl` linked.
-- **Tested** (`tests/src/miniaudio_tests.kama`, the `miniaudio` cases, 10 of them on the native legs, each seen red
+- **Tested** (`tests/src/miniaudio_tests.kama`, the `miniaudio` cases, 11 of them on the native legs, each seen red
   against a stub first but the running device's drop, which the mutation pass holds, and decision 65's, seen red against
   the rule before it, and eight `device-error` cases, each seen red against the seam's empty entries but the two that
   want no event and the one taking events as another thread tells them, which the mutation pass holds):
@@ -5940,6 +6005,13 @@ front of it, the converter when the rates differ, and the snapshot the program r
   - its latency's `minimumLatency`, `averageLatency` and `maximumLatency` across the updates since **`resetLatency()`**
     that knew it, 0 before one.
 - **`currentTime()`** is the snapshot's playhead, whole quanta, over the sample rate, read only at an update;
+- **`landing()`** (§ `audio::BaseAudioContext`, decision 137) reads the frames rendered at the call, and its device's `nanosNow()`. The
+  frames are the audio side's own count in place, and by message the newest post's, looked at where it waits; so nothing is
+  received or taken, and every read of the snapshot stays the last update's. How many frames a clock running from the first reading at the context's rate would have
+  rendered is taken from how many were, and averaged over the last 0.3 s, each reading weighed by the time since the one
+  before; `late` is how far this one is past that average (`audio::graph::EvenClock`). So a device a little fast or slow is
+  followed, and an underrun is let go of in a third of a second. A reading more than 0.25 s from the average, a device or
+  a program that stopped, starts it again, on time.
   `sampleRate()` the rate asked or the device's; `numberOfChannels()`; `destination()`; and `stateFor`, as a
   `BaseAudioContext`.
 - **Its drop closes the device first,** so no callback runs while what the feed names goes, then gives every block back.
@@ -5959,6 +6031,14 @@ front of it, the converter when the rates differ, and the snapshot the program r
   in pieces of at most the device's period, so a callback of any length is served. A converter with no room for a
   quantum pulls silence rather than spin.
 - **So a callback never waits for a quantum:** it renders the one it needs.
+
+**A change's landing** (decision 137; `tests/src/bursts_tests.kama`, the `bursts` cases, 7 of them): each of 600 changes sent
+60, 144 and 30 times a second to a device that plays 512 or 1,024 frames at once is said to be as late as it lands past the
+mean, within 30 frames, 60 for bursts of 1,024, and 75 at 30 a second, where the landings climb a step at a time and the
+average follows them some way; and so on a device a thousandth fast. The average is halfway between its first two readings,
+begins again after a stop of a second, follows one of a fifth, and moves by nothing at a moment read twice. A landing is at
+the frames rendered since the update, by either route, however often it is asked, and leaves `currentTime()` and a source's
+`playbackPosition()` the last update's, the next update reading both; and an offline one is at the next frame, never late.
 
 ### The output timestamp and the playback statistics
 
@@ -6129,13 +6209,15 @@ page route on the web). Both run the far side through one host, `audio::graph::F
 
 ### `audio::PagePort`
 
-- **The page's half of the port a device carries,** a user pointer and two functions, as `AudioMemory` and a device's
-  callback are: `PagePort.make(user:, post:, receive:)`, of types `PagePostFn` and `PageReceiveFn`.
+- **The page's half of the port a device carries,** a user pointer and three functions, as `AudioMemory` and a device's
+  callback are: `PagePort.make(user:, post:, receive:, newest:)`, of types `PagePostFn`, `PageReceiveFn` and `PageNewestFn`.
 - **`post(head:, bytes:, segments:, count:)`** sends one message: `bytes` bytes at `head`, then each **`PageSegment`**'s
   `floats` floats at its `samples`, in order, appended. So a page's JS copies each install's samples once, straight into
   the message it transfers (decision 73).
 - **`receive(into:, capacity:)`** copies the next post that came back into `into`, at most `capacity` bytes, and answers
   its bytes, or 0 when none has come.
+- **`newest(at:)`** answers the count, an int64, at byte `at` of the newest post waiting to be received, or -1 when none waits,
+  and takes nothing (decision 137).
 - **`AudioDevice.pagePort()`** answers it, or none. `MiniaudioDevice` answers none, and `WebAudioDevice` one only when
   opened on the page route (§ The page route on the web).
 
@@ -6419,9 +6501,9 @@ target, `AUDIO_WORKLET_INSTANCE`, which the program adopts by name:
 
 ### Tested
 
-`tests/src/webpage_tests.kama`, the `web page` cases, 17 of them, in the gate's browser leg (decision 75):
+`tests/src/webpage_tests.kama`, the `web page` cases, 18 of them, in the gate's browser leg (decision 75):
 `kama run tests/kama.json --target WEB_PAGE --headless -- web-page <kind>`, in each browser `tools/browsers.mjs` names,
-debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 17
+debug and release, its instance built first for the mode and packed from `tests/instance/`, the run held to the 18
 names the file has. The tests' own JS (`tests/js/page.js`) makes the Blob URLs and reads the far side's output through
 an `AnalyserNode` on its node, its window the largest, 32,768 frames (0.68 s), read for its newest frame or scanned for
 values any frame of it holds. It also reads the browser's own clock for the newest node: its context's state, its
@@ -6440,7 +6522,9 @@ proved by mutation (§ Proved by mutation). Each case shows:
 - an instance whose factory throws leaves the device `Closed`, counted lost as its instance not made;
 - an `AudioContext` over it renders on the far side, its `currentTime` moving and its output timestamp mapped, its far
   side not counted lost: it runs right after the throwing case, so a count not cleared at a device's start shows;
-- a buffer crosses in its flush and its source plays to its end;
+- a buffer crosses in its flush and its source plays to its end; and before each update of it, `landing()` read twice is one
+  frame, never before the current time, which it leaves as it was, and never past the update's own, some of them read from a
+  post that waits (decision 137);
 - a buffer of 4 MiB, four times the copy budget, lands whole and plays its last chunk's samples, each chunk's value its
   own and about -108 dBFS, and a source in the flush behind it plays to its end. The ear is put on the far side's node
   before anything plays, and the case reads half a second apart, as a slow page does, so it hears the last chunk's
@@ -6979,11 +7063,15 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   head to where each is heard; a switch that turns the
   narrowing off and on, for hearing the two against each other; `nearSpread`, drawn as a ring,
   `heightSpread`, `sideSpread`, `refDistance`, `rolloffFactor`, `maxDistance`, a ring too, the cone's three, drawn at each source, and
-  `airAbsorption`, set on every source's sound at once; the level and the cutoff a wall leaves, for every source behind one;
-  and the volume. Each later part of step 7 adds its own. Its `maxDistance` is 10 m at first, where a sound's is 10,000: past
+  `airAbsorption`, set on every source's sound at once; `dopplerFactor`, set so too, a button that has a source fly past, how fast
+  it goes and how far aside, and how far each one's pitch is bent as it goes; the level and the cutoff a wall leaves, for every
+  source behind one; and the volume. Each later part of step 7 adds its own. Its `maxDistance` is 10 m at first, where a sound's is 10,000: past
   the nearest map's edge, so it holds nothing there until a hand brings it in, and a source dragged 100 m off on a wider map is
   as loud as one 10 m off, so what the air takes of it is heard. Its `airAbsorption` is 1, and its `coneOuterGain` 0.25, which
-  is heard once a hand gives the sounds a cone.
+  is heard once a hand gives the sounds a cone. Its `dopplerFactor` is 0, a sound's own.
+- **A source flies past** along x for 5 s, at the speed and as far aside as is set, nearest halfway, then is back where it was:
+  the bench moves it at each update, by a clock of even seconds, and sets its velocity. One dragged goes by how fast the hand
+  moves it, over 0.1 s and at most 100 m/s. A source's pitch is read from its voice's position over 0.1 s, not worked out.
 - **Its sources** (`src/bench.kama`) are placed sounds, each with its own emitter, and its own bus with a meter: footsteps
   0.2 m to the right of the listener and 1.6 below, one every 0.5 s; a hum, a loop, 2 m to the left; shots, one a second,
   ahead on the right; and the hum again 3 m overhead, lowered six semitones by a pitch curve. Each is off until its
@@ -6994,11 +7082,11 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
     works out nothing itself. A source played again and again is silent between its plays, so its loudest over its period is
     held. The meter holds each ear's loudest sample for the loop's 0.5 s too, which the script below holds the hum's level
     by.
-- **An `Act` is what a hand does,** four numbers: a source moved, raised, turned on or off, turned to face another way, or put
-  behind a wall; a setting set; the
+- **An `Act` is what a hand does,** four numbers: a source moved, raised, turned on or off, turned to face another way, put
+  behind a wall, or flown past; a setting set; the
   narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
   takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
-- **It is held by a script of 32 acts** (`src/script.kama`), a source heard after each but one, once 1.2 s are past: the
+- **It is held by a script of 38 acts** (`src/script.kama`), a source heard after each but five, once 1.2 s are past: the
   act's own coming in, what the meter held from before it let go, and the hum's loop once round. What is held does not turn
   on when it is read, for a page reads when it is drawn: how a source leans is the two ears' at one moment, the same at any,
   and how loud the hum is, is its loudest sample, which its meter holds until the loop comes round to it again. A source
@@ -7018,7 +7106,9 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   still; a `coneOuterGain` of 1 whole again; behind a wall 11.43 quieter, by a cutoff of 100 Hz 5.27 more, by a level of 1
   10.46 louder, and with no wall 6.24 more; 190 m off 0.28 quieter, by an `airAbsorption` of 10 2.11 more, and by 0 2.39
   louder. What each filter leaves of the hum is its loop's own loudest sample through a filter worked apart from the
-  package. With the volume at 0 it is silent.
+  package. Then it flies past 3 m ahead at 30 m/s with a `dopplerFactor` of 1, its pitch 158.17 cents up at the most and 144.93
+  down, within half a cent, and 10 m ahead at 7 m/s with one of 2, 62.39 up, within 3, each time back where it was after. With
+  the volume at 0 it is silent.
   - `bench offline` hands them to the bench over an offline context, with no page, on every leg, at a page's quick pace and
     again at a slow one's that stalls;
   - `bench check` makes each as a hand does, by the page's own events on its own controls, so each comes back through the
@@ -10175,6 +10265,41 @@ What they changed:
 - **A sound's and its record's** (10): each default another; and a field not carried in or out, or carried as the height's.
 - **The bench's** (6): the switch leaving it as it was, or it leaving the switch out; its slider unread; its place the height's; its
   first setting; and one source of the four set.
+
+### How a pitch bends (AUD-30's second part, step 7f, decision 137, 2026-12-31)
+
+**82 mutations: 82 caught** (`.scratch/doppler/mutate.py`, by the cases of `doppler_tests.kama`, `bursts_tests.kama` and six
+more groups, natively in debug), and **16 of the bench's: 14 caught** (`.scratch/sides/bench-bend.sh`, by `bench offline`). The
+two it misses are in how the script reads a flight's lowest pitch, the last read or an earlier flight's: a flight's only falls,
+and the second's lowest is not held. 21 of them were missed at first. The cases that catch them now: two that go alike past
+the speed of sound, one at the listener's place, and a factor past any number's room; the factor set from one number above 0 to
+another; the listener passing; a source moved at every other update; one whose pitch a curve holds up; one begun as it passes;
+a stall; an update with no room; and a burst played while the program stood still. Three of the 21 were code that changed nothing
+and is gone: a bound asked twice, a ramp left out where it ended where the last one did, and the clock's first moment.
+
+What they changed:
+- **The rule** (12): the speed of sound and the bound another; the ratio upside down; where either of the two will be, read as
+  where it is; no line at the listener's place, and two that go alike, each worked all the same; and each end of the bound, and
+  of a factor past any number's room, not asked.
+- **When a bend is worked** (8): a sound not placed bent; its factor, its sound's setting of it, or the listener's move unread;
+  one left bent once its factor is 0; one brought to rest never, or too soon; and one read as set again at every update.
+- **Where it is aimed** (13): each of the three moments another's or without its lead, and one at rest with it; the lead without the half
+  quantum, how late a change lands, or with that turned round; and how far the updates are apart not read, not held to 50 ms, nor to 10.
+- **What is sent** (12): nothing for what a curve does to the pitch, or the curve's alone; the same bend twice; the second ramp
+  lost, or not known to be sent; a glide to where it is over the aim; none as it starts, or as it goes; one refused not aimed
+  again; its node's next playback keeping its glide; and the mixer's unit not read.
+- **A sound's and its record's** (8): each default another; a number below 0 or not finite taken; and a field not carried in or out,
+  or another's.
+- **How late a change lands** (13): the average over ten times as long or as short; the most it follows ten times as far, less than
+  half as far, or on one side alone; its first two readings not halved; its weight kept past a stop, never held, or 0 divided by;
+  the last moment not kept; and what is answered taken before the average moves.
+- **Where it lands** (16): the clock's rate another; the frames as the last update read them, or kept as the current time; the
+  posts received, or the snapshot taken, to ask it; by message the header's alone, the waiting post's where none waits, another of
+  its numbers, or the oldest's; in place the count never kept, or a quantum behind; the offline's at its start; a scripted device's rate or its told moment not
+  kept; and the native output's clock standing still.
+- **The bench's** (16): the factor's slider unread, or on one source of the four; the flight's speed or its distance its first; its
+  velocity turned round or none; its place turned round; where it began not kept, or not gone back to; its length; and the pitch
+  read upside down, past its loop's end, or its highest or lowest the last.
 
 ### A sound's placing settings set as it plays (AUD-30's second part, step 7b, decision 134, 2026-12-30)
 

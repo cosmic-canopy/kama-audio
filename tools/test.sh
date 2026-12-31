@@ -1460,17 +1460,17 @@ done
 # handed to the bench with no page, on an offline context, and what is heard after each held, on every leg, at a quick
 # page's pace and again at a slow one's that stalls: a hosted Mac draws the page so seldom that a level read at its
 # refreshes missed what was due by 0.7 dB. Its page is held by the browser leg, at the end.
-benchHeld() {   # <log> <what> <run> <pattern>...: each pattern a line the run must print, and its 31 holds
+benchHeld() {   # <log> <what> <run> <pattern>...: each pattern a line the run must print, and its 33 holds
     local log="$1" what="$2" run="$3" pattern absent="" held
     shift 3
     for pattern in "^bench: $run, 0 failed\$" "$@"; do
         grep -qE "$pattern" "$log" || absent="${absent:+$absent, }'$pattern'"
     done
     held="$(grep -cE "^ok   bench, $run: .*, is heard " "$log" || true)"
-    if [ -z "$absent" ] && [ "$held" = 31 ] && ! grep -q '^FAIL' "$log"; then
-        echo "ok   examples/bench, $what: its script's 31 holds, each heard as due"
+    if [ -z "$absent" ] && [ "$held" = 33 ] && ! grep -q '^FAIL' "$log"; then
+        echo "ok   examples/bench, $what: its script's 33 holds, each heard as due"
     else
-        echo "FAIL examples/bench, $what: ${absent:+it never printed $absent; }it held $held of the script's 31 holds; $(grep '^FAIL' "$log" | cut -c1-300 | head -2 | tr '\n' ' ')"
+        echo "FAIL examples/bench, $what: ${absent:+it never printed $absent; }it held $held of the script's 33 holds; $(grep '^FAIL' "$log" | cut -c1-300 | head -2 | tr '\n' ' ')"
         failed=1
     fi
 }
@@ -2854,7 +2854,7 @@ for route in isolated page; do
                 failed=1
             fi
             benchHeld "$log" "its page, the $route route, in $kind, $mode" check "^bench: check, on the $route route\$" \
-                "^ok   bench, check: the page's text is what the bench reads, each source's place and levels, [1-9][0-9]* times\$"
+                "^ok   bench, check: the page's text is what the bench reads, each source's place, levels and pitch, [1-9][0-9]* times\$"
         done <<< "$browsers"
     done
 done

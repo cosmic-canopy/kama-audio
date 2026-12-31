@@ -7,15 +7,18 @@
 //   and the snapshot come back as bytes (decision 72).
 // - **The device says which end it carries** (decision 71): `AudioDevice.pagePort()` answers its port, or none for a
 //   device whose callback runs in the program's own memory, natively and on an isolated page.
-// - **A user pointer and two functions,** as `AudioMemory` and a device's render callback are: the web's device posts
+// - **A user pointer and three functions,** as `AudioMemory` and a device's render callback are: the web's device posts
 //   through the node's `MessagePort` in its JS, and `ManualDevice`'s page route through an in-process fake a test drives.
 // - **`post` sends one message,** the flush's `bytes` at `head`, then each segment's floats in order, appended: the
 //   page's JS copies each install's samples once, straight into the message it transfers (decision 73). It takes the
 //   message whole; the context posts nothing more until its next flush.
 // - **`receive` copies the next post that came back into `into`,** at most `capacity` bytes, and answers its bytes, or 0
 //   when none has come. A post is never empty, and never more than the context sized its buffer for.
+// - **`newest` looks and takes nothing** (decision 137): the count at byte `at` of the newest post that has come and is
+//   not yet received, or -1 when none waits. So a context says where a change sent now lands between two updates, and
+//   every post is still there for the next update to receive.
 
-export { PagePort, PageSegment, PagePostFn, PageReceiveFn };
+export { PagePort, PageSegment, PagePostFn, PageReceiveFn, PageNewestFn };
 
 // One install's samples, appended to the flush that carries it: where they are, and how many floats.
 type value PageSegment {
@@ -33,17 +36,21 @@ fnptr void PagePostFn(UnsafePtr user, UnsafeConstPtr<uint8> head, isize bytes, U
                       isize count);
 // Copies the next post into `into`, at most `capacity` bytes: its bytes, or 0 when none has come.
 fnptr isize PageReceiveFn(UnsafePtr user, UnsafePtr<uint8> into, isize capacity);
+// The count, an int64 from 0, at byte `at` of the newest post waiting to be received, or -1 when none waits.
+fnptr int64 PageNewestFn(UnsafePtr user, int64 at);
 
 type value PagePort {
     UnsafePtr user;
     PagePostFn onPost;
     PageReceiveFn onReceive;
+    PageNewestFn onNewest;
 
     // A port whose `user` is handed back to each function, and must outlive every context made on its device.
-    public unsafe ctor make(UnsafePtr user, PagePostFn post, PageReceiveFn receive) {
+    public unsafe ctor make(UnsafePtr user, PagePostFn post, PageReceiveFn receive, PageNewestFn newest) {
         this.user = user;
         this.onPost = post;
         this.onReceive = receive;
+        this.onNewest = newest;
     }
 
     public unsafe fn void post(UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments, isize count) {
@@ -53,4 +60,6 @@ type value PagePort {
     public unsafe fn isize receive(UnsafePtr<uint8> into, isize capacity) {
         return this.onReceive(user: this.user, into: into, capacity: capacity);
     }
+
+    public unsafe const fn int64 newest(int64 at) { return this.onNewest(user: this.user, at: at); }
 }

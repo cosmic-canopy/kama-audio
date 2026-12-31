@@ -26,7 +26,7 @@ import { Tally, named, bufferOf, roomFor, backlogRoomIn, readyIn, sampleAt, held
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice, audio::sound::Bus, audio::sound::VirtualReturn,
          audio::sound::BusOptions, std::collections::DynamicArray };
 
-export { virtualTests, keptMixer, keptSound, heardAs, keptVoice, updated, positionAs };
+export { keptSamples, virtualAs, virtualTests, keptMixer, keptSound, heardAs, keptVoice, updated, positionAs };
 
 // ---- helpers ----------------------------------------------------------------------------------------------------------
 

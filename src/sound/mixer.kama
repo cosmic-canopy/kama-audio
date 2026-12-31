@@ -85,10 +85,10 @@
 // - **Levels are linear gains** (decision 104), as the graph's `GainNode` is: `gainOf(decibels:)` and
 //   `decibelsOf(gain:)` convert, 20·log10 of the gain, so 0 dB is a gain of 1 and a gain of 0 minus infinity dB.
 
-import { audio::BaseAudioContext, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
+import { audio::BaseAudioContext, audio::Landing, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
          audio::MeterOptions,
-         audio::AudioListener, audio::heldDistanceGain, audio::graph::Vec3, audio::graph::coneGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Occlusion, audio::mix::Vantage,
+         audio::AudioListener, audio::heldDistanceGain, audio::graph::Vec3, audio::graph::coneGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Occlusion, audio::mix::Vantage, audio::mix::SPEED_OF_SOUND,
          audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::GLIDE, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Curve, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
          audio::mix::DrivenParams,
@@ -159,6 +159,25 @@ type value Voice {
     // A voice naming none, as a program holds one before its first play: no voice's id is 0 (decision 34).
     public ctor none() { }
 }
+
+// How a mixer's voices are aimed ahead of an update (decision 137): the seconds to the next, as the last two were apart; how far
+// on from where the program says they are what it sends is heard, half a quantum, since a pitch is read at a quantum's first frame
+// and held through it, and as late as its device's burst makes it land (`Landing`); and what a Doppler factor of 1 is worked by,
+// 1 over the speed of sound in the program's units a second.
+type value Pace {
+    public float64 over = 0.016666666666666666;
+    public float64 lead = 0;
+    public float64 by = 0;
+
+    public ctor make() {}
+}
+
+// The most seconds an update is taken to be before the next, by which a voice's pitch is aimed: 20 updates a second. The least is
+// `GLIDE`.
+comptime float64 MOST_AHEAD = 0.05;
+
+// Half a quantum, in frames.
+comptime float64 HALF_QUANTUM = 64;
 
 // Where a play is heard from: placed, at a position, or unplaced.
 type value Spot {
@@ -245,7 +264,8 @@ fn float64 framesAt(float64 time, float64 rate) {
 }
 
 // What a voice node is set to for a play: its level, its pitch in cents, its sound's loop, whether it is heard from a
-// place, where and which way it faces, its sound's distance settings, cone, spreads and air absorption, and its bus's serial.
+// place, where and which way it faces, its sound's distance settings, cone, spreads, air absorption and Doppler factor, and its
+// bus's serial.
 type value Setting {
     public float32 level = 1;
     public float32 detune = 0;
@@ -270,6 +290,7 @@ type value Setting {
     public float64 heightSpread = 0;
     public float64 sideSpread = 0;
     public float64 airAbsorption = 0;
+    public float64 dopplerFactor = 0;     // which its node has nothing of: its voice's pitch is worked by it (decision 137)
     public int64 bus = 0;
 
     public ctor make() {}
@@ -291,6 +312,7 @@ type value Setting {
         this.heightSpread = sound.heightSpread();
         this.sideSpread = sound.sideSpread();
         this.airAbsorption = sound.airAbsorption();
+        this.dopplerFactor = sound.dopplerFactor();
     }
 }
 
@@ -529,10 +551,9 @@ type resource Seat {
         }
     }
 
-    // Its voice's curves moved it (decision 133): its level to `level` over `over` seconds and its detune to `detune`
-    // over `GLIDE`, each where it differs, straight from where it has reached. One the graph refuses is sent at the
-    // next update.
-    public fn void turnTo(float32 level, float32 detune, float64 over) {
+    // Its voice's curves moved its level (decision 133): to `level` over `over` seconds, where it differs, straight from
+    // where it has reached. One the graph refuses is sent at the next update.
+    public fn void levelTo(float32 level, float64 over) {
         if (level != this.level) {
             AudioParam p = this.node.gain();
             if (failed(r: p.linearRampToValue(value: level, duration: over)).isNone()) {
@@ -540,6 +561,10 @@ type resource Seat {
                 this.levelMoves = true;
             }
         }
+    }
+
+    // Its voice's curves moved its pitch (decision 133): to `detune` over `GLIDE`, as its level.
+    public fn void detuneTo(float32 detune) {
         if (detune != this.detune) {
             AudioParam p = this.node.detune();
             if (failed(r: p.linearRampToValue(value: detune, duration: GLIDE)).isNone()) {
@@ -547,6 +572,20 @@ type resource Seat {
                 this.detuneMoves = true;
             }
         }
+    }
+
+    // Its voice's pitch aimed ahead (decision 137): straight from where it has reached to `next` in `over` seconds, then to
+    // `after` in as many more, by two ramps that meet wherever the first lands; one alone where the two are one; and nothing
+    // where it is at both or on its way there. Whether the graph took it, or the first: an update that comes before that is
+    // over aims it afresh.
+    public fn bool aim(float32 next, float32 after, float64 over) {
+        if (next == this.detune && after == this.detune) { return true; }
+        AudioParam p = this.node.detune();
+        if (failed(r: p.linearRampToValue(value: next, duration: over)).isSome()) { return false; }
+        this.detune = next;
+        this.detuneMoves = true;
+        if (failed(r: p.rampAfter(value: after, duration: over, exponential: false)).isNone()) { this.detune = after; }
+        return true;
     }
 }
 
@@ -586,6 +625,14 @@ type resource VoiceRow {
     int64 order = 0;        // the mixer's count of plays at its play: a lower one is older
     float32 heard = 0;      // its own level: its sound's gain at its drawn volume, which its curves change (`drive`)
     float32 drawn = 0;      // its own pitch, in cents, which they change too
+    float32 curved = 0;     // that with what its curves come to, before its shift
+    float32 shiftNow = 0;   // how many cents it is shifted by where it and the listener go (decision 137): where they are,
+    float32 shiftNext = 0;  // an update on, and two
+    float32 shiftAfter = 0;
+    bool bends = false;     // whether it was ever shifted, so its node's pitch is aimed ahead
+    bool aims = false;      // whether it was aimed afresh and its node not yet
+    int64 bentAt = -1;      // how often it, the listener and its sound's placing were set, when it was last aimed
+    int64 aimedTo = 0;      // the frame its aim is spent at
     int32 valuesAt = -1;    // where the mixer lists its own values of the game parameters (decision 133), -1 for none
     int64 curvesAt = 0;     // how often its sound's curves were set, and what they read moved, when it last read them
     int64 movesAt = -1;
@@ -631,6 +678,7 @@ type resource VoiceRow {
         this.rate = cast<float64>(buffer.sampleRate());
         this.step = stepAt(detune: detune, rate: this.rate, contextRate: cast<float64>(contextRate));
         this.drawn = detune;
+        this.curved = detune;
         this.frames = cast<float64>(buffer.length());
         this.clockFrame = frame;
         this.buffer = give buffer;
@@ -689,9 +737,76 @@ type resource VoiceRow {
     // An update, or its play, at `frame` of a context of `rate` Hz reads its sound's curves (decision 133), where one
     // was set or a value one of them reads moved, its own, its emitter's or the mixer's, or where it is, which one the
     // mixer works out reads: the level and the pitch its node is set to are its own with what they come to, and its
-    // clock moves on from there at that pitch. `own` is its own values, or none, and `ear` the listener as last set.
-    // Whether it read them.
-    public fn bool drive(const ref OwnValues own, const ref Vantage ear, int64 frame, float64 rate) {
+    // clock moves on from there at that pitch. `own` is its own values, or none, and `ear` the listener as last set. Then
+    // it is shifted by how the two go (decision 137, `bend`). Whether it was worked again.
+    public fn bool drive(const ref OwnValues own, const ref Vantage ear, int64 frame, float64 rate, Pace pace) {
+        bool read = this.readCurves(own: own, ear: ear, frame: frame, rate: rate);
+        bool bent = this.bend(ear: ear, frame: frame, rate: rate, pace: pace);
+        if (!read && !bent) { return false; }
+        this.aims = this.bends;
+        float32 cents = detuneAt(drawn: this.curved, cents: cast<float64>(this.shiftNow));
+        if (cents == this.ask.detune) { return true; }
+        this.ask.detune = cents;
+        this.clockPos = this.clockAt(frame: frame);
+        this.clockFrame = frame;
+        this.step = stepAt(detune: cents, rate: this.rate, contextRate: rate);
+        return true;
+    }
+
+    // How many cents its pitch is shifted (decision 137), a voice heard at a place whose sound asks for it: by where it and the
+    // listener are and how they go, and by where both will be at the next update and at the one after, each going on as it
+    // goes, which its node's pitch is aimed at. Worked again where either was set otherwise; and once more where neither was
+    // and its aim is spent, by where the two are, so one that stops being moved comes to rest there. Whether it was.
+    fn bool bend(const ref Vantage ear, int64 frame, float64 rate, Pace pace) {
+        if (!this.ask.placed || this.ask.dopplerFactor == 0) {
+            if (this.shiftNow == 0 && this.shiftNext == 0 && this.shiftAfter == 0) { return false; }
+            this.shiftNow = 0;
+            this.shiftNext = 0;
+            this.shiftAfter = 0;
+            this.bentAt = -1;
+            return true;
+        }
+        int64 sets = ear.moves + this.sound.placingsSet(key: MixerKey.mint()) + match (this.at) { case Some(value: p): p.moved(); case None: 0; };
+        bool same = sets == this.bentAt;
+        if (same && frame < this.aimedTo) { return false; }
+        Vantage here = this.from(ear: ear);
+        float64 by = this.ask.dopplerFactor * pace.by;
+        this.shiftNow = cast<float32>(here.shift(by: by, ahead: same ? 0 : pace.lead));
+        this.shiftNext = same ? this.shiftNow : cast<float32>(here.shift(by: by, ahead: pace.lead + pace.over));
+        this.shiftAfter = same ? this.shiftNow : cast<float32>(here.shift(by: by, ahead: pace.lead + pace.over * 2));
+        this.aimedTo = same ? 9223372036854775807 : frame + cast<int64>(pace.over * 2 * rate);
+        this.bentAt = sets;
+        this.bends = true;
+        return true;
+    }
+
+    // Its shift worked afresh, for the voice node it was just started on: whether it is one its node's pitch is aimed by.
+    public fn bool aimAfresh(const ref Vantage ear, int64 frame, float64 rate, Pace pace) {
+        if (!this.bends) { return false; }
+        this.bentAt = -1;
+        bool bent = this.bend(ear: ear, frame: frame, rate: rate, pace: pace);
+        this.aims = true;
+        return true;
+    }
+
+    // Whether its node's pitch is aimed ahead, and whether that is owed it.
+    public const fn bool isBent() { return this.bends; }
+
+    public const fn bool owesAim() { return this.aims; }
+
+    // Where its pitch is aimed to be at the next update, and at the one after.
+    public const fn float32 detuneNext() { return detuneAt(drawn: this.curved, cents: cast<float64>(this.shiftNext)); }
+
+    public const fn float32 detuneAfter() { return detuneAt(drawn: this.curved, cents: cast<float64>(this.shiftAfter)); }
+
+    // Its node took its aim; or refused it, with the backlog full, so the next update aims it afresh.
+    public fn void aimTaken(bool taken) {
+        this.aims = false;
+        if (!taken) { this.bentAt = -1; }
+    }
+
+    // Its level and its pitch as its sound's curves have them, read as `drive` says: whether they were.
+    fn bool readCurves(const ref OwnValues own, const ref Vantage ear, int64 frame, float64 rate) {
         int64 sets = this.sound.curvesSet(key: MixerKey.mint());
         if (sets == 0) { return false; }
         int64 moves = this.sound.curvesMoved(key: MixerKey.mint()) + own.changed()
@@ -714,12 +829,7 @@ type resource VoiceRow {
         };
         this.moving = level.moves || pitch.moves;
         this.ask.level = levelAt(own: this.heard, decibels: level.value);
-        float32 cents = detuneAt(drawn: this.drawn, cents: pitch.value);
-        if (cents == this.ask.detune) { return true; }
-        this.ask.detune = cents;
-        this.clockPos = this.clockAt(frame: frame);
-        this.clockFrame = frame;
-        this.step = stepAt(detune: cents, rate: this.rate, contextRate: rate);
+        this.curved = detuneAt(drawn: this.drawn, cents: pitch.value);
         return true;
     }
 
@@ -1332,6 +1442,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     InlineArray<float32>#(12) heardFrom = [0; (12)];   // the listener as last set: position, forward and up (decision 110),
                                                        // and its velocity, which moves nothing (decision 133)
     int64 heardMoves = 0;                              // how often it was set elsewhere, turned or going another way
+    Pace pace = Pace.make();                           // how far ahead its voices' pitches are aimed (decision 137), and by what
+    float64 pacedAt = -1;                              // when its last update came, in seconds on the context's clock had it
+                                                       // run evenly, -1 before its first
     InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
     float32 listenerGlide = 0.01;                      // the seconds a move of the listener glides over
     int64 workedCount = 0;                             // the voices, freed rows, voice nodes, game parameters, the levels they
@@ -1441,6 +1554,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             state.wire(node: k, serial: master);
             k = k + 1;
         }
+        this.pace.by = 1 / (SPEED_OF_SOUND * options.unitsPerMetre);
+        this.pace.lead = HALF_QUANTUM / cast<float64>(context.sampleRate());
         this.held = give context;
         this.top = give top;
         this.sounds = give state;
@@ -1544,6 +1659,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // wired into a bus since dropped is cut from it.
     public fn void update() {
         this.workedCount = 0;
+        this.keepPace();
         this.moveListener();
         this.followEmitters();
         this.driveLevels();
@@ -1675,8 +1791,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             match (this.voices[slot]) {
                 case Some(value: v): {
                     isize at = v.valuesPlace();
-                    read = at < 0 ? v.drive(own: this.noValues, ear: ear, frame: now, rate: rate)
-                                  : v.drive(own: this.ownValues[at].values(), ear: ear, frame: now, rate: rate);
+                    read = at < 0 ? v.drive(own: this.noValues, ear: ear, frame: now, rate: rate, pace: this.pace)
+                                  : v.drive(own: this.ownValues[at].values(), ear: ear, frame: now, rate: rate, pace: this.pace);
                     bool real = v.real();
                     float32 h = v.loudness(lx: lx, ly: ly, lz: lz);
                     float32 figure = real ? h * REAL_MARGIN : h;
@@ -1777,12 +1893,13 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     }
 
     // The voice node of the voice in `slot`, one whose sound's curves were set, glided to the level and the pitch they
-    // have it at (decision 133), where it was last set to others.
+    // have it at (decision 133), where it was last set to others; and one shifted as it goes, its pitch aimed ahead.
     private fn void turnSeat(isize slot, int64 frame, float64 rate) {
         isize seat = -1;
         float32 level = 0;
         float32 detune = 0;
         float64 over = 0;
+        bool bent = false;
         match (this.voices[slot]) {
             case Some(value: v): {
                 if (v.isDriven()) {
@@ -1791,11 +1908,46 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                     detune = v.detune();
                     over = v.glideAt(frame: frame, rate: rate);
                 }
+                bent = v.isBent();
             }
             case None: {}
         };
+        if (bent) { this.aimSeat(slot: slot); }
         if (seat < 0) { return; }
-        match (this.seats[seat]) { case Some(value: s): s.turnTo(level: level, detune: detune, over: over); case None: {} };
+        match (this.seats[seat]) {
+            case Some(value: s): { s.levelTo(level: level, over: over); if (!bent) { s.detuneTo(detune: detune); } }
+            case None: {}
+        };
+    }
+
+    // The voice node of the voice in `slot` aimed at the pitch it is due at the next update and at the one after (decision
+    // 137), where that was worked afresh; one the graph refuses is worked again at the next update.
+    private fn void aimSeat(isize slot) {
+        isize seat = -1;
+        float32 next = 0;
+        float32 after = 0;
+        match (this.voices[slot]) {
+            case Some(value: v): { if (v.owesAim()) { seat = v.seatIndex(); next = v.detuneNext(); after = v.detuneAfter(); } }
+            case None: {}
+        };
+        if (seat < 0) { return; }
+        bool taken = match (this.seats[seat]) { case Some(value: s): s.aim(next: next, after: after, over: this.pace.over); case None: true; };
+        match (this.voices[slot]) { case Some(value: v): v.aimTaken(taken: taken); case None: {} };
+    }
+
+    // How far apart the updates are (decision 137), by which this one aims ahead: as far as it is from the last, from
+    // `GLIDE` to `MOST_AHEAD`; and how far past its even place what it sends lands, which it aims by too. Both by the
+    // clock the program runs on, since a real device's frames come in bursts.
+    private fn void keepPace() {
+        Landing l = this.held.landing();
+        float64 rate = cast<float64>(this.held.sampleRate());
+        float64 now = cast<float64>(l.frame) / rate - l.late;
+        if (this.pacedAt >= 0) {
+            float64 apart = now - this.pacedAt;
+            this.pace.over = apart < GLIDE ? GLIDE : (apart > MOST_AHEAD ? MOST_AHEAD : apart);
+        }
+        this.pace.lead = HALF_QUANTUM / rate + l.late;
+        this.pacedAt = now;
     }
 
     // Whether the voice in `slot` was weighed less important than the one in `other` (decision 103): of a lower
@@ -2069,6 +2221,11 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                         case None: {}
                     };
                     this.busy.join(item: seat);
+                    // Started at the pitch it is shifted to where it is, it goes on from there as it and the listener go.
+                    Vantage ear = this.ear();
+                    float64 rate = cast<float64>(this.held.sampleRate());
+                    bool bent = match (this.voices[slot]) { case Some(value: v): v.aimAfresh(ear: ear, frame: now, rate: rate, pace: this.pace); case None: false; };
+                    if (bent) { this.aimSeat(slot: slot); }
                 }
             }
             case Err(error: e): { this.freeVoice(slot: slot, id: id); }
@@ -2312,7 +2469,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         VoiceRow row = VoiceRow.make(bus: bus, sound: sound, buffer: give buffer, order: order, detune: cast<float32>(cents),
                                      level: level, spot: spot, at: give at, frame: now,
                                      contextRate: this.held.sampleRate());
-        bool read = row.drive(own: this.noValues, ear: this.ear(), frame: now, rate: cast<float64>(this.held.sampleRate()));
+        bool read = row.drive(own: this.noValues, ear: this.ear(), frame: now, rate: cast<float64>(this.held.sampleRate()), pace: this.pace);
         float32 heardAt = row.loudness(lx: this.heardFrom[0], ly: this.heardFrom[1], lz: this.heardFrom[2]);
         float64 distance = row.distanceFrom(lx: this.heardFrom[0], ly: this.heardFrom[1], lz: this.heardFrom[2]);
         int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: heardAt, distance: distance,

@@ -65,10 +65,12 @@ void kama_audio_web_start(int32_t context, void *block, int64_t bytes, int32_t c
    whose open was lost, closes it. */
 void kama_audio_web_start_page(int32_t context, void *block, int32_t channels, int64_t events, const char *module);
 
-/* The page port's two calls (audio::PagePort), `block` the device's: a flush posted to the far side, its segments
-   (audio::PageSegment) appended; and the next post the far side made, copied in, its bytes or 0. */
+/* The page port's three calls (audio::PagePort), `block` the device's: a flush posted to the far side, its segments
+   (audio::PageSegment) appended; the next post the far side made, copied in, its bytes or 0; and the count at byte `at`
+   of the newest post not yet read, or -1 when none waits, which takes nothing. */
 void kama_audio_web_page_post(void *block, const uint8_t *head, ptrdiff_t bytes, const void *segments, ptrdiff_t count);
 ptrdiff_t kama_audio_web_page_receive(void *block, uint8_t *into, ptrdiff_t capacity);
+int64_t kama_audio_web_page_newest(void *block, int64_t at);
 
 /* The device's start and stop. Each records the program's wish in the control block (decision 70), which the page's
    one-shot listener reads at the first gesture, and asks the page's context to resume or suspend. A resume asked for

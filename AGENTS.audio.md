@@ -78,9 +78,10 @@ index of its samples' address (decision 123), the lifetime walk runs only for a 
 nodes, and an update visits only the voices and voice nodes with work. Its steps 3 to 6 are built since: virtual voices,
 a cooldown and sounds as data, the lower tier's effects, and the mix, its sends, keys, snapshots and game parameters
 (decisions 126 to 133, 2026-12-22 to 28), which sfx's scene uses. Its step 7, the rest of spatial sound, was laid out
-in eight parts on 2026-12-30 (decision 134), and its first three are built: a placed sound narrowed near the listener and
-above or below it; the listening bench, `examples/bench`, whose page an ear judges such defaults by; and a voice held at
-its `maxDistance` by every distance model, a curve by distance beside it. AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
+in eight parts on 2026-12-30 (decision 134), and its first five are built: a placed sound narrowed near the listener and
+above or below it; the listening bench, `examples/bench`, whose page an ear judges such defaults by; a voice held at
+its `maxDistance` by every distance model, a curve by distance beside it; Web Audio's cones, an emitter facing one way; and
+one low-pass a voice, for the highs the air takes and for what stands in the way (decision 135). AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
 kyoten's pin again since 2026-12-28,** 0.9.1232, KAMA_GAPS.md's KAUD-22 worked around. 0.1.0 is on the registry (AUD-39,
 2026-12-28); 0.2.0 is on `main`, not published, with what kyoten's audio module asked for (AUD-56, `decodeSamples` and
 `BusRecord`). **That module plays through the package since 2026-12-28** (kyoten's KYR-15), so an API it uses moves with a
@@ -1927,18 +1928,32 @@ natively. What it built is SPEC.md; how, session by session, follows.
            say: `kama run examples/bench/kama.json --target WASM -- play`, once they say something may play.
          - *kyoten takes 7a and 7b* (its `e5cc2fa`), and 7c with its next bump.
          - *kama's newest that day,* 0.9.1402: every KAUD entry's repro answers as KAMA_GAPS.md says. No bump.
+       - **At the second session of 2026-12-30** (the owner: "lets start the next session"; the plan approved, and two questions
+         answered, decision 135: the bench is heard after the session, and a far sound's highs are a setting a program opts
+         into, on in kyoten): AUD-30's step 7, two more of its eight parts, each test-first.
+         - *Where a voice keeps its settings,* measured before 7d (`d542de8`): the attributes of a panner and of a voice are the
+           node's own block, and take nothing of the parameter pool, which is for what is automated.
+         - *7d, cones* (`c6236d6`): Web Audio's three on `PannerNode`, `VoiceNode` and a sound, `Emitter.setOrientation`, a voice
+           weighed by its cone, and FMOD's three built-in parameters by angle. 51 mutations, 47 caught and 4 the same program.
+         - *7e, one low-pass a voice* (`f986988`): `airAbsorption`, `MixerOptions.unitsPerMetre` and `Emitter.setOcclusion`. 22
+           cases; 68 mutations, 66 caught and 2 the same program. The filter first built, a Butterworth, took 19.7 dB of 16 kHz at
+           30 m where the air takes 10.9, since the plan's figures were an analogue filter's: measured against the air, two equal
+           poles are the closest of three, and a case holds that.
+         - *The bench has both* (`f66f9d1`): a way to face and a wall for each source, the cone's three, the air, what a wall
+           leaves, and a map that reaches 40 m or 200. Its script is 30 acts. Heard by nobody yet.
+         - *The gate:* `tools/test.sh` on 0.9.1232, 6,089 checks passed and three failed, each a debug browser leg that
+           ran out of time before its page loaded while kama's session loaded the machine; run again alone, their 18, 16
+           and 16 cases passed. The tests are 1,234 cases natively and 1,212 on wasm.
+         - *Filed:* AUD-62, a curve over a voice's cutoff, and AUD-63, the direct sound occluded alone.
        - **Next:**
-         0. *The start:* read CI on `9cc960e`, the first run to hold this session's work, since each push cancelled the one
-            before it and GitHub gave them no runner (the tests passed here on all four legs at it, 1,189 cases natively
-            and 1,167 on wasm; the whole gate has not run); and record its Linux job's instruction counts, the loop's and
-            sfx's (`node tools/loop-cost.mjs instructions record`), which 7a raised by about 0.2 % in a container here.
-         1. *The owner's ear on the bench,* on headphones (`.scratch/bench/play.sh` opens it on the Mac): a sound dragged
-            past the head, close; the footsteps with the narrowing off and on; and `nearSpread` and `heightSpread` moved.
-            7a's defaults, 2 and 1, stay or move by it, before more is built on them.
-         2. **AUD-30's step 7, from 7d on** (ROADMAP_DETAIL.md § AUD-30, step 7): cones; then one filter a voice, air
-            absorption and occlusion; Doppler; head-relative sounds and several listeners; and sfx's uses. Each adds its
-            control to the bench, and asks the owner what is theirs to choose as it comes. A voice has one parameter place
-            spare: 7d needs three, so it measures the pool again first (decision 134).
+         0. *The start:* read CI on this session's last push. Its Linux job is red on sfx's and the loop's instruction counts until
+            they are recorded from it, unless a later commit here says they are.
+         1. *The owner's ear on the bench,* on headphones (`.scratch/bench/play.sh` opens it on the Mac): what 7a's defaults, 2 and
+            1, do; a source turned away with a cone; one dragged 30 and 100 m off, the air on and off; and a wall. The strength of
+            the air in kyoten, 1, stays or moves by it.
+         2. **AUD-30's step 7, from 7f on** (ROADMAP_DETAIL.md § AUD-30, step 7): Doppler, which reads `unitsPerMetre` and an
+            emitter's velocity; head-relative sounds and several listeners; and sfx's uses, the FEATURES rows that name sfx.
+            Each opens with a question for the owner.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

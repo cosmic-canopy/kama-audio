@@ -57,7 +57,7 @@ unsafe fn Optional<Sound> toneOf(ref Mixer<OfflineAudioContext> mixer, float32 v
     };
 }
 
-// What every case's sound starts from: placed, and each of its six settings heard at the place it is played, 1.2 to the
+// What every case's sound starts from: placed, and each of its seven settings heard at the place it is played, 1.2 to the
 // right, 0.7 up and 0.8 ahead, 1.6 off.
 fn SoundOptions plainOnes() {
     SoundOptions o = SoundOptions.make();
@@ -68,6 +68,7 @@ fn SoundOptions plainOnes() {
     o.rolloffFactor = 0.8;
     o.nearSpread = 1.5;
     o.heightSpread = 0.5;
+    o.sideSpread = 0.3;
     return o;
 }
 
@@ -84,6 +85,7 @@ fn string retuned(ref Sound sound, SoundOptions to) {
     if (why.isEmpty() && to.rolloffFactor != sound.rolloffFactor()) { why = takes(r: sound.setRolloffFactor(rolloffFactor: to.rolloffFactor), what: "setRolloffFactor"); }
     if (why.isEmpty() && to.nearSpread != sound.nearSpread()) { why = takes(r: sound.setNearSpread(nearSpread: to.nearSpread), what: "setNearSpread"); }
     if (why.isEmpty() && to.heightSpread != sound.heightSpread()) { why = takes(r: sound.setHeightSpread(heightSpread: to.heightSpread), what: "setHeightSpread"); }
+    if (why.isEmpty() && to.sideSpread != sound.sideSpread()) { why = takes(r: sound.setSideSpread(sideSpread: to.sideSpread), what: "setSideSpread"); }
     return why;
 }
 
@@ -95,7 +97,8 @@ fn string settingsOf(const ref Sound sound) {
     float64 f = sound.rolloffFactor();
     float64 n = sound.nearSpread();
     float64 h = sound.heightSpread();
-    return "${model} ${r} ${m} ${f} ${n} ${h}";
+    float64 s = sound.sideSpread();
+    return "${model} ${r} ${m} ${f} ${n} ${h} ${s}";
 }
 
 unsafe fn Optional<Mixer<OfflineAudioContext>> renderingFor(isize voices, int64 quanta, ref Optional<RenderRequest> request) {
@@ -208,13 +211,18 @@ unsafe fn string followsEach() {
     o.heightSpread = 1;
     why = followsTo(to: o, what: "heightSpread");
     if (!why.isEmpty()) { return why; }
+    o = plainOnes();
+    o.sideSpread = 0.05;
+    why = followsTo(to: o, what: "sideSpread");
+    if (!why.isEmpty()) { return why; }
     o.distanceModel = DistanceModelType::Inverse;
     o.refDistance = 0.7;
     o.maxDistance = 20;
     o.rolloffFactor = 1.5;
     o.nearSpread = 4;
     o.heightSpread = 0.25;
-    return followsTo(to: o, what: "all six");
+    o.sideSpread = 0.15;
+    return followsTo(to: o, what: "all seven");
 }
 
 // A sound's settings are every copy's, read back exactly; a voice played and not yet started when they are set, and one
@@ -225,6 +233,7 @@ unsafe fn string sharedAndKept() {
     to.refDistance = 0.3;
     to.nearSpread = 7.1;
     to.heightSpread = 0.9;
+    to.sideSpread = 0.2;
     string why = "";
     Optional<AudioBuffer> first = Optional::None;
     Optional<AudioBuffer> second = Optional::None;
@@ -246,9 +255,9 @@ unsafe fn string sharedAndKept() {
         if (pass == 0) { why = retuned(sound: twin, to: to); }
         if (!why.isEmpty()) { return why; }
         string said = settingsOf(sound: s);
-        if (said != "1 0.3 6 0.8 7.1 0.9") { return "a sound set through its copy answered ${said}"; }
+        if (said != "1 0.3 6 0.8 7.1 0.9 0.2") { return "a sound set through its copy answered ${said}"; }
         said = settingsOf(sound: other);
-        if (said != "0 1.2 6 0.8 1.5 0.5") { return "another sound answered ${said} after it"; }
+        if (said != "0 1.2 6 0.8 1.5 0.5 0.3") { return "another sound answered ${said} after it"; }
         int32 k = 0;
         while (k < 8) {
             if (k == 4) {
@@ -290,14 +299,16 @@ unsafe fn string refusesOutOfRange() {
         if (why.isEmpty()) { why = refuses(r: s.setRolloffFactor(rolloffFactor: bad[k]), want: "Range", what: "setRolloffFactor's ${k}"); }
         if (why.isEmpty()) { why = refuses(r: s.setNearSpread(nearSpread: bad[k]), want: "Range", what: "setNearSpread's ${k}"); }
         if (why.isEmpty()) { why = refuses(r: s.setHeightSpread(heightSpread: bad[k]), want: "Range", what: "setHeightSpread's ${k}"); }
+        if (why.isEmpty()) { why = refuses(r: s.setSideSpread(sideSpread: bad[k]), want: "Range", what: "setSideSpread's ${k}"); }
         if (!why.isEmpty()) { return why; }
         k = k + 1;
     }
     why = refuses(r: s.setMaxDistance(maxDistance: 0), want: "Range", what: "setMaxDistance's 0");
     if (why.isEmpty()) { why = refuses(r: s.setHeightSpread(heightSpread: 1.001), want: "Range", what: "setHeightSpread's 1.001"); }
+    if (why.isEmpty()) { why = refuses(r: s.setSideSpread(sideSpread: 1.001), want: "Range", what: "setSideSpread's 1.001"); }
     if (!why.isEmpty()) { return why; }
     string said = settingsOf(sound: s);
-    if (said != "0 1.2 6 0.8 1.5 0.5") { return "after its refusals the sound answered ${said}"; }
+    if (said != "0 1.2 6 0.8 1.5 0.5 0.3") { return "after its refusals the sound answered ${said}"; }
     k = 0;
     while (k < 5) {
         m.update();
@@ -350,6 +361,7 @@ unsafe fn string triedAgain(int32 room) {
             SoundOptions to = plainOnes();
             to.nearSpread = 3;
             to.heightSpread = 1;
+            to.sideSpread = 0.05;
             why = retuned(sound: s, to: to);
             if (!why.isEmpty()) { return why; }
         }
@@ -362,10 +374,12 @@ unsafe fn string triedAgain(int32 room) {
     SoundOptions one = plainOnes();
     if (room > 0) { one.nearSpread = 3; }
     if (room > 1) { one.heightSpread = 1; }
-    SoundOptions both = plainOnes();
-    both.nearSpread = 3;
-    both.heightSpread = 1;
-    InlineArray<SoundOptions>#(3) due = [plainOnes(), one, both];
+    if (room > 2) { one.sideSpread = 0.05; }
+    SoundOptions all = plainOnes();
+    all.nearSpread = 3;
+    all.heightSpread = 1;
+    all.sideSpread = 0.05;
+    InlineArray<SoundOptions>#(3) due = [plainOnes(), one, all];
     InlineArray<int64>#(4) edges = [0, 384, 512, 768];
     isize part = 0;
     while (part < 3) {
@@ -379,7 +393,8 @@ unsafe fn string triedAgain(int32 room) {
 }
 
 unsafe fn string triedAgainAtAny() {
-    string why = triedAgain(room: 2);
+    string why = triedAgain(room: 3);
+    if (why.isEmpty()) { why = triedAgain(room: 2); }
     if (why.isEmpty()) { why = triedAgain(room: 1); }
     if (why.isEmpty()) { why = triedAgain(room: 0); }
     return why;
@@ -397,6 +412,8 @@ unsafe fn string weighedByIt() {
     far.placed = true;
     far.fade = 0;
     far.loop = true;
+    far.nearSpread = 2;
+    far.sideSpread = 0;
     Optional<Sound> r0 = toneOf(mixer: m, value: 0.5, options: far, why: why);
     SoundOptions flat = SoundOptions.make();
     flat.gain = 0.5;

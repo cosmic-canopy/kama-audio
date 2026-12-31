@@ -12,20 +12,20 @@
 // - **An attribute's setter refuses as the make does,** then `TooManyCommands` with the backlog full, changing nothing;
 //   its getter answers the exact value set, which every copy of the node sees (decision 106), kept in the node's own
 //   block (decision 135).
-// - **A voice's two spreads** (decision 134) are attributes of the same kind past a panner's, which no `PannerNode` has:
-//   `nearSpread` finite and at least 0, and `heightSpread` from 0 to 1; and so is what muffles it (decision 135):
+// - **A voice's three spreads** (decisions 134 and 136) are attributes of the same kind past a panner's, which no `PannerNode`
+//   has: `nearSpread` finite and at least 0, and `heightSpread` and `sideSpread` from 0 to 1; and so is what muffles it (decision 135):
 //   `airAbsorption` finite and at least 0, `occlusionGain` from 0 to 1, `occlusionFrequency` finite and above 0, and
 //   `occlusionTime` at least 0 and no longer than the graph counts in frames.
 
 import { audio::PannerOptions, audio::PanningModelType, audio::DistanceModelType, audio::AudioError, NodeHold,
          PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER,
-         CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN, OCCLUSION_FREQUENCY,
+         CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, SIDE_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN, OCCLUSION_FREQUENCY,
          OCCLUSION_TIME, finite, frameAt };
 
 export { placeRefusal, placeAssigns, assignPlace, modelValue, panningModelOf, setPanningModelOf, distanceModelOf,
          setDistanceModelOf, refDistanceOf, setRefDistanceOf, maxDistanceOf, setMaxDistanceOf, rolloffFactorOf,
          setRolloffFactorOf, coneInnerAngleOf, setConeInnerAngleOf, coneOuterAngleOf, setConeOuterAngleOf, coneOuterGainOf,
-         setConeOuterGainOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf, keepPlace,
+         setConeOuterGainOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf, sideSpreadOf, setSideSpreadOf, keepPlace,
          mufflingInRange, airAbsorptionOf, setAirAbsorptionOf, occlusionGainOf, setOcclusionGainOf, occlusionFrequencyOf,
          setOcclusionFrequencyOf, occlusionTimeOf, setOcclusionTimeOf };
 
@@ -210,13 +210,13 @@ fn Result<Unit, AudioError> setConeOuterGainOf(ref NodeHold h, int32 first, floa
     return keepPlace(h: h, first: first, which: CONE_OUTER_GAIN, value: coneOuterGain);
 }
 
-// Whether a voice's two spreads are each in range.
+// Whether a voice's three spreads are each in range.
 fn bool nearInRange(float64 value) { return value >= 0 && value - value == 0; }
 
-fn bool heightInRange(float64 value) { return value >= 0 && value <= 1; }
+fn bool shareInRange(float64 value) { return value >= 0 && value <= 1; }
 
-fn bool spreadsInRange(float64 nearSpread, float64 heightSpread) {
-    return nearInRange(value: nearSpread) && heightInRange(value: heightSpread);
+fn bool spreadsInRange(float64 nearSpread, float64 heightSpread, float64 sideSpread) {
+    return nearInRange(value: nearSpread) && shareInRange(value: heightSpread) && shareInRange(value: sideSpread);
 }
 
 // A voice's `nearSpread`, 0 by default: `Range` below 0 or not finite.
@@ -231,8 +231,16 @@ fn Result<Unit, AudioError> setNearSpreadOf(ref NodeHold h, int32 first, float64
 fn float64 heightSpreadOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: HEIGHT_SPREAD); }
 
 fn Result<Unit, AudioError> setHeightSpreadOf(ref NodeHold h, int32 first, float64 heightSpread) {
-    if (!heightInRange(value: heightSpread)) { return Result::Err(error: AudioError::Range); }
+    if (!shareInRange(value: heightSpread)) { return Result::Err(error: AudioError::Range); }
     return keepPlace(h: h, first: first, which: HEIGHT_SPREAD, value: heightSpread);
+}
+
+// A voice's `sideSpread`, 0 by default: `Range` outside 0 to 1.
+fn float64 sideSpreadOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: SIDE_SPREAD); }
+
+fn Result<Unit, AudioError> setSideSpreadOf(ref NodeHold h, int32 first, float64 sideSpread) {
+    if (!shareInRange(value: sideSpread)) { return Result::Err(error: AudioError::Range); }
+    return keepPlace(h: h, first: first, which: SIDE_SPREAD, value: sideSpread);
 }
 
 // Whether what muffles a voice is each in range.

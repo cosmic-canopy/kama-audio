@@ -79,6 +79,7 @@ fn SoundOptions placedOptions() {
     o.placed = true;
     o.nearSpread = 0;
     o.heightSpread = 0;
+    o.sideSpread = 0;
     return o;
 }
 

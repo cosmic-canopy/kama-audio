@@ -3009,14 +3009,14 @@ three nodes stay, for a program that builds its own graph.
   - its level, `gain`, 1;
   - its `spatialBlend`, 0;
   - a panner's options, `panner` (`PannerOptions`);
-  - its `nearSpread` and its `heightSpread`, each 0, off (How near and height narrow it, below);
+  - its `nearSpread`, its `heightSpread` and its `sideSpread`, each 0, off (How near and height narrow it, below);
   - its `airAbsorption`, 0, off, and its `occlusionGain` 1, `occlusionFrequency` 20,000 and `occlusionTime` 0.1, open (What
     muffles it, below).
 
   Each of Web Audio's is at its default, so a voice of the defaults is heard as a buffer source into a gain of 1.
 - **Its make sends its kind, with its playback's rate and detune, then its four chunks, then each value that is not
   its default:** as text, `made voice 0:1 at rate 1 detune 0`, four `chain …`, then its level's, its blend's, its
-  panner's, its two spreads' and what muffles it's values as `assign`s, in that order. It has ten parameters, its own two, then eight in
+  panner's, its three spreads' and what muffles it's values as `assign`s, in that order. It has ten parameters, its own two, then eight in
   four chunks; then its attributes, in its own block (decision 135).
   - Parameters 0 and 1 are `playbackRate` and `detune`, in its own row, as a buffer source's are.
   - 2 is `gain`, and 3 is `spatialBlend`.
@@ -3024,6 +3024,7 @@ three nodes stay, for a program that builds its own graph.
     the panner's law reads them as its own.
   - 18 is `nearSpread`, and 19 is `heightSpread`, right after them.
   - 20 is `airAbsorption`, and 21 to 23 are `occlusionGain`, `occlusionFrequency` and `occlusionTime`.
+  - 24 is `sideSpread`.
 - **Its playback is a buffer source's, whole** (§ The buffer player). Each of these answers as the buffer source's
   does, through the hold both share:
   - `setBuffer(buffer:)` and `buffer()`;
@@ -3042,11 +3043,11 @@ three nodes stay, for a program that builds its own graph.
   It has the panner's eight attributes, `panningModel()` to `coneOuterGain()`, with their setters and the panner's
   refusals. The checks, the make's values and the attributes are in `audio::graph`'s placing, which the panner shares,
   so each is written once.
-- **`nearSpread()` and `heightSpread()` say how it narrows toward the middle** near the listener and above or below it
-  (decision 134; How near and height narrow it, below), with `setNearSpread(nearSpread:)` and
-  `setHeightSpread(heightSpread:)`. They are attributes, as the panner's eight are: set by a command and never automated,
-  each getter answering the exact value set. `nearSpread` is finite and at least 0, `heightSpread` from 0 to 1, and any
-  other is `Range`, changing nothing.
+- **`nearSpread()`, `heightSpread()` and `sideSpread()` say how it narrows toward the middle** near the listener, above or
+  below it, and wherever it is (decisions 134 and 136; How near and height narrow it, below), with
+  `setNearSpread(nearSpread:)`, `setHeightSpread(heightSpread:)` and `setSideSpread(sideSpread:)`. They are attributes, as the panner's eight are: set by a command and never automated,
+  each getter answering the exact value set. `nearSpread` is finite and at least 0, `heightSpread` and
+  `sideSpread` from 0 to 1, and any other is `Range`, changing nothing.
 - **Past its `maxDistance()` it is no quieter,** by any distance model, where a panner is by "linear" alone (decision
   134; Held at its `maxDistance`, below).
 - **Its cone never steps** (decision 135): its gain goes to where its place, its orientation and its attributes put it no
@@ -3177,21 +3178,27 @@ none, 0, which is the middle:
 - **by height:** 1 less `heightSpread` times the square of the sine of its elevation above or below the listener's
   horizontal plane, as Wwise's least spread by elevation. At a `heightSpread` of 1, a source level with the ears keeps
   all of its azimuth, one 45° up or down half, and one straight above or below none.
-- **The two multiply,** and what they leave times the azimuth, folded in front, is what the equal-power law pans by,
+- **wherever it is:** 1 less `sideSpread` (decision 136). Equal power leaves the far ear nothing at a side, which over
+  headphones is a silence no real sound makes there, and is felt as a pressure in that ear, a low sound's most. At 0.1 a
+  source at a side keeps nine tenths of its azimuth, 81°, so the far ear has it 22.08 dB under the near one, at any
+  distance; at 1 it is in the middle from everywhere. It is a stopgap for what a head does, which leaves the far ear a
+  low sound almost whole and later: HRTF (AUD-15) is what replaces it, and tells ahead from behind, which no pan does.
+- **The three multiply,** and what they leave times the azimuth, folded in front, is what the equal-power law pans by,
   mono or stereo, so a sound's power does not change with it. A stereo voice in the middle is its two channels as they
   are.
 - **Its distance's gain is not changed,** so a mixer weighs a voice in a steal and in going virtual as it is.
-- **With both at 0 a voice is a panner,** to the bit; and so is one with either set, wherever it is past its
+- **With all three at 0 a voice is a panner,** to the bit; and so is one with the first two set, wherever it is past its
   `nearSpread` and level with the ears.
 - **Each frame's width is its own** while any of the twelve values that place the source and the listener moves, as its
   pan is, so a source passing close crosses from ear to ear where an unnarrowed one flips: passing 0.05 ahead of the
-  listener at 18 a second, no channel moves in a frame a tenth of what it does with both off.
-- **A `VoiceNode` has both off, and a mixer's sound both on,** at 2 and 1 (§ `audio::sound::Sound`): the lower tier
-  starts as Web Audio's, and the upper as a game expects. The footstep above, by a mixer's defaults, is 0.2 dB louder in
-  the right ear than in the left.
-- **What it costs:** a voice's two places more in the pool, its eighth chunk, 244 bytes, and its width,
-  worked with its bearing, once a quantum at rest: `examples/sfx`'s scene 60,965,164 instructions a second of audio,
-  where it was 60,826,832, counted in a container on aarch64 Linux on the pin.
+  listener at 18 a second, no channel moves in a frame, by a `nearSpread` of 2, a tenth of what it does with it off.
+- **A `VoiceNode` has all three off, and a mixer's sound all three on,** at 0.5, 1 and 0.1 (§ `audio::sound::Sound`): the
+  lower tier starts as Web Audio's, and the upper as a game expects. The footstep above, by a mixer's defaults, is 0.2 dB
+  louder in the right ear than in the left. The three were judged by an ear, on headphones, on `examples/bench` (decision
+  136): a `nearSpread` of 2, FMOD Studio's, left a sound 1 m to the right 7.7 dB louder there, whose side was hard to tell.
+- **What it costs:** 8 bytes a spread on each side, kept in the node's own block since decision 135, and its width, worked
+  with its bearing, once a quantum at rest: the first two put 138,332 instructions on `examples/sfx`'s scene's 60,826,832
+  a second of audio, counted in a container on aarch64 Linux on the pin.
 
 ### Held at its `maxDistance`
 
@@ -3237,17 +3244,20 @@ of its make and calls, green on their first run, and the sharpenings the mutatio
   settings out of range, HRTF, and a pool short of four chunks, changing nothing, and a pool of four chunks takes it;
 - `voice-node`: a make needs room in the backlog for its make, its four chunks and each value it sets;
 - `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit;
-- `voice-node`: a panner's make draws one block of 128 bytes and a voice's one of 360, each refused `OutOfMemory` with a
+- `voice-node`: a panner's make draws one block of 128 bytes and a voice's one of 376, each refused `OutOfMemory` with a
   byte too few, changing nothing, and given back once the node is freed.
 
-`tests/src/near_tests.kama`, the `near` cases, 11 of them, each render held to a reference the test works in float64 from
+`tests/src/near_tests.kama`, the `near` cases, 12 of them, each render held to a reference the test works in float64 from
 the rule above, on the spec's own bearing and panning, within 10^−6. Eight were seen red against a voice whose spreads
 were kept and changed nothing; the three green there, the bits past a `nearSpread`, the make's room and a sound's
-refusals, were proved by mutation (§ Proved by mutation, How near and height narrow a voice):
+refusals, were proved by mutation (§ Proved by mutation, How near and height narrow a voice). `sideSpread`'s, the six it
+changes, were seen red against one kept and changing nothing (§ Proved by mutation, What a side keeps back):
 - by nearness alone, sources from 0 to 3 refDistances off on either side keep 0, a quarter, a half, three quarters and
   all of their bearing, and one half a reach off by a `nearSpread` of 3 and a `refDistance` of 0.5 a half;
 - by height alone, a source 45° up or down keeps a half, and three quarters by a `heightSpread` of 0.5; one straight
   above and one straight below are in the middle; one at the ears' height keeps all;
+- wherever it is, by a `sideSpread` of 0.1 a source at a side, 3 off or 40, leans 22.080 dB to it, and one 45° round 6.726;
+  by it with half left by height or a quarter by nearness, what the product leaves; and by 1, from a side, the middle;
 - 256 places at random, around listeners turned and tilted at random, by spreads at random, a fifth of each 0, mono and
   then stereo;
 - past two refDistances and level with the ears, a voice of 2 and 1 renders as one of 0 and 0, to the bit; and with a
@@ -3255,12 +3265,13 @@ refusals, were proved by mutation (§ Proved by mutation, How near and height na
 - the pass above, each frame checked as due, going from the left to the right;
 - half blended from unpanned, the placed half alone is narrowed, still and at every frame of a move;
 - a voice's spreads are 0 by default or its options', read back exactly from any copy; a set lands on the voice playing
-  at the next update; and below 0, infinite and NaN, and for `heightSpread` above 1, are `Range` at the setters and at a
+  at the next update; and below 0, infinite and NaN, and for `heightSpread` and `sideSpread` above 1, are `Range` at the setters and at a
   make, changing nothing;
-- a make sends each spread that is not 0: with both, eleven commands, refused whole with room for ten;
+- a make sends each spread that is not 0: with all three, eight commands, refused whole with room for seven;
 - on a mixer of one voice node, a footstep 0.2 to the listener's right and 1.6 below, played four times over: by the
-  defaults within 1 dB in each ear; with both off, in the right ear alone; by nearness alone 16.3 dB to the right; and by
-  the defaults again as at first, so a voice node keeps nothing of the plays between;
+  defaults within 1 dB in each ear; with all off, in the right ear alone; by a nearness of 2 alone 16.3 dB to the right; and
+  by the defaults again as at first, so a voice node keeps nothing of the plays between. Then by the defaults 1 to the
+  right, and 3, 22.08 dB to the right each time;
 - a sound's spreads out of range are `Range` at its make.
 
 `tests/src/held_tests.kama`, five of the `distance` cases. Four were seen red against a `heldDistanceGain` that held
@@ -3423,7 +3434,7 @@ public API alone (decision 2), so a program could build it itself.
   sounds at once.
 - **`SoundOptions.make()`** holds how it plays, and the sound's `gain()`, `priority()`, `fade()`, `voiceLimit()`,
   `steal()`, `picking()`, `randomPitch()`, `randomVolume()`, `placed()`, `distanceModel()`, `refDistance()`,
-  `maxDistance()`, `rolloffFactor()`, `coneInnerAngle()`, `coneOuterAngle()`, `coneOuterGain()`, `nearSpread()`, `heightSpread()`, `airAbsorption()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
+  `maxDistance()`, `rolloffFactor()`, `coneInnerAngle()`, `coneOuterAngle()`, `coneOuterGain()`, `nearSpread()`, `heightSpread()`, `sideSpread()`, `airAbsorption()`, `loop()`, `loopStart()`, `loopEnd()`, `virtualReturn()` and `cooldown()` answer
   them:
   - `gain`, a linear gain from 0, 1 by default (decision 104);
   - `priority`, 0 the most important to 256 the least, 128 by default (decision 103);
@@ -3445,9 +3456,9 @@ public API alone (decision 2), so a program could build it itself.
   - its cone, Web Audio's names and defaults, `coneInnerAngle` 360, `coneOuterAngle` 360 and `coneOuterGain` 0, each a
     `float64`: none (decision 135). A play at an emitter is heard by it, by which way the emitter faces (§ Emitters and the
     listener); one at a bare position faces no way, and is whole;
-  - `nearSpread`, 2 by default, and `heightSpread`, 1 by default, how a play heard at a place narrows toward the middle
-    near the listener and above or below it (§ A voice in one node, How near and height narrow it; decision 134), each a
-    `float64`, and 0 for a sound panned by its bearing alone, as Web Audio's;
+  - `nearSpread`, 0.5 by default, `heightSpread`, 1, and `sideSpread`, 0.1, how a play heard at a place narrows toward the
+    middle near the listener, above or below it, and wherever it is (§ A voice in one node, How near and height narrow it;
+    decisions 134 and 136), each a `float64`, and 0 for all three for a sound panned by its bearing alone, as Web Audio's;
   - `airAbsorption`, how much of what the air takes of its highs it loses over its distance, a `float64`, 0 by default for none
     and 1 for as much (§ A voice in one node, What muffles it; decision 135). Its distance is in metres by the mixer's
     `unitsPerMetre`;
@@ -3456,10 +3467,10 @@ public API alone (decision 2), so a program could build it itself.
     by default, a `loopEnd` of 0 the buffer's end. Each play's voice node is set to them where they differ from what it
     last played with, kept on the program's side until the start sends them, so a looping play sounds the region again
     and again, the voice playing, until it is stopped or stolen, and the next voice on its node keeps nothing of it.
-- **Its ten placing settings may be set as it plays** (AUD-30's second part, steps 7b, 7d and 7e), as its curves are:
+- **Its eleven placing settings may be set as it plays** (AUD-30's second part, steps 7b, 7d and 7e), as its curves are:
   `setDistanceModel(distanceModel:)`, `setRefDistance(refDistance:)`, `setMaxDistance(maxDistance:)`,
   `setRolloffFactor(rolloffFactor:)`, `setConeInnerAngle(coneInnerAngle:)`, `setConeOuterAngle(coneOuterAngle:)`,
-  `setConeOuterGain(coneOuterGain:)`, `setNearSpread(nearSpread:)`, `setHeightSpread(heightSpread:)` and
+  `setConeOuterGain(coneOuterGain:)`, `setNearSpread(nearSpread:)`, `setHeightSpread(heightSpread:)`, `setSideSpread(sideSpread:)` and
   `setAirAbsorption(airAbsorption:)`, each refused as
   its make refuses it, `Range`, changing nothing. Unity's `AudioSource`, FMOD Studio's event instances and Unreal's audio
   components take theirs as they play.
@@ -3480,7 +3491,7 @@ public API alone (decision 2), so a program could build it itself.
     10^(randomVolume/20) worked in float64, is past the largest float32, and a distance setting a panner refuses,
     `refDistance` or `rolloffFactor` below 0, `maxDistance` not above 0, or any not finite, a cone's angle outside 0 to 360 or its
     outer gain outside 0 to 1, a `nearSpread` below 0 or
-    not finite, a `heightSpread` outside 0 to 1, and an `airAbsorption` below 0 or not finite, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
+    not finite, a `heightSpread` or a `sideSpread` outside 0 to 1, and an `airAbsorption` below 0 or not finite, placed or not, and a `loopStart` or `loopEnd` not finite, looping or not (Web Audio's IDL `TypeError`);
   - every sound the mixer declared held is `TooManySounds`;
   - no room in the mixer's memory for any of its blocks is `OutOfMemory`. A refusal at the last block gives the place
     back as its state drops.
@@ -3550,7 +3561,7 @@ public API alone (decision 2), so a program could build it itself.
   gives an `isize` no wire form.
 - **A write names every field, in this order:** `gain`, `priority`, `fade`, `voiceLimit`, `steal`, `pick`,
   `randomPitch`, `randomVolume`, `placed`, `distanceModel`, `refDistance`, `maxDistance`, `rolloffFactor`,
-  `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain`, `nearSpread`, `heightSpread`, `airAbsorption`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
+  `coneInnerAngle`, `coneOuterAngle`, `coneOuterGain`, `nearSpread`, `heightSpread`, `sideSpread`, `airAbsorption`, `loop`, `loopStart`, `loopEnd`, `virtualReturn`, `cooldown`, `bus`, `variations`, each its `name` then its `weight`,
   `gainCurves` and `pitchCurves`, each its `parameter` then its `points`, and a point its `at`, `label`, `to` and
   `bend`. A record read from `{}` holds the defaults and writes them all.
 - **A bus's definition is a record too, `BusRecord`:** `BusOptions`' `gain` and `smoothingTime`, under their names and
@@ -3617,7 +3628,7 @@ public API alone (decision 2), so a program could build it itself.
   - its level, its pitch and its 2D-to-3D level, 1 placed and 0 unplaced (decision 118), a command each where it
     differs;
   - placed, its sound's distance model, `refDistance`, `maxDistance`, `rolloffFactor`, its cone's three, `nearSpread`,
-    `heightSpread` and `airAbsorption` over the mixer's `unitsPerMetre`, and what stands between its emitter and the listener,
+    `heightSpread`, `sideSpread` and `airAbsorption` over the mixer's `unitsPerMetre`, and what stands between its emitter and the listener,
     open at a bare position, a command each where it differs, and its place, three commands, each coordinate a change from now with no glide (decision 108), which
     ends whatever the emitter of the node's last voice left it doing.
 
@@ -4938,9 +4949,9 @@ frame's starts, written for them (§ Proved by mutation, The distance in a steal
 `emitters` cases. Four were seen red against setters that kept what was set and told no mixer; the refusals' was green on
 its first run (§ Proved by mutation, A sound's placing settings set as it plays). Each sound plays 1.2 m to the right,
 0.7 above and 0.8 ahead:
-- a voice whose sound's one setting, or all six, are set before quantum 3's update is heard as its sound was made until
+- a voice whose sound's one setting, or all seven, are set before quantum 3's update is heard as its sound was made until
   frame 384, and from there as a voice of a sound made so, to the bit, the two apart;
-- set on one copy, all six are read back exactly from the other; a voice played and not yet started, and one played
+- set on one copy, all seven are read back exactly from the other; a voice played and not yet started, and one played
   after, are heard as made so, and its voice played unplaced and another sound's placed one as they were;
 - a negative, an infinite and a not-a-number value of each of the five numbers, a `maxDistance` of 0 and a `heightSpread`
   over 1 are `Range`, the six read back as they were and the voice heard as it was;
@@ -6966,8 +6977,8 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   map that reaches 4 m, 40 or 200, each dragged as it sounds; for each its switch, its height from the ears, which way it
   faces, a wall put before it or taken away, its distance, elevation and bearing, and its level in each ear; a line from the
   head to where each is heard; a switch that turns the
-  narrowing near and above or below off and on, for hearing the two against each other; `nearSpread`, drawn as a ring,
-  `heightSpread`, `refDistance`, `rolloffFactor`, `maxDistance`, a ring too, the cone's three, drawn at each source, and
+  narrowing off and on, for hearing the two against each other; `nearSpread`, drawn as a ring,
+  `heightSpread`, `sideSpread`, `refDistance`, `rolloffFactor`, `maxDistance`, a ring too, the cone's three, drawn at each source, and
   `airAbsorption`, set on every source's sound at once; the level and the cutoff a wall leaves, for every source behind one;
   and the volume. Each later part of step 7 adds its own. Its `maxDistance` is 10 m at first, where a sound's is 10,000: past
   the nearest map's edge, so it holds nothing there until a hand brings it in, and a source dragged 100 m off on a wider map is
@@ -6986,13 +6997,13 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   behind a wall; a setting set; the
   narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
   takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
-- **It is held by a script of 30 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how
-  much louder it is in the right ear, within 0.15 dB of a number worked from the pan's law apart from the package, or in
-  one ear alone, or silent. The footstep is 0.17 dB to the right, in the right ear alone with the narrowing off, and
-  0.17 again with it on; the overhead hum 0.52, and silent once off. The hum dragged from the left past the listener to
-  0.5 m on the right is 3.50, and 7.96 dB louder than 2.5 m off, raised 0.5 m 2.44, and dragged 0.5 m ahead at that
-  height 1.99; then with a `heightSpread` of 0 3.01, with a `refDistance` of 0.5 6.42, and with a `nearSpread` of 0
-  7.66. Two settings leave it where it is and are heard in its level alone, its mean power over its loop within 0.4 dB,
+- **It is held by a script of 32 acts** (`src/script.kama`), each given 0.7 s, then a source heard, but after one: how
+  much louder it is in the right ear, within 0.15 dB, or at a side 0.5, where a pixel of a drag is most, of a number worked from the pan's law apart from the package, or in
+  one ear alone, or silent. The footstep is 0.19 dB to the right, in the right ear alone with the narrowing off, and
+  0.19 again with it on; the overhead hum 0.47, and silent once off. The hum dragged to the left is 22.08 dB louder there, and
+  from there past the listener to 0.5 m on the right 22.08 there, and 7.96 dB louder than 2.5 m off; with a `nearSpread` of 2
+  3.14, raised 0.5 m 2.19, and dragged 0.5 m ahead at that height 1.78; then with a `heightSpread` of 0 2.70, a
+  `sideSpread` of 0 3.01, a `refDistance` of 0.5 6.42, and a `nearSpread` of 0 7.66. Two settings leave it where it is and are heard in its level alone, its mean power over its loop within 0.4 dB,
   since a page reads it at its own refreshes: 0.87 m off, a `maxDistance` of 0.6 makes it 3.19 dB louder than it was,
   and a `rolloffFactor` of 0 1.58 more. Then it is as loud at any distance, and twelve acts are heard in its level alone: a
   `coneInnerAngle` of 60, facing 106° off the listener, 4.17 dB quieter; facing 35° off 3.94 louder, and 145° off 7.17 quieter; a
@@ -10134,6 +10145,27 @@ What they changed:
   them; and each default another.
 - **A sound's and its record's** (6): a default, or a field not carried in or out.
 - **The mixer's** (9): a spread set at every play, at none, or not remembered; and not taken from the sound, or another's.
+
+### What a side keeps back (AUD-30's second part, step 7, decision 136, 2026-12-30)
+
+The ten cases of `sideSpread` and of the new defaults (`tests/src/near_tests.kama` and those of `emitters`, `pool`, `voice-node`,
+`held` and a sound's record) were red against a setting that was kept and narrowed nothing.
+
+**41 mutations: 40 caught** (`.scratch/sides/mutate.py`, by those cases, natively in debug, and six of them of the bench by
+`bench offline`). **One is the same program:** a voice's `sideSpread` sent though a setting before it was refused. A setting is
+refused when there is no room for a command, and then there is none for this one either.
+
+What they changed:
+- **The law** (3): the share kept by the spread squared, by the elevation too, or taken off the width and not multiplied.
+- **What a voice reads** (5): the spread not read, or the height's in its place; and a place fewer for each of what comes after it.
+- **What is refused** (4): either end of its range, and a make or a set not asked.
+- **What is set and answered** (7): its get, its set and its make each the height's; a make's lost, or its room in the backlog; and
+  the voice node's default another.
+- **The mixer's** (6): a new voice not known to have been given it; sent only when it rises, or as the height's; and kept as sent
+  when it was refused, or never.
+- **A sound's and its record's** (10): each default another; and a field not carried in or out, or carried as the height's.
+- **The bench's** (6): the switch leaving it as it was, or it leaving the switch out; its slider unread; its place the height's; its
+  first setting; and one source of the four set.
 
 ### A sound's placing settings set as it plays (AUD-30's second part, step 7b, decision 134, 2026-12-30)
 

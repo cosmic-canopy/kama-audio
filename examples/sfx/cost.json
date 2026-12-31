@@ -307,6 +307,14 @@
           "mixer": 495542,
           "buffers": 381672,
           "why": "What muffles a voice (AUD-30's step 7e, decision 135): each of the mixer's 80 voice nodes' blocks holds four more attributes, on both sides, and its filter's sixteen numbers, 192 B, 15,360 in all; each of its 512 voices its sound's air absorption, 8 B, 4,096; each node's units a metre 8, 640; the scene's two emitters' occlusions 24 each and its three sounds' absorption 8."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2871772,
+          "mixer": 501582,
+          "buffers": 381672,
+          "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): each of the mixer's 80 voice nodes' blocks holds one more attribute on both sides, 16 B, 1,280 in all, and what it was last set to, 8, 640; each of its 512 voices its sound's, 8 B, 4,096; and each of the scene's three sounds 8."
         }
       ]
     },
@@ -616,6 +624,14 @@
           "mixer": 386366,
           "buffers": 381084,
           "why": "What muffles a voice (AUD-30's step 7e, decision 135): each of the mixer's 80 voice nodes' blocks holds four more attributes, on both sides, and its filter's sixteen numbers, 192 B, 15,360 in all; each of its 512 voices its sound's air absorption, 8 B, 4,096; each node's units a metre 8, 640; the scene's two emitters' occlusions 24 each and its three sounds' absorption 8."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "context": 2801256,
+          "mixer": 392406,
+          "buffers": 381084,
+          "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): each of the mixer's 80 voice nodes' blocks holds one more attribute on both sides, 16 B, 1,280 in all, and what it was last set to, 8, 640; each of its 512 voices its sound's, 8 B, 4,096; and each of the scene's three sounds 8."
         }
       ]
     }

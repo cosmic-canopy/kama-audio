@@ -33,7 +33,7 @@ import { audio::AudioMemory, audio::AudioError, audio::AudioEngineStats, audio::
 export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Current, RowBuffer, HeldBuffer, Looping,
          SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
-         CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, VOICE_CONED, NEAR_SPREAD, HEIGHT_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN,
+         CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, VOICE_CONED, NEAR_SPREAD, HEIGHT_SPREAD, SIDE_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN,
          OCCLUSION_FREQUENCY, OCCLUSION_TIME, VOICE_MUFFLING, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
@@ -116,7 +116,7 @@ type enum NodeKind {
     }
 
     // How many attributes the node's own state keeps (decision 135), none of them automated and each past its parameters
-    // by the index an `Assign` names it by: a panner's eight, and a voice's, those and its two spreads. A filter's, a
+    // by the index an `Assign` names it by: a panner's eight, and a voice's, those and its own seven. A filter's, a
     // compressor's and a meter's are parameters of the pool.
     @noheap public const fn int64 attributes() {
         return match (this) {
@@ -216,22 +216,24 @@ comptime int64 CONE_INNER = 11;
 comptime int64 CONE_OUTER = 12;
 comptime int64 CONE_OUTER_GAIN = 13;
 
-// A voice's six past a panner's fourteen, each an attribute at its index from where its place begins: how far it narrows by
+// A voice's seven past a panner's fourteen, each an attribute at its index from where its place begins: how far it narrows by
 // nearness, `nearSpread`, and by height, `heightSpread`, each off at 0 (decision 134); how much of the air's own absorption
 // it has, `airAbsorption`, none at 0; and its occlusion's level, 1 open, its cutoff in Hz, open from 20,000, and the seconds
-// a change of either glides over (decision 135, `muffling.kama`); and how many attributes it has.
+// a change of either glides over (decision 135, `muffling.kama`); how far it narrows wherever it is, `sideSpread`, off at 0
+// (decision 136); and how many attributes it has.
 comptime int64 NEAR_SPREAD = 14;
 comptime int64 HEIGHT_SPREAD = 15;
 comptime int64 AIR_ABSORPTION = 16;
 comptime int64 OCCLUSION_GAIN = 17;
 comptime int64 OCCLUSION_FREQUENCY = 18;
 comptime int64 OCCLUSION_TIME = 19;
-comptime int64 VOICE_ATTRIBUTES = 14;
+comptime int64 SIDE_SPREAD = 20;
+comptime int64 VOICE_ATTRIBUTES = 15;
 
 // Where a voice's state, past its attributes, keeps its cone's gain as it was last heard, by which it never steps
 // (`Engine.pan`): -1 before its playback's first placed frame; and past it its muffling's state (`muffling.kama`).
-comptime int64 VOICE_CONED = 14;
-comptime int64 VOICE_MUFFLING = 15;
+comptime int64 VOICE_CONED = 15;
+comptime int64 VOICE_MUFFLING = 16;
 
 @noheap fn float32 pannerInitial(int64 index) {
     if (index == 3) { return 1; }               // orientationX
@@ -246,7 +248,7 @@ comptime int64 VOICE_MUFFLING = 15;
 // A voice's parameters (decisions 118 and 119): a buffer source's `playbackRate` and `detune`, 0 and 1, in its own row,
 // where the render reads a buffer source's; its level, `gain`, 2; its `spatialBlend`, 3, from 0 heard unpanned to 1
 // placed; then a panner's six from `VOICE_PLACE`, each at its index there, so a panner's law reads them as its own. Its
-// attributes, a panner's and its two spreads, are past them, at their indices from `VOICE_PLACE` too.
+// attributes, a panner's and its own, are past them, at their indices from `VOICE_PLACE` too.
 comptime int64 VOICE_PARAMETERS = 10;
 comptime int64 VOICE_GAIN = 2;
 comptime int64 VOICE_BLEND = 3;

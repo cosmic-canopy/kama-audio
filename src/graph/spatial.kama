@@ -201,7 +201,7 @@ type value Pan {
 
 // What a source is panned by besides where it is, its attributes' values: a panner's distance model and its three
 // (`distanceGain`), whether it `holds` past the last of them, as a voice does (`heldGain`), its cone's three where it is
-// `coned` (`coneGain`), and a voice's two spreads (`widthOf`), 0 for a panner.
+// `coned` (`coneGain`), and a voice's three spreads (`widthOf`), 0 for a panner.
 type value PanRules {
     public float64 model = 1;
     public float64 near = 1;
@@ -214,17 +214,19 @@ type value PanRules {
     public float64 outerGain = 0;
     public float64 nearSpread = 0;
     public float64 heightSpread = 0;
+    public float64 sideSpread = 0;
 
     public ctor make() { }
 }
 
 // How much of its azimuth a source keeps as it is panned, from all of it, 1, to none, the middle (decision 134): its
-// distance over `nearSpread` refDistances, within them, FMOD Studio's rule by default at 2; times one less `heightSpread`
-// of the square of its rise, Wwise's at 1. With neither, a panner's, it is 1 exactly.
+// distance over `nearSpread` refDistances, within them, FMOD Studio's rule, by default at 2 there; times one less
+// `heightSpread` of the square of its rise, Wwise's at 1; times one less `sideSpread`, wherever it is, so one at a side is
+// never in one ear alone (decision 136). With none, a panner's, it is 1 exactly.
 @noheap fn float64 widthOf(Bearing at, const ref PanRules by) {
     float64 reach = by.nearSpread * by.near;
     float64 width = at.distance < reach ? at.distance / reach : 1;
-    return width * (1 - by.heightSpread * at.rise * at.rise);
+    return width * (1 - by.heightSpread * at.rise * at.rise) * (1 - by.sideSpread);
 }
 
 // The pan of the source at `values` 0 to 2 for the listener at 3 to 5, facing 6 to 8 with up 9 to 11, of a `stereo`

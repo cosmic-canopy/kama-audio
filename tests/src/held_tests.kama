@@ -189,7 +189,7 @@ unsafe fn Optional<AudioBuffer> curved(bool data, const ref InlineArray<float32>
         Optional<AudioBuffer> half = filledOf(frames: 128, value: 0.5);
         match (give half) { case Some(value: x): shelf.putBuffer(name: "half", buffer: give x); case None: { why = "the buffer was refused"; } };
         shelf.putParameter(name: "far", parameter: copy far);
-        Result<SoundRecord, Owned<Error>> read = deserializeJsonBuffer::<SoundRecord>(src: "{\"placed\":true,\"rolloffFactor\":0,\"nearSpread\":0,\"heightSpread\":0,\"variations\":[{\"name\":\"half\"}],\"gainCurves\":[{\"parameter\":\"far\",\"points\":[{\"at\":2,\"to\":0},{\"at\":10,\"to\":-12},{\"at\":20,\"to\":-40}]}]}", strict: true);
+        Result<SoundRecord, Owned<Error>> read = deserializeJsonBuffer::<SoundRecord>(src: "{\"placed\":true,\"rolloffFactor\":0,\"nearSpread\":0,\"heightSpread\":0,\"sideSpread\":0,\"variations\":[{\"name\":\"half\"}],\"gainCurves\":[{\"parameter\":\"far\",\"points\":[{\"at\":2,\"to\":0},{\"at\":10,\"to\":-12},{\"at\":20,\"to\":-40}]}]}", strict: true);
         SoundRecord record = match (give read) { case Ok(value: x): give x; case Err(error: e): { why = "the record was not read"; return Optional::None; } };
         Result<Sound, AudioError> rs = Sound.fromRecord(mixer: m, record: record, assets: shelf);
         made = match (give rs) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };

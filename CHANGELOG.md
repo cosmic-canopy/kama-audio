@@ -7,6 +7,13 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- A placed sound at a side is never in one ear alone, and one near is as plainly on its side (decision 136, 2026-12-30). Over
+  headphones a far ear left silent was felt as a pressure in it, and a sound 1 m off was hard to tell the side of.
+  - **`sideSpread`** on `VoiceOptions`, `SoundOptions` and `SoundRecord`, with setters: how far a sound narrows toward the
+    middle wherever it is, from 0 to 1. **Changed: 0.1 by default for a sound,** which leaves the far ear 22 dB under the near
+    one at a side; 0 for a `VoiceNode`.
+  - **Changed: a sound's `nearSpread` is 0.5 by default,** where it was 2.
+
 - A far sound loses its highs as the air takes them, and a sound behind something is dulled by it (decision 135, 2026-12-30),
   one low-pass a voice. Both are off until asked for.
   - **`airAbsorption`** on `VoiceOptions`, `SoundOptions` and `SoundRecord`, with setters: 0 by default, and 1 as much as air at
@@ -51,7 +58,7 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   panned by its bearing alone, so a footstep 20 cm to the right and 1.6 m below played in the right ear only.
   - **Changed: every placed sound narrows by default,** toward the middle within two of its `refDistance`s, and by the
     square of its elevation's sine. Its level by distance is as it was. `SoundOptions` and `SoundRecord` say how far, by
-    `nearSpread`, 2, and `heightSpread`, 1; 0 for each is the pan as it was.
+    `nearSpread`, 2 then and 0.5 since (above), and `heightSpread`, 1; 0 for each is the pan as it was.
   - A `VoiceNode` has the two as well, 0 unless its options or `setNearSpread` and `setHeightSpread` say others.
     `PannerNode` is Web Audio's, unchanged.
 

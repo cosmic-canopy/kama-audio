@@ -81,7 +81,8 @@ a cooldown and sounds as data, the lower tier's effects, and the mix, its sends,
 in eight parts on 2026-12-30 (decision 134), and its first five are built: a placed sound narrowed near the listener and
 above or below it; the listening bench, `examples/bench`, whose page an ear judges such defaults by; a voice held at
 its `maxDistance` by every distance model, a curve by distance beside it; Web Audio's cones, an emitter facing one way; and
-one low-pass a voice, for the highs the air takes and for what stands in the way (decision 135). AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
+one low-pass a voice, for the highs the air takes and for what stands in the way (decision 135). The owner heard them
+on the bench that night, and two defaults changed by it: a sound at a side is never in one ear alone (decision 136). AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
 kyoten's pin again since 2026-12-28,** 0.9.1232, KAMA_GAPS.md's KAUD-22 worked around. 0.1.0 is on the registry (AUD-39,
 2026-12-28); 0.2.0 is on `main`, not published, with what kyoten's audio module asked for (AUD-56, `decodeSamples` and
 `BusRecord`). **That module plays through the package since 2026-12-28** (kyoten's KYR-15), so an API it uses moves with a
@@ -1924,8 +1925,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
            settings set as it plays. 69 mutations, all caught, four of them only once a case or the script was sharpened,
            and one line of the mixer that did nothing taken out.
          - *7c, a voice held at its `maxDistance`,* and a curve by distance (`9cc960e`). 5 cases; 30 mutations, all caught.
-         - *The bench has been heard by nobody yet.* What each default does is measured, and how it sounds is the owner's to
-           say: `kama run examples/bench/kama.json --target WASM -- play`, once they say something may play.
+         - *The bench was heard by nobody that session.* What each default does was measured, and how it sounds the owner said
+           that night (decision 136, below).
          - *kyoten takes 7a and 7b* (its `e5cc2fa`), and 7c with its next bump.
          - *kama's newest that day,* 0.9.1402: every KAUD entry's repro answers as KAMA_GAPS.md says. No bump.
        - **At the second session of 2026-12-30** (the owner: "lets start the next session"; the plan approved, and two questions
@@ -1940,20 +1941,37 @@ natively. What it built is SPEC.md; how, session by session, follows.
            30 m where the air takes 10.9, since the plan's figures were an analogue filter's: measured against the air, two equal
            poles are the closest of three, and a case holds that.
          - *The bench has both* (`f66f9d1`): a way to face and a wall for each source, the cone's three, the air, what a wall
-           leaves, and a map that reaches 40 m or 200. Its script is 30 acts. Heard by nobody yet.
+           leaves, and a map that reaches 40 m or 200. Its script is 30 acts.
          - *The gate:* `tools/test.sh` on 0.9.1232, 6,089 checks passed and three failed, each a debug browser leg that
            ran out of time before its page loaded while kama's session loaded the machine; run again alone, their 18, 16
            and 16 cases passed. The tests are 1,234 cases natively and 1,212 on wasm.
          - *Filed:* AUD-62, a curve over a voice's cutoff, and AUD-63, the direct sound occluded alone.
+       - **The same night, the owner's ear on the bench** (the owner: "open the listening bench", then "can you drive the
+         tests and ask what you are wanting or expecting to hear?"): each test played by a script over the bench's own page
+         (`.scratch/bench/drive.mjs`, `play-driven.sh`), one plain question beside it, the two compared never named until
+         the answer. Two defaults changed by it (decision 136, which has every answer).
+         - *What was wrong:* a sound 1 m off was hard to tell the side of, narrowed from 2 m in; and a far ear left silent
+           was a pressure in it. The first remedy proposed, a `nearSpread` of 0.5 alone, would have made more of the second,
+           which the test after it showed.
+         - *`sideSpread`,* 0.1 for a sound, and `nearSpread` 0.5 where it was 2, built test-first, 10 cases red first, then
+           heard again: the pressure gone, and the step easier to tell. 35 mutations of the package and six of the bench, 40
+           caught and one the same program (SPEC.md § Proved by mutation, What a side keeps back).
+         - *What it costs:* sfx's web code 385 B more on the page route and 194 isolated; the loop's 53 more, 128 less and 318 more
+           by route; and 6,040 B more of sfx's memory, 1,280 in its 80 voice nodes' blocks, 640 for what each was last set to,
+           4,096 in its 512 voices and 24 in its three sounds. Of the goldens sfx's alone changed, and with the old defaults
+           written in its three sounds' records it renders the old one.
+         - *The gate:* `tools/test.sh` on 0.9.1232, run as its two halves side by side in copies of the tree
+           (`.scratch/sides/gate.py`), every one of its 84 steps in one of them: all passed but the bench's twelve, which
+           held 31 of the script's holds where the gate still wrote 29. The number is moved, and the twelve passed run
+           again. The tests are 1,235 cases natively and 1,213 on wasm.
+         - *The rest was heard and stands:* the height's 1, a cone, the air at 1, and a wall at 0.3 and 800 Hz.
        - **Next:**
-         0. *The start:* read CI on this session's last push, which holds the two instruction counts recorded from the run
-            before it (`151884d`, run 52877231751: Linux and Windows green, macOS given no runner by GitHub).
-         1. *The owner's ear on the bench,* on headphones (`.scratch/bench/play.sh` opens it on the Mac): what 7a's defaults, 2 and
-            1, do; a source turned away with a cone; one dragged 30 and 100 m off, the air on and off; and a wall. The strength of
-            the air in kyoten, 1, stays or moves by it.
-         2. **AUD-30's step 7, from 7f on** (ROADMAP_DETAIL.md § AUD-30, step 7): Doppler, which reads `unitsPerMetre` and an
+         0. *The start:* read CI on this session's last push. Its Linux job holds sfx's and the loop's instruction counts, and one is
+            red by the product a voice's width now takes unless a later commit here records it.
+         1. **AUD-30's step 7, from 7f on** (ROADMAP_DETAIL.md § AUD-30, step 7): Doppler, which reads `unitsPerMetre` and an
             emitter's velocity; head-relative sounds and several listeners; and sfx's uses, the FEATURES rows that name sfx.
-            Each opens with a question for the owner.
+            Each opens with a question for the owner. Doppler gets its control on the bench, and is heard the same way: the
+            agent plays each test and asks one plain question at a time.
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -9154,6 +9172,40 @@ Those questions stay in kyoten's `audio.md`.
        filtered, 1.7 % more. In a container on aarch64. 20,168 B of a default mixer, 192 each of its 80 voice nodes' and 8 each
        of its 512 voices' most of it; and 5.4 KB of sfx's web code on the page route, whose program and worklet each hold
        it, and 2.8 on the isolated.
+136. **Decided on 2026-12-30: a placed sound at a side is never in one ear alone, and it narrows from half its `refDistance`
+     and not from two** (AUD-30's step 7, 7a's defaults; decisions 134 and 135; RESEARCH.md § 24.12). The owner heard the
+     bench that night on a headset, each test played by a script (`.scratch/bench/drive.mjs`) with one plain question beside it,
+     which was which said only after the answer; then "yes, make both changes and play me the circling hum".
+     - **What the owner heard,** a source at the ears' height unless said:
+
+       | heard | by | the owner's answer |
+       |---|---|---|
+       | their own footstep, 0.2 to the right and 1.6 below | narrowed, and not | "one is quieter and mostly on my right... two is louder and on both ears"; both ears wanted |
+       | a hum past the face, 0.25 off | a `nearSpread` of 2, and 0 | "both are fairly smooth... I think one may be smoother", the 2; 0.5 against 0, both fine |
+       | a step 1 m to the right | a `nearSpread` of 4, 0 and 2 | 0 "the most obvious that someone is on my right side... the other two are louder and hard to tell" |
+       | a step 0.5 m to the right | 1, 2 and 0.5 | 0.5 alone obvious |
+       | a hum circling 1.5 m off | the far ear silent at a side | "a discomforting pressure in my left ear when the sound is at my right" |
+       | a hum held at the right | the far ear 14 dB under, silent, 22 dB under | 14 fine and less obvious; silent has "some of that discomfort"; 22 obvious, and "feels pretty good" |
+       | the hum circling again, as built | the far ear silent, and 22 dB under | the pressure in the first alone, and the second more comfortable |
+       | the step 1 m to the right again, as built | as it was by default, and as it is | the second easier to tell, and the first "a bit harsh and louder" |
+       | a cone turned away and back, 100 m of air, a wall at 0.3 and 800 Hz | | a smooth fade; farther, and good; convincing |
+
+     - **The pressure is the pan's, not a fault in the render:** the pan of the circling hum, read at each frame, moves 0.76° of
+       its 90 at most in one, and its level no more than a still one's. Equal power leaves the far ear nothing at a side. Over
+       loudspeakers both ears hear both of them; over headphones it is a silence no real sound makes.
+     - **`sideSpread`,** a third spread beside the two, narrows a sound wherever it is: 0.1 for a mixer's sound, 22.08 dB at a
+       side, and 0 for a `VoiceNode`, whose render is still held to Web Audio's. Turned down: the pan's angle held short of the
+       side, which leaves a stretch of bearings that all sound the same; and a crossfeed, the near ear's sound low-passed
+       and delayed into the far one, which is half of what HRTF does and would be thrown away with it.
+     - **`nearSpread` 0.5 for a sound, where it was 2,** FMOD Studio's. Alone it would have put more sounds in one ear, so the
+       two came together. At 1 m the near ear is now 22 dB over the far one where it was 7.7.
+     - **A stopgap, and it says so:** a head leaves the far ear a low sound almost whole and later, and the high ones shadowed.
+       HRTF (AUD-15) is that, and tells ahead from behind too, which the owner heard no pan do. Its rung takes a bearing
+       whole, so what these two leave of it is judged again there, by an ear.
+     - **Not acted on:** a sound in both ears was heard as louder than the same power in one, twice. Equal power is a room's
+       law; what level a headset wants in the middle is HRTF's to answer.
+     - **What it costs:** 8 B a side of each voice node's own block, 376 B where it was 360, 8 more of each voice, and one
+       product a voice's width is worked by.
 
 ## Where the truth is
 

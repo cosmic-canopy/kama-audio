@@ -385,7 +385,8 @@ kyoten's fps example (KYR-65).
      - **7a. a near sound's width:** a voice's pan narrowed toward the middle by its nearness, from twice its
        `refDistance`, and by its height, by the sine of its elevation squared, both on by default for a mixer's placed
        sounds, `PannerNode` unchanged. FEATURES: Spread and size, its first rungs. *Built 2026-12-30 (SPEC.md § A voice in
-       one node, How near and height narrow it).*
+       one node, How near and height narrow it). Heard by the owner that night, on headphones: the nearness now from half
+       its `refDistance`, and the far ear left a trace wherever a sound is, `sideSpread` (decision 136).*
      - **7b. the listening bench:** `examples/bench`, a page with the listener from above and a few sources dragged as they
        sound, 7a's settings beside them and what each does read back, held by scripted drags on fake outputs. Each part
        after it adds its own setting. *Built 2026-12-30 (SPEC.md § `examples/bench`), and with it a sound's placing

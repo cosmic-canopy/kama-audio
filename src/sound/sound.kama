@@ -130,8 +130,9 @@ type value SoundOptions {
     public float64 coneInnerAngle = 360;  // the degrees across, about where its emitter faces, it is at its own level within, from 0
     public float64 coneOuterAngle = 360;  // and past which it is at `coneOuterGain` of it, to 360, both 360 for no cone (decision 135)
     public float64 coneOuterGain = 0;     // from 0, unheard, to 1; between the two, a straight line by the angle
-    public float64 nearSpread = 2;        // the refDistances off within which it narrows to the middle at the listener, 0 off (decision 134)
+    public float64 nearSpread = 0.5;       // the refDistances off within which it narrows to the middle at the listener, 0 off (decision 134)
     public float64 heightSpread = 1;      // how far its height narrows it, times its elevation's sine squared, 0 off to 1
+    public float64 sideSpread = 0.1;      // how far it narrows wherever it is, 0 off to 1: 0.1 leaves the far ear 22 dB under at a side (decision 136)
     public float64 airAbsorption = 0;     // how much of what air takes of the highs it loses, 1 as much, 0 off (decision 135)
     public bool loop = false;             // whether each play loops until it is stopped or stolen (decision 126)
     public float64 loopStart = 0;         // the seconds into its buffer a loop goes back to, Web Audio's
@@ -358,7 +359,7 @@ fn bool placingIn(SoundOptions options) {
         && options.rolloffFactor >= 0 && options.rolloffFactor - options.rolloffFactor == 0
         && options.coneInnerAngle >= 0 && options.coneInnerAngle <= 360 && options.coneOuterAngle >= 0 && options.coneOuterAngle <= 360
         && options.coneOuterGain >= 0 && options.coneOuterGain <= 1
-        && spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread)
+        && spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread, sideSpread: options.sideSpread)
         && options.airAbsorption >= 0 && options.airAbsorption - options.airAbsorption == 0;
 }
 
@@ -647,6 +648,12 @@ public fn Result<Unit, AudioError> setConeInnerAngle(float64 coneInnerAngle) {
         return this.place(options: o);
     }
 
+    public fn Result<Unit, AudioError> setSideSpread(float64 sideSpread) {
+        SoundOptions o = this.state.options();
+        o.sideSpread = sideSpread;
+        return this.place(options: o);
+    }
+
     public fn Result<Unit, AudioError> setAirAbsorption(float64 airAbsorption) {
         SoundOptions o = this.state.options();
         o.airAbsorption = airAbsorption;
@@ -798,6 +805,11 @@ public fn Result<Unit, AudioError> setConeInnerAngle(float64 coneInnerAngle) {
     public const fn float64 heightSpread() {
         SoundOptions o = this.state.options();
         return o.heightSpread;
+    }
+
+    public const fn float64 sideSpread() {
+        SoundOptions o = this.state.options();
+        return o.sideSpread;
     }
 
     public const fn float64 airAbsorption() {

@@ -771,6 +771,18 @@
           },
           "code": 190353,
           "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, which the engine links whether or not a program has a voice. The page builds hold it twice, in the program and in the worklet's instance."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 111192,
+            "loop.js": 13861,
+            "loop-worklet.js": 65353
+          },
+          "code": 190406,
+          "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node, one product in its pan's width, which the engine links whether or not a program has a voice."
         }
       ]
     },
@@ -1480,6 +1492,17 @@
           },
           "code": 124946,
           "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, which the engine links whether or not a program has a voice. The page builds hold it twice, in the program and in the worklet's instance."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 111320,
+            "loop.js": 13944
+          },
+          "code": 125264,
+          "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node, one product in its pan's width, which the engine links whether or not a program has a voice."
         }
       ]
     },
@@ -2241,6 +2264,18 @@
           },
           "code": 188968,
           "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, which the engine links whether or not a program has a voice. The page builds hold it twice, in the program and in the worklet's instance."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 109620,
+            "loop.js": 13867,
+            "loop-worklet.js": 65353
+          },
+          "code": 188840,
+          "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node, one product in its pan's width, which the engine links whether or not a program has a voice."
         }
       ]
     }

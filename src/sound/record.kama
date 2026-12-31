@@ -218,8 +218,9 @@ type resource SoundRecord {
     @field(default) float64 coneInnerAngle = 360;
     @field(default) float64 coneOuterAngle = 360;
     @field(default) float64 coneOuterGain = 0;
-    @field(default) float64 nearSpread = 2;
+    @field(default) float64 nearSpread = 0.5;
     @field(default) float64 heightSpread = 1;
+    @field(default) float64 sideSpread = 0.1;
     @field(default) float64 airAbsorption = 0;
     @field(default) bool loop = false;
     @field(default) float64 loopStart = 0;
@@ -254,6 +255,7 @@ type resource SoundRecord {
         this.coneOuterGain = options.coneOuterGain;
         this.nearSpread = options.nearSpread;
         this.heightSpread = options.heightSpread;
+        this.sideSpread = options.sideSpread;
         this.airAbsorption = options.airAbsorption;
         this.loop = options.loop;
         this.loopStart = options.loopStart;
@@ -300,6 +302,7 @@ type resource SoundRecord {
         o.coneOuterGain = this.coneOuterGain;
         o.nearSpread = this.nearSpread;
         o.heightSpread = this.heightSpread;
+        o.sideSpread = this.sideSpread;
         o.airAbsorption = this.airAbsorption;
         o.loop = this.loop;
         o.loopStart = this.loopStart;

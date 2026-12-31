@@ -17,8 +17,9 @@
 //   however far it or the listener turns at once and whatever is set, where a panner's steps.
 // - **Placed, it may narrow toward the middle** (decision 134), past Web Audio's: by `nearSpread()`, its nearness, from
 //   none at that many `refDistance`s from the listener to the middle at it, and by `heightSpread()`, as much of the
-//   square of its elevation's sine, so all of it one straight above or below is in the middle. Both are 0 by default, off,
-//   and its distance's gain is unchanged by either.
+//   square of its elevation's sine, so all of it one straight above or below is in the middle; and by `sideSpread()`, that
+//   much wherever it is (decision 136), so one at a side leaves the far ear some of it. Each is 0 by default, off, and its
+//   distance's gain is unchanged by any.
 // - **Placed, it may be muffled** (decision 135), past Web Audio's, by one low-pass filter it carries, its input's, before it
 //   is panned: by `airAbsorption()`, the highs the air takes over its distance, and by an occlusion the program sets, a
 //   level, `occlusionGain()`, and a cutoff, `occlusionFrequency()`, for what stands between it and the listener. The lower of
@@ -44,7 +45,8 @@ import { audio::graph::heldGain, audio::graph::modelValue,
          audio::graph::coneInnerAngleOf, audio::graph::setConeInnerAngleOf, audio::graph::coneOuterAngleOf,
          audio::graph::setConeOuterAngleOf, audio::graph::coneOuterGainOf, audio::graph::setConeOuterGainOf,
          audio::graph::NEAR_SPREAD, audio::graph::HEIGHT_SPREAD, audio::graph::spreadsInRange, audio::graph::nearSpreadOf,
-         audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, audio::graph::keepPlace,
+         audio::graph::setNearSpreadOf, audio::graph::heightSpreadOf, audio::graph::setHeightSpreadOf, audio::graph::SIDE_SPREAD,
+         audio::graph::sideSpreadOf, audio::graph::setSideSpreadOf, audio::graph::keepPlace,
          audio::graph::AIR_ABSORPTION, audio::graph::OCCLUSION_GAIN, audio::graph::OCCLUSION_FREQUENCY, audio::graph::OCCLUSION_TIME,
          audio::graph::mufflingInRange, audio::graph::airAbsorptionOf, audio::graph::setAirAbsorptionOf, audio::graph::occlusionGainOf,
          audio::graph::setOcclusionGainOf, audio::graph::occlusionFrequencyOf, audio::graph::setOcclusionFrequencyOf,
@@ -67,7 +69,7 @@ fn float64 heldDistanceGain(DistanceModelType model, float64 distance, float64 r
 comptime int32 PLACE = cast<int32>(VOICE_PLACE);
 
 // A voice's options: a buffer source's, but its buffer, which a value cannot hold; its level; its blend; a panner's;
-// its two spreads, off by default; and what muffles it, nothing by default.
+// its three spreads, off by default; and what muffles it, nothing by default.
 type value VoiceOptions {
     public AudioBufferSourceOptions source = AudioBufferSourceOptions.make();
     public float32 gain = 1;
@@ -75,6 +77,7 @@ type value VoiceOptions {
     public PannerOptions panner = PannerOptions.make();
     public float64 nearSpread = 0;
     public float64 heightSpread = 0;
+    public float64 sideSpread = 0;
     public float64 airAbsorption = 0;            // 1 the air's own, over its distance in metres
     public float64 occlusionGain = 1;            // from 0 to 1, open
     public float64 occlusionFrequency = 20000;   // its low-pass's cutoff in Hz, open from 20,000
@@ -87,6 +90,7 @@ type value VoiceOptions {
         this.panner = PannerOptions.make();
         this.nearSpread = 0;
         this.heightSpread = 0;
+        this.sideSpread = 0;
         this.airAbsorption = 0;
         this.occlusionGain = 1;
         this.occlusionFrequency = 20000;
@@ -107,7 +111,7 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
     public ctor Result<VoiceNode, AudioError> make(BaseAudioContext context, VoiceOptions options) {
         AudioBufferSourceOptions so = options.source;
         if (!playbackFinite(options: so) || !finite(value: options.gain) || !finite(value: options.spatialBlend)
-            || !spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread)
+            || !spreadsInRange(nearSpread: options.nearSpread, heightSpread: options.heightSpread, sideSpread: options.sideSpread)
             || !mufflingInRange(airAbsorption: options.airAbsorption, occlusionGain: options.occlusionGain,
                                 occlusionFrequency: options.occlusionFrequency, occlusionTime: options.occlusionTime,
                                 rate: context.sampleRate())) {
@@ -123,6 +127,7 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         if (options.spatialBlend != 0) { more = more + 1; }
         if (options.nearSpread != 0) { more = more + 1; }
         if (options.heightSpread != 0) { more = more + 1; }
+        if (options.sideSpread != 0) { more = more + 1; }
         if (options.airAbsorption != 0) { more = more + 1; }
         if (options.occlusionGain != 1) { more = more + 1; }
         if (options.occlusionFrequency != 20000) { more = more + 1; }
@@ -148,6 +153,9 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         }
         if (options.heightSpread != 0) {
             Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: HEIGHT_SPREAD, value: options.heightSpread);
+        }
+        if (options.sideSpread != 0) {
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: SIDE_SPREAD, value: options.sideSpread);
         }
         if (options.airAbsorption != 0) {
             Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: AIR_ABSORPTION, value: options.airAbsorption);
@@ -319,6 +327,15 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> setHeightSpread(float64 heightSpread) {
         return setHeightSpreadOf(h: this.hold, first: PLACE, heightSpread: heightSpread);
+    }
+
+    // How far it narrows toward the middle wherever it is, past what its nearness and its height leave (decision 136): 0 by
+    // default, off, so one at a side is in that ear alone; 0.1 leaves the far ear 22 dB under the near one there; 1 is the
+    // middle from everywhere; and `Range` outside them.
+    public const fn float64 sideSpread() { return sideSpreadOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setSideSpread(float64 sideSpread) {
+        return setSideSpreadOf(h: this.hold, first: PLACE, sideSpread: sideSpread);
     }
 
     // ---- what muffles it ---------------------------------------------------------------------------------------------

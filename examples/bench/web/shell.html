@@ -70,12 +70,14 @@
   </aside>
   <div id="settings">
     <section>
-      <h2>Near sounds</h2>
-      <label class="check"><input type="checkbox" id="narrow" checked> Narrow near, high and low sounds</label>
+      <h2>How far to one side it is heard</h2>
+      <label class="check"><input type="checkbox" id="narrow" checked> Narrow toward the middle</label>
       <div class="row"><label for="set0">How near it starts<small>nearSpread, the dashed ring</small></label>
         <input type="range" id="set0" min="0" max="8" step="0.1"><output for="set0"></output></div>
       <div class="row"><label for="set1">How much height counts<small>heightSpread</small></label>
         <input type="range" id="set1" min="0" max="1" step="0.05"><output for="set1"></output></div>
+      <div class="row"><label for="set11">Kept from one ear alone<small>sideSpread: 0.1 leaves the far ear 22 dB under</small></label>
+        <input type="range" id="set11" min="0" max="1" step="0.05"><output for="set11"></output></div>
     </section>
     <section>
       <h2>Fading with distance</h2>
@@ -110,8 +112,8 @@
   (function () {
     // The acts' kinds and the state's order, src/bench.kama's and src/page.kama's.
     const MOVE = 0, RAISE = 1, SOUND = 2, SET = 3, NARROW = 4, VOLUME = 5, FACE = 6, WALL = 7;
-    const SETTINGS = 11, HEAD = 2 + SETTINGS, EACH = 11;
-    const DIGITS = [1, 2, 1, 1, 1, 0, 0, 2, 1, 2, 0];
+    const SETTINGS = 12, HEAD = 2 + SETTINGS, EACH = 11;
+    const DIGITS = [1, 2, 1, 1, 1, 0, 0, 2, 1, 2, 0, 2];
     const MID = 320, HIT = 22;
     let perMetre = 80;      // the map's scale: 4 m from the head to its edge, 40 or 200
     const TINTS = ['#e69f00', '#56b4e9', '#ff7f6b', '#3fc79a'];

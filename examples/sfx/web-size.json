@@ -735,6 +735,18 @@
           },
           "code": 267370,
           "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, held twice on the page route, in the program and in the worklet's instance; and the mixer's air absorption, units a metre and occlusion."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 188381,
+            "sfx.js": 13973,
+            "sfx-worklet.js": 65401
+          },
+          "code": 267755,
+          "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node and one product in its pan's width, held twice on the page route; and the mixer's, a sound's and its record's sideSpread, read from JSON by its name."
         }
       ]
     },
@@ -1411,6 +1423,17 @@
           },
           "code": 202897,
           "why": "What muffles a voice (AUD-30's step 7e, decision 135): one low-pass and a level in the voice node's render, held twice on the page route, in the program and in the worklet's instance; and the mixer's air absorption, units a metre and occlusion."
+        },
+        {
+          "date": "2026-12-31",
+          "kama": "0.9.1232+g94f35abb",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 189046,
+            "sfx.js": 14045
+          },
+          "code": 203091,
+          "why": "How far a voice narrows wherever it is (AUD-30's step 7, decision 136): one more attribute of the voice node and one product in its pan's width, held twice on the page route; and the mixer's, a sound's and its record's sideSpread, read from JSON by its name."
         }
       ]
     }

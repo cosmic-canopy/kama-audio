@@ -268,6 +268,7 @@ type value Setting {
     public float64 coneOuterGain = 0;
     public float64 nearSpread = 0;
     public float64 heightSpread = 0;
+    public float64 sideSpread = 0;
     public float64 airAbsorption = 0;
     public int64 bus = 0;
 
@@ -288,6 +289,7 @@ type value Setting {
         this.coneOuterGain = sound.coneOuterGain();
         this.nearSpread = sound.nearSpread();
         this.heightSpread = sound.heightSpread();
+        this.sideSpread = sound.sideSpread();
         this.airAbsorption = sound.airAbsorption();
     }
 }
@@ -317,6 +319,7 @@ type resource Seat {
     float64 coneOuterGain = 0;
     float64 nearSpread = 0;        // its spreads as last set, off as a voice node's make leaves them
     float64 heightSpread = 0;
+    float64 sideSpread = 0;
     float64 units = 1;             // the program's units in a metre (`MixerOptions.unitsPerMetre`)
 
     // `node`, as its make left it, wired into `into`, in a mixer of `units` a metre.
@@ -504,6 +507,10 @@ type resource Seat {
         if (why.isNone() && ask.heightSpread != this.heightSpread) {
             why = failed(r: this.node.setHeightSpread(heightSpread: ask.heightSpread));
             if (why.isNone()) { this.heightSpread = ask.heightSpread; }
+        }
+        if (why.isNone() && ask.sideSpread != this.sideSpread) {
+            why = failed(r: this.node.setSideSpread(sideSpread: ask.sideSpread));
+            if (why.isNone()) { this.sideSpread = ask.sideSpread; }
         }
         float64 air = ask.airAbsorption / this.units;
         if (why.isNone() && air != this.node.airAbsorption()) { why = failed(r: this.node.setAirAbsorption(airAbsorption: air)); }

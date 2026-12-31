@@ -24,7 +24,7 @@ import {
 };
 
 export { Bench, Act, Reading, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, NEAR, HEIGHT, REF, ROLLOFF, MOST,
-         INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL,
+         INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL, SIDE,
          sourceName, mixerOptions };
 
 comptime isize SOURCES = 4;
@@ -51,7 +51,8 @@ comptime isize OUTSIDE = 7;
 comptime isize AIR = 8;
 comptime isize THROUGH = 9;    // a wall's level
 comptime isize DULL = 10;      // and its cutoff, in Hz
-comptime isize SETTINGS = 11;
+comptime isize SIDE = 11;       // how far a source narrows wherever it is
+comptime isize SETTINGS = 12;
 
 comptime float64 DEGREES = 57.29577951308232;
 
@@ -171,7 +172,7 @@ type resource Bench<C: BaseAudioContext> {
     DynamicArray<Emitter> emitters;    // where each is
     DynamicArray<Source> sources;
     GameParameter lower;          // what lowers the hum overhead, never moved
-    InlineArray<float64>#(11) set;    // each setting as set, whether the narrowing is on or off
+    InlineArray<float64>#(12) set;    // each setting as set, whether the narrowing is on or off
     InlineArray<float64>#(4) faces;   // which way each source faces, in degrees
     InlineArray<bool>#(4) walled;     // and whether it is behind a wall
     bool narrows = true;
@@ -187,7 +188,7 @@ type resource Bench<C: BaseAudioContext> {
         SoundOptions given = SoundOptions.make();
         // No cone but for its level behind, the air's own part, and a wall that a hand has yet to put up.
         this.set = [given.nearSpread, given.heightSpread, given.refDistance, given.rolloffFactor, FARTHEST, given.coneInnerAngle,
-                    given.coneOuterAngle, OUTSIDE_AT_FIRST, 1, 0.3, 800];
+                    given.coneOuterAngle, OUTSIDE_AT_FIRST, 1, 0.3, 800, given.sideSpread];
         this.faces = [0, 115, -125, 0];
         this.walled = [false; (4)];
     }
@@ -289,6 +290,7 @@ type resource Bench<C: BaseAudioContext> {
             this.narrows = act.a != 0;
             r = this.setAll(index: NEAR, value: this.set[NEAR]);
             match (r) { case Ok(value: u): { r = this.setAll(index: HEIGHT, value: this.set[HEIGHT]); } case Err(error: e): {} };
+            match (r) { case Ok(value: u): { r = this.setAll(index: SIDE, value: this.set[SIDE]); } case Err(error: e): {} };
         } else if (act.kind == FACE) {
             r = this.face(index: act.index, degrees: act.a);
         } else if (act.kind == WALL) {
@@ -322,6 +324,7 @@ type resource Bench<C: BaseAudioContext> {
             Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
             if (index == NEAR) { r = this.sounds[i].setNearSpread(nearSpread: this.narrows ? value : 0); }
             else if (index == HEIGHT) { r = this.sounds[i].setHeightSpread(heightSpread: this.narrows ? value : 0); }
+            else if (index == SIDE) { r = this.sounds[i].setSideSpread(sideSpread: this.narrows ? value : 0); }
             else if (index == REF) { r = this.sounds[i].setRefDistance(refDistance: value); }
             else if (index == ROLLOFF) { r = this.sounds[i].setRolloffFactor(rolloffFactor: value); }
             else if (index == MOST) { r = this.sounds[i].setMaxDistance(maxDistance: value); }

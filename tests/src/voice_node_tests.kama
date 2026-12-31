@@ -1004,7 +1004,7 @@ unsafe fn void voiceNodeTests(ref Tally t) {
     t.verdict(name: "voice-node: started again at its end, unplaced, as the chain started again, to the bit",
               why: startsAgainAsTheChain(placed: false));
     string own = attributesDrawn(voiced: false, bytes: 128);
-    if (own.isEmpty()) { own = attributesDrawn(voiced: true, bytes: 360); }
+    if (own.isEmpty()) { own = attributesDrawn(voiced: true, bytes: 376); }
     t.verdict(name: "voice-node: a panner's and a voice's attributes are in its own block, OutOfMemory with no room, given back once it is freed",
               why: own);
 }

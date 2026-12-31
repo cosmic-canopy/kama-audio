@@ -95,7 +95,7 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          audio::rt::slotOf, audio::store::Slots, Command, NodeKind, Connections, NO_CONNECTION, Automation, Cursor,
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, DISTANCE_MODEL,
-         REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, VOICE_CONED, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE, Pan,
+         REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, SIDE_SPREAD, VOICE_CONED, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE, Pan,
          Vec3, distanceTo, muffles, muffle, clearMuffling,
          PanRules, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
          std::math::pow, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, BIQUAD_HEAD, BIQUAD_CHANNELS,
@@ -1360,6 +1360,7 @@ type resource Engine {
         by.holds = true;
         by.nearSpread = kept[keptAt(which: NEAR_SPREAD)];
         by.heightSpread = kept[keptAt(which: HEIGHT_SPREAD)];
+        by.sideSpread = kept[keptAt(which: SIDE_SPREAD)];
         this.pan(slot: slot, n: n, ps: ps, by: by, bc: bc, blend: blend, blendSteady: blendSteady, level: at, muffled: muffled);
     }
 

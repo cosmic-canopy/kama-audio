@@ -1233,6 +1233,20 @@
           58788274
         ],
         "why": "CI's Linux job on 151884d (run 52877231751), 50,295 fewer. The record was passed between: 59,005,273 on 9cc960e (run 52828691533), with a near sound narrowed (AUD-30's step 7a). A voice's and a panner's attributes, moved out of the parameter pool into the node's own block (d542de8), then took off more than a cone (c6236d6) and a low-pass a voice (f986988) put on, 216,999 between the two runs. In a container on aarch64, commit by commit: 60,973,525, then 60,596,225, 60,702,941 and 60,891,924. No sound of the scene has a cone or a filter to run, and its golden is unchanged."
+      },
+      {
+        "date": "2026-12-31",
+        "kama": "0.9.1232+g94f35abb",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          58770009,
+          58770009,
+          58770009
+        ],
+        "why": "CI's Linux job on 89e0917 (run 52922615956), 18,265 fewer, with a voice narrowed wherever it is and from half its refDistance (AUD-30's step 7, decision 136): one more product in a voice's width, and other pans in the scene. Which of the two took them off was not told apart."
       }
     ]
   }

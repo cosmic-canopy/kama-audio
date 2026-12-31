@@ -1966,8 +1966,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
            again. The tests are 1,235 cases natively and 1,213 on wasm.
          - *The rest was heard and stands:* the height's 1, a cone, the air at 1, and a wall at 0.3 and 800 Hz.
        - **Next:**
-         0. *The start:* read CI on this session's last push. Its Linux job holds sfx's and the loop's instruction counts, and one is
-            red by the product a voice's width now takes unless a later commit here records it.
+         0. *The start:* read CI on this session's last push. On `89e0917` (run 52922615956) Linux was green, the loop's instructions
+            at their record and sfx's 18,265 a second of audio under theirs, recorded since.
          1. **AUD-30's step 7, from 7f on** (ROADMAP_DETAIL.md § AUD-30, step 7): Doppler, which reads `unitsPerMetre` and an
             emitter's velocity; head-relative sounds and several listeners; and sfx's uses, the FEATURES rows that name sfx.
             Each opens with a question for the owner. Doppler gets its control on the bench, and is heard the same way: the

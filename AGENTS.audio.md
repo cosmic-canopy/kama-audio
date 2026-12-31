@@ -9213,6 +9213,32 @@ Those questions stay in kyoten's `audio.md`.
      - **What it costs:** 8 B a side of each voice node's own block, 376 B where it was 360, 8 more of each voice, and one
        product a voice's width is worked by.
 
+137. **Decided on 2026-12-31: Doppler, off until a sound asks for it** (step 7f, asked as the roadmap has it). The owner's
+     answer: off in the package, and in kyoten on at real air's strength, a game changing it for all its sounds or for one.
+     - **What it is.** A sound's `dopplerFactor`, the name Web Audio's listener once had: 0 by default, 1 as much as air
+       bends a pitch, any finite number from 0, on `SoundOptions`, `SoundRecord` and `Sound.setDopplerFactor`, live as its
+       other placing settings are. A placed voice's alone. Its pitch is times (c − k·vl) / (c − k·vs), as OpenAL's and
+       miniaudio's: `vs` and `vl` are the parts of its velocity and of the listener's along the line from it to the
+       listener, `k` its factor, and `c` 343.3 m/s, Web Audio's and OpenAL's, times the mixer's `unitsPerMetre`. Held
+       from an eighth to eight, Godot's, so at or past the speed of sound nothing is divided by 0. At the listener's own
+       place there is no line and no shift, and a voice and a listener that move alike have none, to the bit.
+     - **No speed of sound of its own:** only `k / c` is ever read, so under water is a factor of 0.23. FMOD and Wwise have
+       a factor and a scale of units; OpenAL's second number says nothing the first cannot.
+     - **From velocities, as the program sets them** (decision 133's 6e2), never from how far a place moved: a teleport
+       would be a shriek, and a place set late a wobble. A program that sets none hears none.
+     - **`playbackRate` and `detune` stay read once a quantum,** Web Audio's rule, against the roadmap's plan of both read
+       at every sample. Modelled before building, a source at 30 m/s passing 3 m off, the phase error of a 1 kHz tone in
+       dB: a glide of 10 ms to where the source is, as a curve's pitch moves, −41 at 60 fps and −20 at an uneven 30; the
+       same read at every sample, −40, no better. The roughness is the staircase of the frames, not of the quanta.
+     - **So each update aims the pitch at where the two will be,** one update on and then two, from their velocities, by two
+       ramps that meet (`rampNow`, `rampAfter`, decision 133): −56 and −32 in the model, and about 15 ms less behind. The
+       second holds a frame that comes late. Nothing is sent where nothing changed, and one that stops being moved comes to
+       rest at the shift of where it is.
+     - **An update lands late by as much as the device renders at once,** and by another much each time, which the model above
+       left out: with bursts of 512 frames the aimed pitch is −33 against the glide's −29, and with bursts of 1,024, −26
+       against −24. Aimed from when it lands, by a clock smoothed over the updates, −51 and −44. So on a real output each
+       aim is moved by how late it lands, against the usual; an offline render has no such clock and lands where it is.
+
 ## Where the truth is
 
 - **This repository's documents, each to one purpose:**

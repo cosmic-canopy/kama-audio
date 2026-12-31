@@ -1966,7 +1966,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
            again. The tests are 1,235 cases natively and 1,213 on wasm.
          - *The rest was heard and stands:* the height's 1, a cone, the air at 1, and a wall at 0.3 and 800 Hz.
        - **Next:**
-         0. *The start:* read CI on this session's last push, its Mac above all. On `89e0917` (run 52922615956) Linux and Windows were
+         0. *The start:* CI on this session's last push, `701a204` (run 52958223544), is green on all three jobs, its Mac's the
+            first to hold the bench's script whole. On `89e0917` (run 52922615956) Linux and Windows were
             green, the loop's instructions at their record and sfx's 18,265 a second of audio under theirs, recorded since; and
             the Mac failed 7 of the bench's 31 holds in Chrome for Testing, the first of its jobs to run them, no runner having
             taken the two before. The sound was right and the script was not: it averaged a level over the readings there were,

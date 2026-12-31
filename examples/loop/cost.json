@@ -938,6 +938,20 @@
           1535451
         ],
         "why": "CI's Linux job on c052e4b (run 52395545000). The move from kama 0.9.1136 to 0.9.1232, kyoten's, with the port it needed: read-only reads through a named accessor, and each buffer held in a type that cannot be copied (KAMA_GAPS.md KAUD-22); not told apart. The scene and its golden are unchanged."
+      },
+      {
+        "date": "2026-12-30",
+        "kama": "0.9.1232+g94f35abb",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          1495701,
+          1495701,
+          1495701
+        ],
+        "why": "CI's Linux job on 151884d (run 52877231751), 39,750 fewer. 44,625 fewer had come by 9cc960e (run 52828691533: 1,490,826), not told apart between the commits since the record. Attributes in a node's own block (d542de8) and a voice's low-pass (f986988) then put 4,875 on, of a scene with no voice: in a container on aarch64, 2,250 and 4,125. Its golden is unchanged."
       }
     ]
   }

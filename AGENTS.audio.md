@@ -1946,8 +1946,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
            and 16 cases passed. The tests are 1,234 cases natively and 1,212 on wasm.
          - *Filed:* AUD-62, a curve over a voice's cutoff, and AUD-63, the direct sound occluded alone.
        - **Next:**
-         0. *The start:* read CI on this session's last push. Its Linux job is red on sfx's and the loop's instruction counts until
-            they are recorded from it, unless a later commit here says they are.
+         0. *The start:* read CI on this session's last push, which holds the two instruction counts recorded from the run
+            before it (`151884d`, run 52877231751: Linux and Windows green, macOS given no runner by GitHub).
          1. *The owner's ear on the bench,* on headphones (`.scratch/bench/play.sh` opens it on the Mac): what 7a's defaults, 2 and
             1, do; a source turned away with a cone; one dragged 30 and 100 m off, the air on and off; and a wall. The strength of
             the air in kyoten, 1, stays or moves by it.

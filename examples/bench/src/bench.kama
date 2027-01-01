@@ -10,6 +10,8 @@
 //   placed sound's setting set, on every source's sound at once, as they play; its narrowing near
 //   and above or below turned off, so it is panned by its bearing alone, and back on; the master's volume; and a source
 //   sent flying past the listener, from the left to the right, at a speed and as far ahead as two of the settings say.
+//   And a second listener moved, who hears nothing until a setting gives it a weight: two players on one pair of speakers
+//   (decision 138).
 // - **Each source's velocity is what it does** (decision 137): a flight's own, to the bit, for the bench moves it; and a
 //   dragged one's from its moves, evened over a tenth of a second, a hand's being a pixel at a time. One that jumps goes nowhere.
 //   So its pitch bends as it goes. The bench is told the time at each update, on a clock that runs evenly, for a context's own
@@ -26,17 +28,18 @@ import {
     std::collections::DynamicArray, std::math::sin, std::math::cos, std::math::sqrt, std::math::asin, std::math::atan2, std::math::log2, std::math::exp, std::math::round,
     audio::AudioError, audio::BaseAudioContext, audio::MeterNode, audio::MeterOptions,
     audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Sound, audio::sound::SoundOptions,
-    audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions,
+    audio::sound::Variation, audio::sound::Voice, audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Listener,
     audio::sound::Bus, audio::sound::BusOptions, audio::sound::GameParameter, audio::sound::GameParameterOptions,
     audio::sound::CurvePoint,
     BenchSounds,
 };
 
-export { Bench, Act, Reading, LOOP, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, FLY, NEAR, HEIGHT, REF, ROLLOFF, MOST,
-         INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL, SIDE, BEND, SPEED, ASIDE,
+export { Bench, Act, Reading, LOOP, SOURCES, SETTINGS, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, FLY, EAR, NEAR, HEIGHT, REF, ROLLOFF, MOST,
+         INNER, OUTER, OUTSIDE, AIR, THROUGH, DULL, SIDE, BEND, SPEED, ASIDE, SECOND, LISTENERS,
          sourceName, mixerOptions };
 
 comptime isize SOURCES = 4;
+comptime isize LISTENERS = 2;   // what its context is to hold
 comptime float64 LOOP = 0.5;    // the seconds its loop goes round in, and its meters hold their loudest sample for
 
 // What an act does.
@@ -49,6 +52,7 @@ comptime int32 VOLUME = 5;   // the master's gain to `a`
 comptime int32 FACE = 6;     // source `index` to face `a` degrees round to the right of ahead
 comptime int32 WALL = 7;     // source `index` behind a wall, `a` 1, or not, 0
 comptime int32 FLY = 8;      // source `index` flown past once, then back where it was
+comptime int32 EAR = 9;      // the second listener to `a`, `b` on the ground's plane, `index` 0
 
 // The settings, by an act's `index`.
 comptime isize NEAR = 0;
@@ -66,7 +70,8 @@ comptime isize SIDE = 11;       // how far a source narrows wherever it is
 comptime isize BEND = 12;       // how much its pitch bends as it moves
 comptime isize SPEED = 13;      // a flight's, in m/s
 comptime isize ASIDE = 14;      // and how far ahead of the listener it passes, in metres
-comptime isize SETTINGS = 15;
+comptime isize SECOND = 15;     // how much is heard by the second listener, 0 to 1
+comptime isize SETTINGS = 16;
 
 comptime float64 DEGREES = 57.29577951308232;
 
@@ -311,7 +316,8 @@ type resource Bench<C: BaseAudioContext> {
     DynamicArray<Emitter> emitters;    // where each is
     DynamicArray<Source> sources;
     GameParameter lower;          // what lowers the hum overhead, never moved
-    InlineArray<float64>#(15) set;    // each setting as set, whether the narrowing is on or off
+    Listener other;               // the second, who faces as the first does
+    InlineArray<float64>#(16) set;    // each setting as set, whether the narrowing is on or off
     InlineArray<float64>#(4) faces;   // which way each source faces, in degrees
     InlineArray<bool>#(4) walled;     // and whether it is behind a wall
     bool narrows = true;
@@ -320,16 +326,17 @@ type resource Bench<C: BaseAudioContext> {
     float64 toldAt = -1;              // the moment its last update was told, -1 before its first
 
     private ctor of(Mixer<C> mixer, DynamicArray<Sound> sounds, DynamicArray<Emitter> emitters,
-                    DynamicArray<Source> sources, GameParameter lower) {
+                    DynamicArray<Source> sources, GameParameter lower, Listener other) {
         this.mixer = give mixer;
         this.sounds = give sounds;
         this.emitters = give emitters;
         this.sources = give sources;
         this.lower = give lower;
+        this.other = give other;
         SoundOptions given = SoundOptions.make();
         // No cone but for its level behind, the air's own part, a wall that a hand has yet to put up, and no bend of a pitch.
         this.set = [given.nearSpread, given.heightSpread, given.refDistance, given.rolloffFactor, FARTHEST, given.coneInnerAngle,
-                    given.coneOuterAngle, OUTSIDE_AT_FIRST, 1, 0.3, 800, given.sideSpread, given.dopplerFactor, 30, 3];
+                    given.coneOuterAngle, OUTSIDE_AT_FIRST, 1, 0.3, 800, given.sideSpread, given.dopplerFactor, 30, 3, 0];
         this.faces = [0, 115, -125, 0];
         this.walled = [false; (4)];
     }
@@ -390,7 +397,12 @@ type resource Bench<C: BaseAudioContext> {
         points.add(item: CurvePoint.of(at: 0, to: -600));
         Result<Unit, AudioError> curved = sounds[3].setPitchCurve(parameter: lower, points: points.view());
         match (curved) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
-        Bench<C> bench = Bench.of(mixer: give m, sounds: give sounds, emitters: give emitters, sources: give sources, lower: give lower);
+        // Behind on the right, clear of the four, and unheard by until it is given a weight.
+        Optional<Listener> second = m.listenerAt(index: 1);
+        Listener other = match (give second) { case Some(value: x): give x; case None: { return Result::Err(error: AudioError::NotSupported); } };
+        Result<Unit, AudioError> stood = other.setPosition(x: 2, y: 0, z: 2);
+        match (stood) { case Ok(value: u): {} case Err(error: e): { return Result::Err(error: e); } };
+        Bench<C> bench = Bench.of(mixer: give m, sounds: give sounds, emitters: give emitters, sources: give sources, lower: give lower, other: give other);
         i = 0;
         while (i < SOURCES) {
             Result<Unit, AudioError> r = bench.face(index: i, degrees: bench.faces[i]);
@@ -410,11 +422,16 @@ type resource Bench<C: BaseAudioContext> {
 
     public const fn float64 level() { return this.volume; }
 
+    // Where the second listener is.
+    public const fn float64 otherX() { return cast<float64>(this.other.positionX()); }
+
+    public const fn float64 otherZ() { return cast<float64>(this.other.positionZ()); }
+
     // What a hand did, done: "" or why not. One the bench has no source or setting for, or no number for, changes nothing.
     public fn string apply(Act act) {
         if (!(act.a - act.a == 0) || !(act.b - act.b == 0)) { return "an act's value is not a number"; }
-        isize kinds = act.kind == SET ? SETTINGS : SOURCES;
-        if (act.kind < MOVE || act.kind > FLY || act.index < 0 || act.index >= kinds) { return "an act the bench has no part for"; }
+        isize kinds = act.kind == SET ? SETTINGS : (act.kind == EAR ? 1 : SOURCES);
+        if (act.kind < MOVE || act.kind > EAR || act.index < 0 || act.index >= kinds) { return "an act the bench has no part for"; }
         Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);
         if (act.kind == MOVE) {
             float32 y = this.emitters[act.index].positionY();
@@ -437,6 +454,8 @@ type resource Bench<C: BaseAudioContext> {
             r = this.setAll(index: NEAR, value: this.set[NEAR]);
             match (r) { case Ok(value: u): { r = this.setAll(index: HEIGHT, value: this.set[HEIGHT]); } case Err(error: e): {} };
             match (r) { case Ok(value: u): { r = this.setAll(index: SIDE, value: this.set[SIDE]); } case Err(error: e): {} };
+        } else if (act.kind == EAR) {
+            r = this.other.setPosition(x: cast<float32>(act.a), y: 0, z: cast<float32>(act.b));
         } else if (act.kind == FACE) {
             r = this.face(index: act.index, degrees: act.a);
         } else if (act.kind == WALL) {
@@ -468,6 +487,7 @@ type resource Bench<C: BaseAudioContext> {
     // Setting `index` of every source to `value`, its sound's or the wall's before it, a spread to 0 while the narrowing is off;
     // or the refusal of the first, which every one would answer.
     private fn Result<Unit, AudioError> setAll(isize index, float64 value) {
+        if (index == SECOND) { return this.other.setWeight(weight: cast<float32>(value)); }
         isize i = 0;
         while (i < SOURCES) {
             Result<Unit, AudioError> r = Result::Ok(value: Unit::Unit);

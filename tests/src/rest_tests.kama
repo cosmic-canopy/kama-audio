@@ -115,9 +115,9 @@ fn string restCostsNothing() {
     }
     isize sent = flushIn(context: context);
     isize applied = quantumIn(context: context);
-    // Each parameter made is ended once, 52 of them, the listener's nine among them, and a gain's second place.
+    // Each parameter made is ended once, 53 of them, the listener's ten among them, and a gain's second place.
     int64 first = workOf(context: context, what: ENDED);
-    if (first < 52 || first > 55) { return "the quantum the makes land in ended ${first} parameters, where the 52 made, and no more than their places' 55, were due"; }
+    if (first < 53 || first > 56) { return "the quantum the makes land in ended ${first} parameters, where the 53 made, and no more than their places' 56, were due"; }
     why = worked(context: context, ended: first, staged: 8, nodes: 4, moment: "the quantum the makes land in");
     if (!why.isEmpty()) { return why; }
     applied = quantumIn(context: context);

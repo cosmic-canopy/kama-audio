@@ -15,19 +15,21 @@
 // - **A voice's three spreads** (decisions 134 and 136) are attributes of the same kind past a panner's, which no `PannerNode`
 //   has: `nearSpread` finite and at least 0, and `heightSpread` and `sideSpread` from 0 to 1; and so is what muffles it (decision 135):
 //   `airAbsorption` finite and at least 0, `occlusionGain` from 0 to 1, `occlusionFrequency` finite and above 0, and
-//   `occlusionTime` at least 0 and no longer than the graph counts in frames.
+//   `occlusionTime` at least 0 and no longer than the graph counts in frames. So is who hears it (decision 138):
+//   `headRelative`, kept as 1 or 0, and `listenerMask`, a bit a listener, each of which takes any value.
 
 import { audio::PannerOptions, audio::PanningModelType, audio::DistanceModelType, audio::AudioError, NodeHold,
          PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER,
          CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, SIDE_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN, OCCLUSION_FREQUENCY,
-         OCCLUSION_TIME, finite, frameAt };
+         OCCLUSION_TIME, HEAD_RELATIVE, LISTENER_MASK, finite, frameAt };
 
 export { placeRefusal, placeAssigns, assignPlace, modelValue, panningModelOf, setPanningModelOf, distanceModelOf,
          setDistanceModelOf, refDistanceOf, setRefDistanceOf, maxDistanceOf, setMaxDistanceOf, rolloffFactorOf,
          setRolloffFactorOf, coneInnerAngleOf, setConeInnerAngleOf, coneOuterAngleOf, setConeOuterAngleOf, coneOuterGainOf,
          setConeOuterGainOf, spreadsInRange, nearSpreadOf, setNearSpreadOf, heightSpreadOf, setHeightSpreadOf, sideSpreadOf, setSideSpreadOf, keepPlace,
          mufflingInRange, airAbsorptionOf, setAirAbsorptionOf, occlusionGainOf, setOcclusionGainOf, occlusionFrequencyOf,
-         setOcclusionFrequencyOf, occlusionTimeOf, setOcclusionTimeOf };
+         setOcclusionFrequencyOf, occlusionTimeOf, setOcclusionTimeOf, headRelativeOf, setHeadRelativeOf, listenerMaskOf,
+         setListenerMaskOf };
 
 // The attribute `which`, by its index in a panner, which the node's own block keeps past its parameters (decision 135),
 // and its set.
@@ -287,4 +289,18 @@ fn float64 occlusionTimeOf(const ref NodeHold h, int32 first) { return placeKept
 fn Result<Unit, AudioError> setOcclusionTimeOf(ref NodeHold h, int32 first, float64 occlusionTime) {
     if (!occlusionTimeInRange(value: occlusionTime, rate: h.sampleRate())) { return Result::Err(error: AudioError::Range); }
     return keepPlace(h: h, first: first, which: OCCLUSION_TIME, value: occlusionTime);
+}
+
+// Whether a voice's place is measured from its listener's head, false by default.
+fn bool headRelativeOf(const ref NodeHold h, int32 first) { return placeKept(h: h, which: HEAD_RELATIVE) != 0; }
+
+fn Result<Unit, AudioError> setHeadRelativeOf(ref NodeHold h, int32 first, bool headRelative) {
+    return keepPlace(h: h, first: first, which: HEAD_RELATIVE, value: headRelative ? 1 : 0);
+}
+
+// Which listeners hear a voice, a bit each from the lowest, every one by default.
+fn uint8 listenerMaskOf(const ref NodeHold h, int32 first) { return cast<uint8>(placeKept(h: h, which: LISTENER_MASK)); }
+
+fn Result<Unit, AudioError> setListenerMaskOf(ref NodeHold h, int32 first, uint8 listenerMask) {
+    return keepPlace(h: h, first: first, which: LISTENER_MASK, value: cast<float64>(listenerMask));
 }

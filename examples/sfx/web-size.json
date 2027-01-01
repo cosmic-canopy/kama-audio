@@ -771,6 +771,18 @@
           },
           "code": 281904,
           "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): about 8.7 KB of it kama's, the check each element read through a context's or a mixer's state now carries (KAUD-33), and 1.7 KB the package's move to its const rules, where a node's copy and drop are small enough that clang writes them out at each of their sites"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 209089,
+            "sfx.js": 14027,
+            "sfx-worklet.js": 69528
+          },
+          "code": 292644,
+          "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the engine's table of ears and its pan among them, as in loop's, 3.4 KB a module; and the mixer's, its voices weighed, steered and driven by the nearest and the next, its listeners' weights fading, and an emitter's two settings. Measured at the commit before it, this build was 281637 B."
         }
       ]
     },
@@ -1480,6 +1492,17 @@
           },
           "code": 217352,
           "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): about 8.7 KB of it kama's, the check each element read through a context's or a mixer's state now carries (KAUD-33), and 1.7 KB the package's move to its const rules, where a node's copy and drop are small enough that clang writes them out at each of their sites"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 210275,
+            "sfx.js": 14051
+          },
+          "code": 224326,
+          "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the engine's table of ears and its pan among them, as in loop's, 3.4 KB a module; and the mixer's, its voices weighed, steered and driven by the nearest and the next, its listeners' weights fading, and an emitter's two settings. Measured at the commit before it, this build was 217028 B."
         }
       ]
     }

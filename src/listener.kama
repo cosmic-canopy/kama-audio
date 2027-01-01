@@ -1,26 +1,37 @@
 // audio::AudioListener, Web Audio's `AudioListener` (AUD-30's first part; decisions 3 and 105): where a context's
 // panners are heard from, its position and the directions it faces and holds up.
 //
-// - **Every context has one, its own:** `context.listener()`, Web Audio's `listener` attribute, the same nine parameters
+// - **Every context has one, its own:** `context.listener()`, Web Audio's `listener` attribute, the same parameters
 //   from every call. Its parameters are the context's, past the pool (decision 105), so it takes nothing from
 //   `parameterCapacity`, and a program never makes or releases it.
-// - **Nine a-rate parameters, unbounded:** `positionX()` to `positionZ()`, 0 by default; `forwardX()` to `forwardZ()`,
+// - **And as many more as it declares** (decision 138), not Web Audio's: `listenerCapacity` of them, `listenerAt(index:)`, the
+//   first `listener()`. Each has a `weight()`, how much is heard by it, from 0 to 1, the first's 1 and every other's 0 from
+//   the make, so one joins as it is given a weight and two cross as one's rises and the other's falls. A `VoiceNode`
+//   is heard by each its `listenerMask()` names; a `PannerNode`, Web Audio's, by the first alone, whatever its weight.
+// - **Nine a-rate parameters of Web Audio's, unbounded:** `positionX()` to `positionZ()`, 0 by default; `forwardX()` to `forwardZ()`,
 //   0, 0, -1; and `upX()` to `upZ()`, 0, 1, 0. Each is automated as any `AudioParam`, and its timeline lives as long as
 //   the context.
 // - **A handle holds the context's state,** as the destination's does: `copy` shares it, and the state lives while any
 //   handle holds it.
 
-import { audio::graph::ContextState, audio::graph::NodeHold, AudioMemory, AudioParam, std::memory::Shared };
+import { audio::graph::ContextState, audio::graph::NodeHold, audio::graph::LISTENER_WEIGHT, AudioMemory, AudioParam, std::memory::Shared };
 
 export { AudioListener };
 
 type resource AudioListener implements Copyable<This>(bare: give) {
     Shared<ContextState, AudioMemory> state;
+    int32 index = 0;
 
-    // The listener of the context whose state is `state`. Its type is in `audio::graph`, so only the package makes one.
-    public ctor of(Shared<ContextState, AudioMemory> state) { this.state = give state; }
+    // Listener `index` of the context whose state is `state`. Its type is in `audio::graph`, so only the package makes one.
+    public ctor of(Shared<ContextState, AudioMemory> state, int32 index) {
+        this.state = give state;
+        this.index = index;
+    }
 
-    public ctor copy(ref AudioListener source) { this.state = copy source.state; }
+    public ctor copy(ref AudioListener source) {
+        this.state = copy source.state;
+        this.index = source.index;
+    }
 
     // Web Audio's `positionX`, `positionY` and `positionZ`: 0 by default.
     public fn AudioParam positionX() { return this.param(index: 0, fallback: 0); }
@@ -43,8 +54,16 @@ type resource AudioListener implements Copyable<This>(bare: give) {
 
     public fn AudioParam upZ() { return this.param(index: 8, fallback: 0); }
 
+    // How much is heard by it (decision 138), not Web Audio's: a-rate, 1 by default for the context's first and 0 for each
+    // other, its nominal range [0, 1], to which the render clamps it.
+    public fn AudioParam weight() {
+        NodeHold h = NodeHold.listener(state: copy this.state, index: cast<int64>(this.index));
+        return AudioParam.ranged(hold: give h, index: cast<int32>(LISTENER_WEIGHT), defaultValue: this.index == 0 ? 1 : 0, minValue: 0,
+                                 maxValue: 1);
+    }
+
     fn AudioParam param(int32 index, float32 fallback) {
-        NodeHold h = NodeHold.listener(state: copy this.state);
+        NodeHold h = NodeHold.listener(state: copy this.state, index: cast<int64>(this.index));
         return AudioParam.of(hold: give h, index: index, defaultValue: fallback);
     }
 }

@@ -2,8 +2,8 @@
 // (AUD-30's second part, step 6e1; AGENTS.audio.md decision 133), `audio::sound::ParameterType`'s but the game's.
 //
 // - **`Sense`** is which of them one is, `None` for one the game sets.
-// - **`Vantage`** is the listener as its mixer was last told it, and a voice's place and velocity, the listener's own
-//   until it is given its own, so a voice played nowhere is at it and goes with it, facing no way. The angles are
+// - **`Vantage`** is one listener as its mixer was last told it, or its head alone, and a voice's place, facing and velocity
+//   beside it (`listeners.kama` says whose). The angles are
 //   the panner's own (`azimuthOf`, `coneAngle`), so a sound's curve by one and its pan or its cone never differ.
 // - **Which way each faces** (decision 135), FMOD's three: how far the listener is off the way the voice faces, 0 to 180
 //   degrees; how far round to the right of the listener's forward the voice faces, on the listener's plane, −180 to 180;
@@ -12,7 +12,7 @@
 // - **How much the voice's pitch is shifted** (decision 137), the Doppler effect, by each velocity's part along the line
 //   between the two, now or some seconds on, both going on as they go.
 
-import { audio::graph::Vec3, audio::graph::distanceTo, audio::graph::azimuthOf, audio::graph::elevationOf, audio::graph::coneAngle, MOST_FLOAT,
+import { audio::graph::Vec3, audio::graph::Ear, audio::graph::distanceTo, audio::graph::azimuthOf, audio::graph::elevationOf, audio::graph::coneAngle, MOST_FLOAT,
          std::math::log2 };
 
 export { Sense, senses, Vantage, SPEED_OF_SOUND };
@@ -59,10 +59,9 @@ type value Vantage {
     Vec3 earGoes;
     Vec3 forward;
     Vec3 up;
-    public int64 moves = 0;      // how often the listener had moved, turned or gone another way
 
-    // From the listener whose place, forward, up and velocity `listener` holds, set elsewhere `moves` times.
-    public ctor of(const ref InlineArray<float32>#(12) listener, int64 moves) {
+    // From the listener whose place, forward, up and velocity `listener` holds: the voice at it, going with it, facing no way.
+    public ctor of(const ref InlineArray<float32>#(12) listener) {
         this.ear = Vec3.of(x: cast<float64>(listener[0]), y: cast<float64>(listener[1]), z: cast<float64>(listener[2]));
         this.forward = Vec3.of(x: cast<float64>(listener[3]), y: cast<float64>(listener[4]), z: cast<float64>(listener[5]));
         this.up = Vec3.of(x: cast<float64>(listener[6]), y: cast<float64>(listener[7]), z: cast<float64>(listener[8]));
@@ -70,23 +69,33 @@ type value Vantage {
         this.voice = this.ear;
         this.voiceFaces = Vec3.of(x: 0, y: 0, z: 0);
         this.voiceGoes = this.earGoes;
-        this.moves = moves;
     }
 
-    // The voice is at `x`, `y`, `z`, and stands still.
-    public fn void place(float32 x, float32 y, float32 z) {
-        this.voice = Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z));
-        this.go(x: 0, y: 0, z: 0);
+    // From the head alone: at 0, facing -Z with up Y, going nowhere (decision 138).
+    public ctor ofHead() {
+        Vec3 none = Vec3.of(x: 0, y: 0, z: 0);
+        this.ear = none;
+        this.forward = Vec3.of(x: 0, y: 0, z: -1);
+        this.up = Vec3.of(x: 0, y: 1, z: 0);
+        this.earGoes = none;
+        this.voice = none;
+        this.voiceFaces = none;
+        this.voiceGoes = none;
     }
 
-    // The voice faces `x`, `y`, `z`.
-    public fn void face(float32 x, float32 y, float32 z) {
-        this.voiceFaces = Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z));
+    // The voice is at `at`, faces `faces` and goes at `goes`.
+    public fn void place(Vec3 at, Vec3 faces, Vec3 goes) {
+        this.voice = at;
+        this.voiceFaces = faces;
+        this.voiceGoes = goes;
     }
 
-    // The voice goes at `x`, `y`, `z`.
-    public fn void go(float32 x, float32 y, float32 z) {
-        this.voiceGoes = Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z));
+    // The voice goes with the listener, and at `goes` from its head besides, turned as its head is.
+    public fn void ride(Vec3 goes) {
+        Ear e = Ear.facing(place: this.ear, forward: this.forward, up: this.up);
+        this.voiceGoes = Vec3.of(x: this.earGoes.x + e.right.x * goes.x + e.up.x * goes.y - e.forward.x * goes.z,
+                                 y: this.earGoes.y + e.right.y * goes.x + e.up.y * goes.y - e.forward.y * goes.z,
+                                 z: this.earGoes.z + e.right.z * goes.x + e.up.z * goes.y - e.forward.z * goes.z);
     }
 
     // What `sense` reads from here, a distance or a speed past what a float32 holds the most it does.

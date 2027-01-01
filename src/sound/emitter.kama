@@ -19,6 +19,12 @@
 //   `setOcclusion(gain:, frequency:)`, a level through it and a low-pass's cutoff in Hz, 1 and 20,000, open, until set. Each
 //   placed voice at it is heard through both from the mixer's next update, gliding over `occlusionTime`, 0.1 s by default, and
 //   a play begins through them. A steal weighs the level.
+// - **It may be fixed to the listener's head** (decision 138), `EmitterOptions.headRelative`: its position, its facing and its
+//   velocity are then measured from the head, which is at 0, 0, 0 facing 0, 0, -1 with up 0, 1, 0, so a radio in a helmet, or
+//   a gun at the player's lower right, stays there however the player turns. It is the emitter's, not the sound's, so one
+//   gunshot plays in the player's hands and across the street.
+// - **It is heard by every listener, or by those it names** (decision 138), `EmitterOptions.listenerMask`, a bit each, the
+//   first's the lowest (`audio::sound::Listener.index`), so a sound may be one player's alone. Both are fixed at its make.
 // - **It has a velocity, the program's to set** (decision 133), `setVelocity(x:, y:, z:)` in the program's units a
 //   second, 0 until set: what a curve by its voices' speed reads (`audio::sound::ParameterType`). It moves nothing.
 // - **It may hold a game parameter's value of its own** (decision 133, `audio::sound::GameParameter`), which the curves
@@ -48,6 +54,8 @@ type value EmitterOptions {
     public float64 occlusionGain = 1;      // the level through what stands between it and the listener, 1 open (decision 135)
     public float64 occlusionFrequency = 20000;   // and its low-pass's cutoff in Hz, open from 20,000
     public float64 occlusionTime = 0.1;    // the seconds a change of either glides over
+    public bool headRelative = false;      // its position, orientation and velocity measured from the listener's head (decision 138)
+    public uint8 listenerMask = 255;       // which listeners hear what is placed at it, a bit each, every one by default
 
     public ctor make() {}
 }
@@ -94,6 +102,10 @@ type resource EmitterState {
 
     // The context's sample rate, by which its smoothing time is counted in frames.
     public const fn float32 sampleRate() { return this.mixer.sampleRate(); }
+
+    public const fn bool headRelative() { return this.place.headRelative(); }
+
+    public const fn uint8 listenerMask() { return this.place.listenerMask(); }
 
     // Where it is, shared.
     public fn Shared<EmitterPlace, AudioMemory> shared() { return copy this.place; }
@@ -152,7 +164,9 @@ type resource Emitter implements Copyable<This>(bare: give) {
                                                          facesX: options.orientationX, facesY: options.orientationY,
                                                          facesZ: options.orientationZ, smoothingTime: options.smoothingTime,
                                                          between: Occlusion.of(gain: options.occlusionGain, frequency: options.occlusionFrequency,
-                                                                               time: options.occlusionTime), memory: memory);
+                                                                               time: options.occlusionTime),
+                                                         headRelative: options.headRelative, listenerMask: options.listenerMask,
+                                                         memory: memory);
         Shared<EmitterPlace, AudioMemory> place = match (give placed) {
             case Some(value: p): give p;
             case None: { return Result::Err(error: AudioError::OutOfMemory); }
@@ -167,6 +181,11 @@ type resource Emitter implements Copyable<This>(bare: give) {
     }
 
     public ctor copy(ref Emitter source) { this.state = copy source.state; }
+
+    // Whether it is fixed to the listener's head, and which listeners hear what is placed at it, a bit each, as it was made.
+    public const fn bool headRelative() { return this.state.headRelative(); }
+
+    public const fn uint8 listenerMask() { return this.state.listenerMask(); }
 
     // Where it was last set, Web Audio's `positionX`, `positionY` and `positionZ`.
     public const fn float32 positionX() { return this.state.x(); }

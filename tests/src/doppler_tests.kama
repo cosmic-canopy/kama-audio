@@ -17,7 +17,7 @@ import { Tally, named, noted, playedFrom, readyIn, sampleAt, keptSamples, update
          audio::sound::Emitter, audio::sound::EmitterOptions, audio::sound::Voice, audio::sound::GameParameter, audio::sound::ParameterType,
          std::collections::DynamicArray, std::math::sqrt, std::math::log2, std::math::log10, std::math::pow, std::math::abs, std::random::Rng, std::memory::Owned };
 
-export { dopplerTests };
+export { dopplerTests, rampSound, airOptions, goes, pitchIs };
 
 comptime float64 SOUND = 343.3;
 comptime float64 RATE = 48000;

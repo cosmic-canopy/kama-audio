@@ -52,7 +52,8 @@
 <body>
 <h1>Listening bench</h1>
 <p>You are the head in the middle, facing up the page. Turn a sound on, then drag its dot around you. The line from your
-  head points to where that sound is heard, from its level in each ear.</p>
+  head points to where that sound is heard, from its level in each ear. The faint head is a second player on the same
+  speakers: drag it, and turn up how much it hears.</p>
 <p id="fault" role="alert"></p>
 <main>
   <div id="left">
@@ -107,6 +108,11 @@
         <input type="range" id="set10" min="100" max="5000" step="50"><output for="set10"></output></div>
     </section>
     <section>
+      <h2>Two players on one pair of speakers</h2>
+      <div class="row"><label for="set15">How much the second hears<small>weight: 0 is you alone, 1 both alike</small></label>
+        <input type="range" id="set15" min="0" max="1" step="0.05"><output for="set15"></output></div>
+    </section>
+    <section>
       <h2>How its pitch bends as it moves</h2>
       <div class="row"><label for="set12">How much it bends<small>dopplerFactor: 1 is real</small></label>
         <input type="range" id="set12" min="0" max="4" step="0.1"><output for="set12"></output></div>
@@ -120,9 +126,10 @@
 <script>
   (function () {
     // The acts' kinds and the state's order, src/bench.kama's and src/page.kama's.
-    const MOVE = 0, RAISE = 1, SOUND = 2, SET = 3, NARROW = 4, VOLUME = 5, FACE = 6, WALL = 7, FLY = 8;
-    const SETTINGS = 15, HEAD = 2 + SETTINGS, EACH = 13;
-    const DIGITS = [1, 2, 1, 1, 1, 0, 0, 2, 1, 2, 0, 2, 1, 0, 1];
+    const MOVE = 0, RAISE = 1, SOUND = 2, SET = 3, NARROW = 4, VOLUME = 5, FACE = 6, WALL = 7, FLY = 8, EAR = 9;
+    const SETTINGS = 16, OTHER = 2 + SETTINGS, HEAD = OTHER + 2, EACH = 13;
+    const DIGITS = [1, 2, 1, 1, 1, 0, 0, 2, 1, 2, 0, 2, 1, 0, 1, 2];
+    const SECOND = 1000;    // what a hand holds when it holds the second listener
     const MID = 320, HIT = 22;
     let perMetre = 80;      // the map's scale: 4 m from the head to its edge, 40 or 200
     const TINTS = ['#e69f00', '#56b4e9', '#ff7f6b', '#3fc79a'];
@@ -146,6 +153,7 @@
     // Where source `s` is drawn: at the map's edge where it is past it.
     const inside = (v) => Math.max(10, Math.min(630, MID + v * perMetre));
     const spot = (s) => ({ x: inside(s.x), y: inside(s.z) });
+    const other = () => ({ x: state[OTHER], z: state[OTHER + 1], weight: state[2 + 15] });
     const decibels = (level) => level < 0.0001 ? SILENT : 20 * Math.log10(level);
     const number = (value, digits) => value.toFixed(digits).replace('-', '\u2212');
     const signed = (value, more, less, none) => {
@@ -215,13 +223,15 @@
         const d = Math.hypot(s.x - MID - p.x * perMetre, s.y - MID - p.z * perMetre);
         if (d <= nearest) { nearest = d; held = i; }
       }
+      const o = spot(other());
+      if (Math.hypot(o.x - MID - p.x * perMetre, o.y - MID - p.z * perMetre) < nearest) held = SECOND;
       if (held >= 0) { map.classList.add('held'); e.preventDefault(); }
     });
     // On the window, so a drag that leaves the map still ends.
     window.addEventListener('pointermove', (e) => {
       if (held < 0) return;
       const p = metres(e);
-      push(MOVE, held, within(p.x), within(p.z));
+      push(held === SECOND ? EAR : MOVE, held === SECOND ? 0 : held, within(p.x), within(p.z));
     });
     const drop = () => { held = -1; map.classList.remove('held'); };
     window.addEventListener('pointerup', drop);
@@ -234,20 +244,20 @@
         input.dispatchEvent(new Event('input', { bubbles: true }));
         return +input.value === value;
       };
-      if (kind === MOVE) {
+      if (kind === MOVE || kind === EAR) {
         // The nearest map that holds where it is going, chosen as a hand chooses it.
         const far = Math.max(Math.abs(a), Math.abs(b));
         const reach = far < 3.9 ? '80' : far < 39 ? '8' : '1.6';
         if ($('reach').value !== reach) { $('reach').value = reach; $('reach').dispatchEvent(new Event('change', { bubbles: true })); }
         const r = map.getBoundingClientRect();
-        const on = spot(of(index));
+        const on = spot(kind === EAR ? other() : of(index));
         const from = { x: (on.x - MID) / perMetre, z: (on.y - MID) / perMetre };
         const at = (type, x, z) => (type === 'pointerdown' ? map : window).dispatchEvent(new PointerEvent(type, {
           bubbles: true, cancelable: true, pointerId: 1, isPrimary: true,
           clientX: r.left + (MID + x * perMetre) * r.width / 640, clientY: r.top + (MID + z * perMetre) * r.width / 640,
         }));
         at('pointerdown', from.x, from.z);
-        const took = held === index;
+        const took = held === (kind === EAR ? SECOND : index);
         for (let i = 1; i <= 4; i++) at('pointermove', from.x + (a - from.x) * i / 4, from.z + (b - from.z) * i / 4);
         at('pointerup', a, b);
         return took && held < 0;
@@ -332,11 +342,19 @@
         g.beginPath(); g.moveTo(MID + 20 * Math.sin(heard), MID - 20 * Math.cos(heard));
         g.lineTo(MID + 62 * Math.sin(heard), MID - 62 * Math.cos(heard)); g.stroke();
       }
-      // The head: its nose ahead and its ears.
-      g.fillStyle = '#c9ced6';
-      g.beginPath(); g.moveTo(MID - 5, MID - 12); g.lineTo(MID, MID - 20); g.lineTo(MID + 5, MID - 12); g.fill();
-      g.beginPath(); g.ellipse(MID - 14, MID, 3, 6, 0, 0, 2 * Math.PI); g.ellipse(MID + 14, MID, 3, 6, 0, 0, 2 * Math.PI); g.fill();
-      g.beginPath(); g.arc(MID, MID, 13, 0, 2 * Math.PI); g.fill();
+      // Each head, its nose ahead and its ears: the second as solid as it hears.
+      const head = (x, y, solid) => {
+        g.globalAlpha = solid; g.fillStyle = '#c9ced6';
+        g.beginPath(); g.moveTo(x - 5, y - 12); g.lineTo(x, y - 20); g.lineTo(x + 5, y - 12);
+        g.moveTo(x - 11, y); g.ellipse(x - 14, y, 3, 6, 0, 0, 2 * Math.PI);
+        g.moveTo(x + 17, y); g.ellipse(x + 14, y, 3, 6, 0, 0, 2 * Math.PI);
+        g.moveTo(x + 13, y); g.arc(x, y, 13, 0, 2 * Math.PI); g.fill(); g.globalAlpha = 1;
+      };
+      const second = spot(other());
+      head(second.x, second.y, 0.3 + 0.7 * other().weight);
+      g.fillStyle = '#8b929c';
+      g.fillText('second listener', second.x, second.y + 28);
+      head(MID, MID, 1);
       // Each cone, its full level's part and its fading's, where the settings give one; and a wall, across the way to the head.
       const inner = Math.min(state[7], 360) / 2, outer = Math.max(Math.min(state[8], 360) / 2, inner);
       for (let i = 0; i < rows.length; i++) {

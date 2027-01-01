@@ -4,7 +4,7 @@
 // - **`ParameterState`** is what every handle to a parameter shares, and each curve that reads it: its range, its value
 //   as last set, and where an update found it, on a straight line there at its seek speed; a discrete one's read at the
 //   whole number nearest, `whole`. **`Labels`** is a labelled one's names for its values. One its mixer works out
-//   itself has a `Sense`, which each curve that reads it asks of its voice's `Vantage`, and stays at 0 here.
+//   itself has a `Sense`, which each curve that reads it asks of its voice's `Whereabouts`, and stays at 0 here.
 // - **`OwnValues`** is the values an emitter or a voice holds of its own, each in place of the mixer's for what plays
 //   there.
 // - **`Curve`** is a parameter and the points a curve goes through, each the parameter's value, what the curve comes to
@@ -15,7 +15,7 @@
 //   voices are weighed; the snapshots then send each level whose curves moved its way (`Snapshots.turn`). With none set
 //   or on its way, an update visits none. A node's parameters they set are the mixer's own (`DrivenParams`).
 
-import { audio::AudioError, audio::AudioMemory, MixerState, MixLevel, Sense, senses, Vantage, roomForOne, std::memory::Shared, std::memory::Weak,
+import { audio::AudioError, audio::AudioMemory, MixerState, MixLevel, Sense, senses, Whereabouts, Listeners, roomForOne, std::memory::Shared, std::memory::Weak,
          std::collections::DynamicArray, std::collections::FixedArray, std::math::floor };
 
 export { ParameterState, Labels, Line, OwnValue, OwnValues, Curve, Curves, Sum, Parameters, whole };
@@ -321,10 +321,10 @@ type resource Curve {
     // Where its parameter is for the mixer.
     public const fn float64 now() { return this.by.now(); }
 
-    // Whether its parameter is one its mixer works out itself, and what that is from `vantage`.
+    // Whether its parameter is one its mixer works out itself, and what that is from `here` among `by`.
     public const fn bool builtIn() { return this.by.builtIn(); }
 
-    public const fn float64 sensedFrom(const ref Vantage vantage) { return vantage.read(sense: this.by.sensed()); }
+    public const fn float64 sensedFrom(const ref Whereabouts here, const ref Listeners by) { return here.read(by: by, sense: this.by.sensed()); }
 
     public const fn bool isEmpty() { return this.points.length() == 0; }
 
@@ -420,15 +420,15 @@ type resource Curves {
 
     // What they come to together for a voice at `frame` of a clock of `rate` Hz, each at the voice's own value of its
     // parameter in `own`, else at its emitter's in `there`, else at the mixer's; or, by one its mixer works out itself,
-    // at what it is from `vantage`.
-    public const fn Sum sumFor(const ref OwnValues own, const ref OwnValues there, const ref Vantage vantage, int64 frame, float64 rate) {
+    // at what it is from `here` among `by`.
+    public const fn Sum sumFor(const ref OwnValues own, const ref OwnValues there, const ref Whereabouts here, const ref Listeners by, int64 frame, float64 rate) {
         Sum all = Sum.make();
         isize i = 0;
         while (i < this.list.length()) {
             int64 id = this.list[i].parameter();
             Optional<OwnValue> found = own.valueOf(parameter: id);
             if (found.isNone()) { found = there.valueOf(parameter: id); }
-            float64 v = this.list[i].builtIn() ? this.list[i].sensedFrom(vantage: vantage) : this.list[i].now();
+            float64 v = this.list[i].builtIn() ? this.list[i].sensedFrom(here: here, by: by) : this.list[i].now();
             match (found) {
                 case Some(value: o): {
                     v = o.at(frame: frame, rate: rate);

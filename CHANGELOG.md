@@ -15,6 +15,17 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - A page's web code is 4 to 10 KB larger, nearly all of it the checks kama now makes as an element is read through state that
     handles share (KAMA_GAPS.md KAUD-33; AUD-66). A mix costs what it did; a graph of a few nodes about 3 % more
     (KAUD-34), its memory unchanged.
+- Two players are heard on one pair of speakers, a camera fades to another, and a sound stays put on the head (decision 138,
+  2027-01-01). One listener is heard as it was, to the bit.
+  - **`listenerCapacity`** on `OfflineAudioContextOptions` and `AudioContextOptions`, 1 by default and at most 8, and
+    `listenerAt(index:)` on a context and on a mixer, whose answer is a `Listener`: its place, its turn, its velocity, its
+    smoothing time and its **`weight`**, 0 to 1. A placed sound is as loud as for the nearest listener and panned for every one
+    within range, as FMOD Studio's is.
+  - **`EmitterOptions.listenerMask`** says which listeners hear what is placed at an emitter, and **`headRelative`** fixes an
+    emitter to the head. A `VoiceNode` has both, and an `AudioListener` a `weight()`.
+  - **Changed: a `BaseAudioContext` has one method more,** `listenerAt(index:)`.
+  - A context takes 14 KB more of its memory, a table of where its listeners are, and 14 KB for each listener past the first;
+    and a page's web code is 7 KB larger, 11 KB with the mixer.
 - A placed sound's pitch bends as it and the listener move, the Doppler effect (decision 137, 2026-12-31). Off until asked for.
   - **`dopplerFactor`** on `SoundOptions` and `SoundRecord`, with `Sound.setDopplerFactor`: 0 by default, and 1 as much as in
     air, by the velocities `Emitter.setVelocity` and `Mixer.setListenerVelocity` set. A program that sets none hears none.

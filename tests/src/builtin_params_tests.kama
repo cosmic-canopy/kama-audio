@@ -20,7 +20,7 @@ import { Tally, named, noted, playedFrom, readyIn, countedIn, sceneMixer, mixerF
          std::collections::DynamicArray, std::memory::Owned, std::random::Rng, std::math::sqrt, std::math::atan2, std::math::sin, std::math::cos,
          std::serialization::text::json::deserializeJsonBuffer, std::serialization::text::json::serializeJsonBuffer };
 
-export { builtinParamsTests, Axis, Ear, turnedIn, listenAt, less, f32, put, anywhere, builtIn, valueIn, refusedWith, madeFrom };
+export { builtinParamsTests, Axis, Ear, turnedIn, listenAt, less, toOne, rightOf, f32, put, anywhere, builtIn, valueIn, refusedWith, madeFrom };
 
 // ---- where a voice is, worked here alone ------------------------------------------------------------------------------------
 

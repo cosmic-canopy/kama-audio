@@ -1,0 +1,238 @@
+// audio::graph::Ears, where a context's listeners are and how each holds its head at each frame of a quantum (AUD-30's
+// step 7g; AGENTS.audio.md decision 138), worked once for everything placed in the quantum; and who hears what.
+//
+// - **Worked when the first placed node of a quantum asks,** and kept to its end, since no parameter changes inside one
+//   but by its timeline: so a quantum with nothing placed costs the listeners nothing, and each placed node reads its own
+//   parameters and no others.
+// - **A listener still through the quantum is worked at its first frame alone,** and one moving at every frame, the values
+//   its parameters have there as float32s, as a panner reads them (`automation.kama`).
+// - **Its head is three directions of length one** (`Ear`), worked from its `forward` and `up` once a frame rather than
+//   once a node, by the same steps in the same order, so what is panned by it is the same to the bit.
+// - **Who hears a voice is settled once a quantum** (`hearing`): one listener alone and whole, and it is panned by that
+//   one, as a context of one pans; the head, for one measured from it, whose level is the listeners' it is heard by; or
+//   several, or one not whole, and it is panned among them (`among`), at each frame by their weights there.
+
+import { audio::AudioMemory, audio::rt::CapacityError, audio::store::Slots, Automation, Cursor, Chains, Ear, Pan, PanRules,
+         Vec3, panOf, sharesOf, nearnessOf, countsFor, floorOf, QUANTUM, std::math::sqrt };
+
+export { Ears, Hearing };
+
+// Who hears a placed node through a quantum: `one` listener alone, whole, or none alone, below 0; whether it is measured
+// from the `head`; which listeners hear it, `mask`; and whether what they pan it by is `still` through the quantum.
+type value Hearing {
+    public int64 one = 0;
+    public bool head = false;
+    public int64 mask = 255;
+    public bool still = true;
+
+    public ctor make() { }
+}
+
+type resource Ears {
+    Slots<Ear, AudioMemory> frames;          // by listener, its quantum's frames, the first alone where it is still
+    int64 count = 1;                         // the listeners
+    Ear head;                                // the head's own: at 0, facing 0, 0, -1, up 0, 1, 0
+    InlineArray<bool>#(8) still = [true; (8)];    // by listener: whether none of its parameters moves in the quantum
+    InlineArray<bool>#(8) even = [true; (8)];     //   whether its weight does not
+    InlineArray<bool>#(8) heard = [false; (8)];   //   whether its weight is above 0 in any of it
+    InlineArray<bool>#(8) whole = [false; (8)];   //   whether it is 1 in all of it
+    int64 workedAt = -1;                     // the first frame of the quantum they are of, -1 before any
+
+    private ctor adopt(Slots<Ear, AudioMemory> frames, int64 count) {
+        this.frames = give frames;
+        this.count = count;
+        this.head = Ear.facing(place: Vec3.of(x: 0, y: 0, z: 0), forward: Vec3.of(x: 0, y: 0, z: -1), up: Vec3.of(x: 0, y: 1, z: 0));
+        this.workedAt = -1;
+    }
+
+    // The ears of a context of `listeners` listeners, drawn from `memory`: `OutOfMemory` with no room.
+    public ctor Result<Ears, CapacityError> withCapacity(AudioMemory memory, isize listeners) {
+        Result<Slots<Ear, AudioMemory>, CapacityError> taken =
+            Slots::<Ear, AudioMemory>.take(allocator: memory, capacity: listeners * cast<isize>(QUANTUM));
+        return match (give taken) {
+            case Ok(value: f): Result::Ok(value: Ears.adopt(frames: give f, count: cast<int64>(listeners)));
+            case Err(error: e): Result::Err(error: e);
+        };
+    }
+
+    // The listeners through the quantum whose first frame is `clock`, worked unless they have been.
+    @noheap public fn void work(ref Automation automation, const ref Chains chains, int64 clock) {
+        if (this.workedAt == clock) { return; }
+        this.workedAt = clock;
+        int64 l = 0;
+        while (l < this.count) {
+            this.workOne(automation: automation, chains: chains, clock: clock, listener: l);
+            l = l + 1;
+        }
+    }
+
+    @noheap fn void workOne(ref Automation automation, const ref Chains chains, int64 clock, int64 listener) {
+        InlineArray<int64>#(10) ps = [-1; (10)];
+        InlineArray<Cursor>#(10) cursors = [Cursor.make(first: -1); (10)];
+        InlineArray<float64>#(10) values = [0.0; (10)];
+        bool rests = true;
+        bool holds = true;    // whether the last of them, its weight, is held through the quantum
+        isize k = 0;
+        while (k < 10) {
+            ps[k] = chains.listenerParameter(listener: listener, index: cast<int64>(k));
+            cursors[k] = automation.cursorAt(parameter: ps[k], frame: clock);
+            holds = automation.steady(c: cursors[k], frame: clock, frames: QUANTUM);
+            rests = rests && holds;
+            values[k] = cast<float64>(cast<float32>(automation.valueOf(c: cursors[k], parameter: ps[k], frame: clock)));
+            k = k + 1;
+        }
+        Ear ear = Ear.of(values: values);
+        bool any = ear.weight > 0;
+        bool all = ear.weight == 1;
+        int64 first = listener * QUANTUM;
+        this.frames[first] = ear;
+        int64 i = 1;
+        while (!rests && i < QUANTUM) {
+            k = 0;
+            while (k < 10) {
+                automation.advance(c: cursors[k], parameter: ps[k], frame: clock + i);
+                values[k] = cast<float64>(cast<float32>(automation.valueOf(c: cursors[k], parameter: ps[k], frame: clock + i)));
+                k = k + 1;
+            }
+            ear = Ear.of(values: values);
+            any = any || ear.weight > 0;
+            all = all && ear.weight == 1;
+            this.frames[first + i] = ear;
+            i = i + 1;
+        }
+        isize at = cast<isize>(listener);
+        this.still[at] = rests;
+        this.even[at] = holds;
+        this.heard[at] = any;
+        this.whole[at] = all;
+    }
+
+    // Who hears a panner: the context's first listener alone, at whatever weight, as Web Audio's hears by its one.
+    @noheap public const fn Hearing first() {
+        Hearing who = Hearing.make();
+        who.still = this.still[0];
+        return who;
+    }
+
+    // Who hears a voice measured from the `head` or in the world, by the listeners of `mask`. On the head, what it is panned by
+    // moves only as their weights do.
+    @noheap public const fn Hearing hearing(int64 mask, bool head) {
+        Hearing who = Hearing.make();
+        who.mask = mask;
+        who.head = head;
+        who.one = -1;
+        int64 hearers = 0;
+        int64 l = 0;
+        while (l < this.count) {
+            isize at = cast<isize>(l);
+            if (((mask >> l) & 1) == 1 && this.heard[at]) {
+                who.still = who.still && (head ? this.even[at] : this.still[at]);
+                who.one = l;
+                hearers = hearers + 1;
+            }
+            l = l + 1;
+        }
+        if (hearers != 1 || !this.whole[cast<isize>(who.one)]) { who.one = -1; }
+        return who;
+    }
+
+    // Listener `listener` at the quantum's frame `frame`.
+    @noheap const fn const ref Ear at(int64 listener, int64 frame) {
+        return this.frames.read(at: listener * QUANTUM + (this.still[cast<isize>(listener)] ? 0 : frame));
+    }
+
+    // The pan, at the quantum's frame `frame`, of a source at `values`, as `panOf` takes them, for `who` hears it.
+    @noheap public const fn Pan pan(const ref Hearing who, int64 frame, const ref InlineArray<float64>#(6) values, bool stereo,
+                                    const ref PanRules by) {
+        if (who.head) {
+            Pan pan = panOf(values: values, ear: this.head, stereo: stereo, by: by);
+            if (who.one < 0) { pan.gain = pan.gain * this.total(mask: who.mask, frame: frame); }
+            return pan;
+        }
+        if (who.one >= 0) { return panOf(values: values, ear: this.at(listener: who.one, frame: frame), stereo: stereo, by: by); }
+        return this.among(mask: who.mask, frame: frame, values: values, stereo: stereo, by: by);
+    }
+
+    // How much the listeners of `mask` hear in all at `frame`, 1 at the most.
+    @noheap const fn float64 total(int64 mask, int64 frame) {
+        float64 sum = 0;
+        int64 l = 0;
+        while (l < this.count) {
+            if (((mask >> l) & 1) == 1) { sum = sum + this.at(listener: l, frame: frame).weight; }
+            l = l + 1;
+        }
+        return sum < 1 ? sum : 1;
+    }
+
+    // A source's pan among the listeners of `mask` at `frame` (decision 138), by FMOD Studio's rule: how loud it is, its
+    // cone and how far are by the nearest, and by the next only for what the nearest's weight leaves of 1 (`sharesOf`);
+    // and its place in the speakers is every one's, each coefficient's power averaged by its listener's weight times how
+    // near it is heard (`nearnessOf`), so what goes out is as loud whoever it is between. None hearing it, it is silent.
+    @noheap const fn Pan among(int64 mask, int64 frame, const ref InlineArray<float64>#(6) values, bool stereo, const ref PanRules by) {
+        InlineArray<Pan>#(8) pans = [Pan.make(); (8)];
+        InlineArray<float64>#(8) weights = [0.0; (8)];
+        InlineArray<float64>#(8) far = [0.0; (8)];
+        InlineArray<float64>#(8) shares = [0.0; (8)];
+        float64 least = floorOf(by: by);
+        float64 reach = 0;    // the sum of what each in range counts for
+        isize listeners = cast<isize>(this.count);
+        isize l = 0;
+        while (l < listeners) {
+            if (((mask >> l) & 1) == 1) {
+                float64 weight = this.at(listener: cast<int64>(l), frame: frame).weight;
+                if (weight > 0) {
+                    weights[l] = weight;
+                    pans[l] = panOf(values: values, ear: this.at(listener: cast<int64>(l), frame: frame), stereo: stereo, by: by);
+                    far[l] = pans[l].far;
+                    reach = reach + weight * nearnessOf(gain: pans[l].gain, least: least);
+                }
+            }
+            l = l + 1;
+        }
+        sharesOf(far: far, weights: weights, into: shares);
+        Pan out = Pan.make();
+        out.gain = 0;
+        out.leftSide = false;
+        out.among = true;
+        float64 share = 0;
+        float64 coned = 0;
+        float64 sum = 0;
+        l = 0;
+        while (l < listeners) {
+            if (weights[l] > 0) {
+                Pan p = pans[l];
+                float64 s = shares[l];
+                share = share + s;
+                out.gain = out.gain + s * p.gain;
+                coned = coned + s * p.gain * p.cone;
+                out.far = out.far + s * p.far;
+                float64 w = weights[l] * countsFor(nearness: nearnessOf(gain: p.gain, least: least), reach: reach, far: p.far, by: by);
+                sum = sum + w;
+                float64 left = w * p.left * p.left;
+                float64 right = w * p.right * p.right;
+                if (!stereo) {
+                    out.left = out.left + left;
+                    out.right = out.right + right;
+                } else if (p.leftSide) {
+                    out.keepL = out.keepL + w;
+                    out.left = out.left + left;
+                    out.keepR = out.keepR + right;
+                } else {
+                    out.keepL = out.keepL + left;
+                    out.right = out.right + right;
+                    out.keepR = out.keepR + w;
+                }
+            }
+            l = l + 1;
+        }
+        if (sum > 0) {
+            out.left = sqrt(x: out.left / sum);
+            out.right = sqrt(x: out.right / sum);
+            out.keepL = sqrt(x: out.keepL / sum);
+            out.keepR = sqrt(x: out.keepR / sum);
+        }
+        if (share > 0) { out.far = out.far / share; }
+        if (out.gain > 0) { out.cone = coned / out.gain; }
+        return out;
+    }
+}

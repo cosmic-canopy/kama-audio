@@ -1,0 +1,1085 @@
+// listeners: a context heard by several listeners at once, and a voice fixed to the head (AUD-30's second part, step 7g;
+// AGENTS.audio.md decision 138), by FMOD Studio's rule.
+// - How loud a voice is, its cone and its air are by the nearest listener it is heard by, and by the next only for what
+//   the nearest's weight leaves of 1. Its place in the two speakers is every one's, each coefficient's power averaged by
+//   its listener's weight times the square of how far its gain is above what is left at maxDistance.
+// - One listener alone, whole, is a context of one to the bit, and so is a voice fixed to the head however it turns.
+// - Each is held to a reference written here from the rule in float64, on the spec's own bearing and panning.
+
+import { Tally, takes, named, readyIn, sampleIn, holdsNear, Vec, azimuthOf, panFrame, distanceGainOf, voiceIn, placedWhole,
+         restBrokenIn, routedOf, optionsAt, contextOn, playOn, routeIs, flushSends,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
+         audio::AudioBufferOptions, audio::AudioContext, audio::AudioContextOptions, audio::AudioDestinationNode,
+         audio::AudioListener, audio::AudioMemory, audio::AudioParam, audio::ConstantSourceNode, audio::ConstantSourceOptions,
+         audio::DistanceModelType, audio::ManualDevice, audio::PannerNode, audio::PannerOptions, audio::RenderRequest,
+         audio::VoiceNode, audio::VoiceOptions, std::collections::DynamicArray, std::math::sqrt, std::random::Rng };
+
+export { listenersTests, earsIn };
+
+// ---- the reference ------------------------------------------------------------------------------------------------------
+
+// A listener, upright: where it is, which way it faces, and how much is heard by it.
+type value Ears {
+    public float32 x = 0;
+    public float32 y = 0;
+    public float32 z = 0;
+    public float32 fx = 0;
+    public float32 fy = 0;
+    public float32 fz = -1;
+    public float32 weight = 0;
+
+    public ctor make() { }
+
+    public ctor at(float32 x, float32 z, float32 weight) {
+        this.x = x;
+        this.z = z;
+        this.weight = weight;
+    }
+}
+
+// A voice and who hears it: where it is, its distance's model and its two, which listeners hear it, and whether it is fixed
+// to the head.
+type value Scene {
+    public float32 x = 0;
+    public float32 y = 0;
+    public float32 z = 0;
+    public int32 model = 1;
+    public float64 most = 10000;
+    public float64 rolloff = 1;
+    public uint8 mask = 255;
+    public bool head = false;
+    public InlineArray<Ears>#(8) ears = [Ears.make(); (8)];
+
+    public ctor at(float32 x, float32 z) {
+        this.x = x;
+        this.z = z;
+        this.ears = [Ears.make(); (8)];
+        this.ears[0].weight = 1;
+    }
+}
+
+fn float64 offOf(const ref Scene s, isize k) {
+    float64 dx = cast<float64>(s.x) - cast<float64>(s.ears[k].x);
+    float64 dy = cast<float64>(s.y) - cast<float64>(s.ears[k].y);
+    float64 dz = cast<float64>(s.z) - cast<float64>(s.ears[k].z);
+    return sqrt(x: dx * dx + dy * dy + dz * dz);
+}
+
+fn float64 gainAt(const ref Scene s, float64 off) {
+    return distanceGainOf(model: s.model, d: off > s.most ? s.most : off, near: 1, most: s.most, rolloff: s.rolloff);
+}
+
+fn bool hears(const ref Scene s, isize k) { return ((cast<int64>(s.mask) >> cast<int64>(k)) & 1) == 1 && s.ears[k].weight > 0; }
+
+// What each of the first two channels goes out times, as the scene is due: the left into the left, the right into the left,
+// the left into the right and the right into the right; of a mono source the first and the third alone.
+fn void dueFor(const ref Scene s, bool stereo, ref InlineArray<float64>#(4) out) {
+    InlineArray<float64>#(8) counts = [0.0; (8)];
+    float64 left = gainAt(s: s, off: s.most);
+    float64 gain = 0;
+    float64 sum = 0;
+    isize i = 0;
+    while (i < 8) {
+        if (hears(s: s, k: i)) {
+            // What the ones nearer leave of 1, and as much of it as this one's weight.
+            float64 off = offOf(s: s, k: i);
+            float64 room = 1;
+            isize j = 0;
+            while (j < 8) {
+                float64 other = offOf(s: s, k: j);
+                if (j != i && hears(s: s, k: j) && (other < off || (other == off && j < i))) { room = room - cast<float64>(s.ears[j].weight); }
+                j = j + 1;
+            }
+            float64 weight = cast<float64>(s.ears[i].weight);
+            float64 share = room < 0 ? 0 : (room < weight ? room : weight);
+            float64 g = gainAt(s: s, off: off);
+            gain = gain + share * g;
+            counts[i] = weight * (g - left) * (g - left);
+            sum = sum + counts[i];
+        }
+        i = i + 1;
+    }
+    if (sum < 0.000001) {
+        float64 before = sum;
+        i = 0;
+        while (i < 8) {
+            if (hears(s: s, k: i)) {
+                float64 off = offOf(s: s, k: i);
+                float64 close = off < 1 ? 1 : 1 / off;
+                float64 more = cast<float64>(s.ears[i].weight) * close * close * (0.000001 - before);
+                counts[i] = counts[i] + more;
+                sum = sum + more;
+            }
+            i = i + 1;
+        }
+    }
+    out = [0.0, 0.0, 0.0, 0.0];
+    i = 0;
+    while (i < 8) {
+        if (counts[i] > 0) {
+            Ears e = s.ears[i];
+            float64 a = azimuthOf(source: Vec.of(x: cast<float64>(s.x), y: cast<float64>(s.y), z: cast<float64>(s.z)),
+                                  listener: Vec.of(x: cast<float64>(e.x), y: cast<float64>(e.y), z: cast<float64>(e.z)),
+                                  forward: Vec.of(x: cast<float64>(e.fx), y: cast<float64>(e.fy), z: cast<float64>(e.fz)),
+                                  up: Vec.of(x: 0, y: 1, z: 0));
+            InlineArray<float64>#(2) l = [0.0; (2)];
+            InlineArray<float64>#(2) r = [0.0; (2)];
+            panFrame(azimuth: a, stereo: stereo, l: 1, r: 0, out: l);
+            if (stereo) { panFrame(azimuth: a, stereo: true, l: 0, r: 1, out: r); }
+            float64 w = counts[i] / sum;
+            out[0] = out[0] + w * l[0] * l[0];
+            out[1] = out[1] + w * r[0] * r[0];
+            out[2] = out[2] + w * l[1] * l[1];
+            out[3] = out[3] + w * r[1] * r[1];
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 4) {
+        out[i] = gain * sqrt(x: out[i]);
+        i = i + 1;
+    }
+}
+
+// A frame of `l` and, with `stereo`, `r`, as the scene is due.
+unsafe fn string dueIn(ref AudioBuffer b, int64 frame, const ref Scene s, bool stereo, float64 l, float64 r, const ref string what) {
+    InlineArray<float64>#(4) m = [0.0; (4)];
+    dueFor(s: s, stereo: stereo, out: m);
+    string why = holdsNear(b: b, channel: 0, frame: frame, want: m[0] * l + m[1] * r, what: what);
+    if (!why.isEmpty()) { return why; }
+    return holdsNear(b: b, channel: 1, frame: frame, want: m[2] * l + m[3] * r, what: what);
+}
+
+// ---- helpers ------------------------------------------------------------------------------------------------------------
+
+// A stereo context of `quanta` quanta at 48 kHz, one an update, heard by `listeners`.
+fn Optional<OfflineAudioContext> earsIn(int64 quanta, isize listeners) {
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: quanta * 128, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 8;
+    o.connectionCapacity = 16;
+    o.eventCapacity = 512;
+    o.bufferCapacity = 8;
+    o.parameterCapacity = 48;
+    o.listenerCapacity = listeners;
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    return match (give made) { case Ok(value: c): Optional::Some(value: give c); case Err(error: e): Optional::None; };
+}
+
+fn void put(ref string why, AudioParam p, float32 value) {
+    if (why.isEmpty()) { why = takes(r: p.setValue(value: value), what: "a set to ${value}"); }
+}
+
+fn void ramp(ref string why, AudioParam p, float32 from, float32 to, int64 until) {
+    if (why.isEmpty()) { why = takes(r: p.setValueAtTime(value: from, startTime: 0), what: "a ramp's start"); }
+    if (why.isEmpty()) { why = takes(r: p.linearRampToValueAtTime(value: to, endTime: cast<float64>(until) / 48000), what: "a ramp"); }
+}
+
+// Puts the first `listeners` of `context` as `s` has them.
+fn void listen(ref string why, ref OfflineAudioContext context, const ref Scene s, int32 listeners) {
+    int32 k = 0;
+    while (k < listeners) {
+        Optional<AudioListener> got = context.listenerAt(index: k);
+        match (give got) {
+            case Some(value: l): {
+                Ears e = s.ears[cast<isize>(k)];
+                put(why: why, p: l.positionX(), value: e.x);
+                put(why: why, p: l.positionY(), value: e.y);
+                put(why: why, p: l.positionZ(), value: e.z);
+                put(why: why, p: l.forwardX(), value: e.fx);
+                put(why: why, p: l.forwardY(), value: e.fy);
+                put(why: why, p: l.forwardZ(), value: e.fz);
+                put(why: why, p: l.weight(), value: e.weight);
+            }
+            case None: { why = "no listener ${k}"; }
+        };
+        k = k + 1;
+    }
+}
+
+fn void stand(ref string why, ref VoiceNode v, const ref Scene s) {
+    put(why: why, p: v.positionX(), value: s.x);
+    put(why: why, p: v.positionY(), value: s.y);
+    put(why: why, p: v.positionZ(), value: s.z);
+    DistanceModelType model = s.model == 0 ? DistanceModelType::Linear : (s.model == 2 ? DistanceModelType::Exponential : DistanceModelType::Inverse);
+    if (why.isEmpty()) { why = takes(r: v.setDistanceModel(distanceModel: model), what: "setDistanceModel"); }
+    if (why.isEmpty()) { why = takes(r: v.setMaxDistance(maxDistance: s.most), what: "setMaxDistance"); }
+    if (why.isEmpty()) { why = takes(r: v.setRolloffFactor(rolloffFactor: s.rolloff), what: "setRolloffFactor"); }
+    if (why.isEmpty()) { why = takes(r: v.setListenerMask(listenerMask: s.mask), what: "setListenerMask"); }
+    if (why.isEmpty()) { why = takes(r: v.setHeadRelative(headRelative: s.head), what: "setHeadRelative"); }
+}
+
+// `scenes` heard one after another, a quantum each, in a context of `listeners`, by a voice of a mono 1, or with `stereo` of
+// 0.5 and 0.25: the render, or none with why.
+unsafe fn Optional<AudioBuffer> heard(const ref DynamicArray<Scene> scenes, int32 listeners, bool stereo, ref string why) {
+    int64 n = cast<int64>(scenes.length());
+    Optional<OfflineAudioContext> got = earsIn(quanta: n, listeners: cast<isize>(listeners));
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { why = "the context was refused"; return Optional::None; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+    Optional<VoiceNode> rv = voiceIn(context: context, options: placedWhole(), stereo: stereo, l: stereo ? 0.5 : 1, r: 0.25);
+    VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { why = "the voice was refused"; return Optional::None; } };
+    isize k = 0;
+    while (k < scenes.length() && why.isEmpty()) {
+        listen(why: why, context: context, s: scenes[k], listeners: listeners);
+        stand(why: why, v: v, s: scenes[k]);
+        context.update();
+        int32 broken = restBrokenIn(context: context);
+        if (why.isEmpty() && broken != 0) { why = "after quantum ${k} what the lists leave out was not as the whole walk's: ${broken}"; }
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return Optional::None; }
+    Optional<AudioBuffer> b = readyIn(r: r);
+    if (b.isNone()) { why = "the render was not ready"; }
+    return b;
+}
+
+unsafe fn string eachDue(const ref DynamicArray<Scene> scenes, int32 listeners, bool stereo) {
+    string why = "";
+    Optional<AudioBuffer> rb = heard(scenes: scenes, listeners: listeners, stereo: stereo, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    isize k = 0;
+    while (k < scenes.length()) {
+        why = dueIn(b: b, frame: cast<int64>(k) * 128 + 64, s: scenes[k], stereo: stereo, l: stereo ? 0.5 : 1, r: 0.25, what: "scene ${k}");
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// "" when every frame of both channels of `a` and `b` is the same to the bit.
+unsafe fn string sameBits(ref AudioBuffer a, ref AudioBuffer b, int64 frames, const ref string what) {
+    int64 f = 0;
+    float32 loud = 0;
+    while (f < frames) {
+        int32 ch = 0;
+        while (ch < 2) {
+            float32 x = sampleIn(b: a, channel: ch, frame: f);
+            float32 y = sampleIn(b: b, channel: ch, frame: f);
+            if (bitcast<uint32>(x) != bitcast<uint32>(y)) { return "${what}: channel ${ch} at frame ${f} held ${y} where ${x} was due"; }
+            if (x > loud) { loud = x; }
+            ch = ch + 1;
+        }
+        f = f + 1;
+    }
+    return loud > 0.01 ? "" : "${what}: nothing was heard";
+}
+
+fn float32 drawn(ref Rng rng, float64 lo, float64 hi) { return cast<float32>(lo + (hi - lo) * rng.nextFloat()); }
+
+// ---- several listeners --------------------------------------------------------------------------------------------------
+
+// Two players on one pair of speakers, a footstep 4 m to the left of one and 5 m to the right of the other: as loud as for
+// the one 4 m off, and heard in both speakers, the left 1.94 dB over the right, said outright; and by either alone, as due.
+unsafe fn string aFootstep() {
+    DynamicArray<Scene> list = DynamicArray::<Scene>.empty();
+    Scene s = Scene.at(x: -4, z: 0);
+    s.ears[1] = Ears.at(x: -9, z: 0, weight: 1);
+    list.add(item: s);
+    s.mask = 1;
+    list.add(item: s);
+    s.mask = 2;
+    list.add(item: s);
+    string why = "";
+    Optional<AudioBuffer> rb = heard(scenes: list, listeners: 2, stereo: false, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    InlineArray<float64>#(6) due = [0.195222, 0.156161, 0.25, 0.0, 0.0, 0.2];
+    isize k = 0;
+    while (k < 3) {
+        float64 l = cast<float64>(sampleIn(b: b, channel: 0, frame: cast<int64>(k) * 128 + 64));
+        float64 r = cast<float64>(sampleIn(b: b, channel: 1, frame: cast<int64>(k) * 128 + 64));
+        float64 dl = l - due[k * 2];
+        float64 dr = r - due[k * 2 + 1];
+        if (dl * dl > 0.0000000001 || dr * dr > 0.0000000001) { return "scene ${k} was heard at ${l} and ${r}"; }
+        k = k + 1;
+    }
+    return eachDue(scenes: list, listeners: 2, stereo: false);
+}
+
+// 384 scenes at random: one to eight listeners anywhere within 20, turned anyhow, at weights of 0, 1 and between, a voice
+// by any model to a maxDistance some are past, heard by any of them, a mono source and a stereo one.
+unsafe fn string anywhere(bool stereo) {
+    Rng rng = Rng.fromSeed(seed: 138);
+    DynamicArray<Scene> list = DynamicArray::<Scene>.empty();
+    isize n = 0;
+    while (n < 384) {
+        Scene s = Scene.at(x: drawn(rng: rng, lo: -20, hi: 20), z: drawn(rng: rng, lo: -20, hi: 20));
+        s.y = drawn(rng: rng, lo: -3, hi: 3);
+        s.model = cast<int32>(n % 3);
+        s.most = cast<float64>(drawn(rng: rng, lo: 4, hi: 40));
+        s.rolloff = cast<float64>(drawn(rng: rng, lo: 0.2, hi: 2));
+        s.mask = n % 4 == 0 ? cast<uint8>(1 + n % 255) : 255;
+        isize count = 1 + n % 8;
+        isize k = 0;
+        while (k < 8) {
+            Ears e = Ears.at(x: drawn(rng: rng, lo: -20, hi: 20), z: drawn(rng: rng, lo: -20, hi: 20), weight: 0);
+            e.y = drawn(rng: rng, lo: -1, hi: 1);
+            e.fx = drawn(rng: rng, lo: -1, hi: 1);
+            e.fy = drawn(rng: rng, lo: -0.5, hi: 0.5);
+            e.fz = drawn(rng: rng, lo: -1, hi: 1);
+            if (k < count) { e.weight = rng.nextFloat() < 0.5 ? 1 : drawn(rng: rng, lo: 0, hi: 1); }
+            s.ears[k] = e;
+            k = k + 1;
+        }
+        list.add(item: s);
+        n = n + 1;
+    }
+    return eachDue(scenes: list, listeners: 8, stereo: stereo);
+}
+
+// Nowhere near enough to place by: three listeners all past maxDistance, and three by a rolloffFactor of 0, where distance
+// changes nothing, by the inverse square of how far each is; and at the edge, where one comes into range by little.
+unsafe fn string outOfEverysRange() {
+    DynamicArray<Scene> list = DynamicArray::<Scene>.empty();
+    Scene s = Scene.at(x: 0, z: 0);
+    s.most = 5;
+    s.ears[0] = Ears.at(x: 8, z: 1, weight: 1);
+    s.ears[1] = Ears.at(x: -6, z: 2, weight: 1);
+    s.ears[2] = Ears.at(x: -30, z: 1, weight: 1);
+    list.add(item: s);
+    s.ears[1] = Ears.at(x: -4.99, z: 0, weight: 1);
+    list.add(item: s);
+    s.ears[1] = Ears.at(x: -4.975, z: 0, weight: 1);
+    list.add(item: s);
+    s.ears[1] = Ears.at(x: -4.9, z: 0, weight: 1);
+    list.add(item: s);
+    s.ears[1] = Ears.at(x: -6, z: 2, weight: 0.5);
+    s.rolloff = 0;
+    list.add(item: s);
+    s.model = 0;
+    list.add(item: s);
+    return eachDue(scenes: list, listeners: 3, stereo: false);
+}
+
+// A listener out of range changes nothing, to the bit, wherever past maxDistance it is, so long as the nearest is whole.
+unsafe fn string outOfRange() {
+    DynamicArray<Scene> list = DynamicArray::<Scene>.empty();
+    DynamicArray<Scene> moved = DynamicArray::<Scene>.empty();
+    isize n = 0;
+    while (n < 24) {
+        Scene s = Scene.at(x: cast<float32>(n) * 0.3 - 3, z: -2);
+        s.model = cast<int32>(n % 3);
+        s.most = 12;
+        s.ears[1] = Ears.at(x: 1, z: -3, weight: 1);
+        s.ears[2] = Ears.at(x: 40, z: 9, weight: 1);
+        list.add(item: s);
+        s.ears[2] = Ears.at(x: -17, z: cast<float32>(n) * 5, weight: 0.3);
+        moved.add(item: s);
+        n = n + 1;
+    }
+    string why = "";
+    Optional<AudioBuffer> ra = heard(scenes: list, listeners: 3, stereo: true, why: why);
+    Optional<AudioBuffer> rb = heard(scenes: moved, listeners: 3, stereo: true, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer a = match (give ra) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    why = sameBits(a: a, b: b, frames: 24 * 128, what: "the third listener moved");
+    if (!why.isEmpty()) { return why; }
+    return eachDue(scenes: list, listeners: 3, stereo: true);
+}
+
+// A weight past its range is the end of it, to the bit: three times over, 1, and below 0, none.
+unsafe fn string pastItsRange() {
+    DynamicArray<Scene> held = DynamicArray::<Scene>.empty();
+    DynamicArray<Scene> past = DynamicArray::<Scene>.empty();
+    isize n = 0;
+    while (n < 8) {
+        Scene s = Scene.at(x: cast<float32>(n) - 3, z: -2);
+        s.most = 30;
+        s.ears[0] = Ears.at(x: 2, z: 1, weight: n < 4 ? 1 : 0.5);
+        s.ears[1] = Ears.at(x: -4, z: 0, weight: 1);
+        s.ears[2] = Ears.at(x: 0, z: 3, weight: 0);
+        held.add(item: s);
+        s.ears[1].weight = 3;
+        s.ears[2].weight = -2;
+        past.add(item: s);
+        n = n + 1;
+    }
+    string why = "";
+    Optional<AudioBuffer> ra = heard(scenes: held, listeners: 3, stereo: false, why: why);
+    Optional<AudioBuffer> rb = heard(scenes: past, listeners: 3, stereo: false, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer a = match (give ra) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    return sameBits(a: a, b: b, frames: 8 * 128, what: "a weight past its range");
+}
+
+// What one listener of several is heard by alone, whole: the same to the bit as by a context of one, with the others at no
+// weight or not in the voice's mask, whichever of them it is, moving and not, mono and stereo.
+unsafe fn string oneOfSeveral(bool stereo) {
+    Rng rng = Rng.fromSeed(seed: 7);
+    DynamicArray<Scene> alone = DynamicArray::<Scene>.empty();
+    DynamicArray<Scene> among = DynamicArray::<Scene>.empty();
+    isize n = 0;
+    while (n < 48) {
+        Scene s = Scene.at(x: drawn(rng: rng, lo: -5, hi: 5), z: drawn(rng: rng, lo: -5, hi: 5));
+        s.model = cast<int32>(n % 3);
+        s.ears[0].x = drawn(rng: rng, lo: -2, hi: 2);
+        s.ears[0].fx = drawn(rng: rng, lo: -1, hi: 1);
+        alone.add(item: s);
+        isize which = n % 4;
+        Ears e = s.ears[0];
+        isize k = 0;
+        while (k < 4) {
+            s.ears[k] = Ears.at(x: cast<float32>(k), z: 0, weight: n % 8 < 4 ? 0 : 1);
+            k = k + 1;
+        }
+        s.ears[which] = e;
+        if (n % 8 >= 4) { s.mask = cast<uint8>(1 << which); }
+        among.add(item: s);
+        n = n + 1;
+    }
+    string why = "";
+    Optional<AudioBuffer> ra = heard(scenes: alone, listeners: 1, stereo: stereo, why: why);
+    Optional<AudioBuffer> rb = heard(scenes: among, listeners: 4, stereo: stereo, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer a = match (give ra) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    return sameBits(a: a, b: b, frames: 48 * 128, what: "one of four");
+}
+
+// No jump: an enemy running from one player to past the other in half a second, and a camera's weight crossing to another's
+// in a tenth, each as due at each frame, never more than a thousandth from one frame to the next, and heard throughout.
+unsafe fn string neverJumps(bool crossing, bool stereo) {
+    int64 quanta = crossing ? 40 : 200;
+    int64 frames = quanta * 128;
+    Optional<OfflineAudioContext> got = earsIn(quanta: quanta, listeners: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Optional<VoiceNode> rv = voiceIn(context: context, options: placedWhole(), stereo: stereo, l: stereo ? 0.5 : 1, r: 0.25);
+    VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+    Scene s = Scene.at(x: -3, z: -1);
+    s.most = 20;
+    s.ears[1] = Ears.at(x: 8, z: 1, weight: crossing ? 0 : 1);
+    string why = "";
+    listen(why: why, context: context, s: s, listeners: 2);
+    stand(why: why, v: v, s: s);
+    Optional<AudioListener> second = context.listenerAt(index: 1);
+    AudioListener other = match (give second) { case Some(value: l): give l; case None: { return "no second listener"; } };
+    AudioListener first = context.listener();
+    int64 until = crossing ? 4800 : 24000;
+    if (crossing) {
+        ramp(why: why, p: first.weight(), from: 1, to: 0, until: until);
+        ramp(why: why, p: other.weight(), from: 0, to: 1, until: until);
+    } else {
+        ramp(why: why, p: v.positionX(), from: -3, to: 12, until: until);
+    }
+    if (!why.isEmpty()) { return why; }
+    int64 k = 0;
+    while (k < quanta) {
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    float64 most = 0;
+    int64 f = 0;
+    while (f < frames) {
+        float64 part = f < until ? cast<float64>(f) / cast<float64>(until) : 1;
+        if (crossing) {
+            s.ears[0].weight = cast<float32>(1 - part);
+            s.ears[1].weight = cast<float32>(part);
+        } else {
+            s.x = cast<float32>(-3 + 15 * part);
+        }
+        InlineArray<float64>#(4) m = [0.0; (4)];
+        dueFor(s: s, stereo: stereo, out: m);
+        int32 ch = 0;
+        while (ch < 2) {
+            isize row = cast<isize>(ch) * 2;
+            float64 want = stereo ? 0.5 * m[row] + 0.25 * m[row + 1] : m[row];
+            float64 x = cast<float64>(sampleIn(b: b, channel: ch, frame: f));
+            float64 off = x - want;
+            if (off > 0.00002 || off < -0.00002) { return "channel ${ch} at frame ${f} held ${x} where ${want} was due"; }
+            if (f > 0) {
+                float64 step = x - cast<float64>(sampleIn(b: b, channel: ch, frame: f - 1));
+                if (step < 0) { step = -step; }
+                if (step > most) { most = step; }
+            }
+            ch = ch + 1;
+        }
+        f = f + 1;
+    }
+    return most < 0.001 ? "" : "a step of ${most} was heard";
+}
+
+// One of two walks and the other stands, whichever it is: a voice between them is as due at every frame of the walk.
+unsafe fn string oneWalks(int32 which) {
+    Optional<OfflineAudioContext> got = earsIn(quanta: 10, listeners: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Optional<VoiceNode> rv = voiceIn(context: context, options: placedWhole(), stereo: false, l: 1, r: 0);
+    VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+    Scene s = Scene.at(x: 0, z: -2);
+    s.most = 30;
+    s.ears[0] = Ears.at(x: -3, z: 0, weight: 1);
+    s.ears[1] = Ears.at(x: 4, z: 0, weight: 1);
+    string why = "";
+    listen(why: why, context: context, s: s, listeners: 2);
+    stand(why: why, v: v, s: s);
+    Optional<AudioListener> theirs = context.listenerAt(index: which);
+    AudioListener walks = match (give theirs) { case Some(value: l): give l; case None: { return "no such listener"; } };
+    ramp(why: why, p: walks.positionX(), from: -3, to: 5, until: 1000);
+    if (!why.isEmpty()) { return why; }
+    int64 k = 0;
+    while (k < 10) {
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 1280 && why.isEmpty()) {
+        s.ears[cast<isize>(which)].x = cast<float32>(-3 + 8 * (f < 1000 ? cast<float64>(f) / 1000 : 1));
+        why = dueIn(b: b, frame: f, s: s, stereo: false, l: 1, r: 0, what: "listener ${which} walking, frame ${f}");
+        f = f + 1;
+    }
+    return why;
+}
+
+// By the nearest: a voice 10 to one listener and 60 to the other, ahead of both, its air and its cone, is heard as by the
+// nearest alone in a context of one, though the far one is where it faces; and the weights swapped, the nearest's 0.25, a
+// quarter of that and three quarters of the far one's.
+unsafe fn string byTheNearest() {
+    InlineArray<float64>#(3) levels = [0.0; (3)];
+    InlineArray<float64>#(3) slopes = [0.0; (3)];
+    isize k = 0;
+    while (k < 3) {
+        Optional<OfflineAudioContext> got = earsIn(quanta: 16, listeners: k == 2 ? 1 : 2);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+        VoiceOptions o = placedWhole();
+        o.panner.coneInnerAngle = 90;
+        o.panner.coneOuterAngle = 120;
+        o.panner.coneOuterGain = 0.5;
+        o.panner.orientationX = 0;
+        o.panner.orientationZ = -1;
+        o.airAbsorption = 40;
+        Optional<VoiceNode> rv = voiceIn(context: context, options: o, stereo: false, l: 1, r: 0);
+        VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+        string why = "";
+        Scene s = Scene.at(x: 0, z: 0);
+        s.ears[0] = Ears.at(x: 0, z: 10, weight: 1);
+        s.ears[1] = Ears.at(x: 0, z: -60, weight: 1);
+        s.ears[1].fz = 1;
+        listen(why: why, context: context, s: s, listeners: k == 2 ? 1 : 2);
+        if (!why.isEmpty()) { return why; }
+        int32 u = 0;
+        while (u < 16) {
+            if (k == 1 && u == 8) {
+                Optional<AudioListener> second = context.listenerAt(index: 0);
+                match (give second) { case Some(value: l): { put(why: why, p: l.weight(), value: 0.25); } case None: {} };
+            }
+            context.update();
+            u = u + 1;
+        }
+        Optional<AudioBuffer> rb = readyIn(r: r);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        levels[k] = cast<float64>(sampleIn(b: b, channel: 0, frame: 2000));
+        slopes[k] = cast<float64>(sampleIn(b: b, channel: 0, frame: 3));
+        k = k + 1;
+    }
+    float64 alone = 0.1 * 0.5 * 0.7071067811865476;    // its distance's gain, its cone's and the middle's
+    float64 mixed = (0.25 * 0.1 * 0.5 + 0.75 / 60.0) * 0.7071067811865476;
+    float64 a = levels[0] - alone;
+    float64 c = levels[1] - mixed;
+    float64 d = levels[2] - alone;
+    if (a * a > 0.000000000001 || d * d > 0.000000000001) { return "at whole weights it held ${levels[0]} and alone ${levels[2]}, where ${alone} was due"; }
+    if (c * c > 0.000000000001) { return "with the nearest at a quarter it held ${levels[1]}, where ${mixed} was due"; }
+    float64 e = slopes[0] - slopes[2];
+    if (e * e > 0.000000000001) { return "its air let ${slopes[0]} through by frame 3 where the nearest's own lets ${slopes[2]}"; }
+    return slopes[2] < alone * 0.9 ? "" : "the air took nothing: ${slopes[2]}";
+}
+
+// A voice running between two listeners with both off its cone, which leaves it half: every frame is half of what it is with
+// no cone.
+unsafe fn string coneAmong(bool stereo) {
+    DynamicArray<float32> open = DynamicArray::<float32>.empty();
+    isize k = 0;
+    while (k < 2) {
+        Optional<OfflineAudioContext> got = earsIn(quanta: 8, listeners: 2);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+        VoiceOptions o = placedWhole();
+        if (k == 1) {
+            o.panner.coneInnerAngle = 0;
+            o.panner.coneOuterAngle = 0;
+            o.panner.coneOuterGain = 0.5;
+            o.panner.orientationX = 0;
+            o.panner.orientationZ = -1;
+        }
+        Optional<VoiceNode> rv = voiceIn(context: context, options: o, stereo: stereo, l: stereo ? 0.5 : 1, r: 0.25);
+        VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+        string why = "";
+        Scene s = Scene.at(x: 0, z: -2);
+        s.ears[1] = Ears.at(x: 5, z: 1, weight: 1);
+        listen(why: why, context: context, s: s, listeners: 2);
+        stand(why: why, v: v, s: s);
+        ramp(why: why, p: v.positionX(), from: -1, to: 6, until: 1000);
+        if (!why.isEmpty()) { return why; }
+        int32 u = 0;
+        while (u < 8) {
+            context.update();
+            u = u + 1;
+        }
+        Optional<AudioBuffer> rb = readyIn(r: r);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        int64 f = 0;
+        while (f < 2048) {
+            float32 x = sampleIn(b: b, channel: cast<int32>(f % 2), frame: f / 2);
+            if (k == 0) {
+                open.add(item: x);
+            } else {
+                float64 off = cast<float64>(x) - 0.5 * cast<float64>(open[cast<isize>(f)]);
+                if (off > 0.00000003 || off < -0.00000003) { return "sample ${f} held ${x}, where half of it with no cone was due"; }
+            }
+            f = f + 1;
+        }
+        k = k + 1;
+    }
+    return open[2000] > 0.01 ? "" : "nothing was heard";
+}
+
+// A stereo voice placed by half among two listeners: half of what it is with no place, and half of its blend, still and muffled.
+unsafe fn string halfPlaced(bool muffled) {
+    Optional<OfflineAudioContext> got = earsIn(quanta: 4, listeners: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    VoiceOptions o = placedWhole();
+    o.spatialBlend = 0.5;
+    if (muffled) { o.occlusionGain = 0.5; }
+    Optional<VoiceNode> rv = voiceIn(context: context, options: o, stereo: true, l: 0.5, r: 0.25);
+    VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+    Scene s = Scene.at(x: -1, z: -1);
+    s.ears[1] = Ears.at(x: -3, z: 0, weight: 1);
+    string why = "";
+    listen(why: why, context: context, s: s, listeners: 2);
+    stand(why: why, v: v, s: s);
+    if (!why.isEmpty()) { return why; }
+    int32 u = 0;
+    while (u < 4) {
+        context.update();
+        u = u + 1;
+    }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    InlineArray<float64>#(4) m = [0.0; (4)];
+    dueFor(s: s, stereo: true, out: m);
+    float64 through = muffled ? 0.5 : 1;
+    why = holdsNear(b: b, channel: 0, frame: 400, want: 0.5 * 0.5 + 0.5 * through * (m[0] * 0.5 + m[1] * 0.25), what: "its left");
+    if (!why.isEmpty()) { return why; }
+    return holdsNear(b: b, channel: 1, frame: 400, want: 0.5 * 0.25 + 0.5 * through * (m[2] * 0.5 + m[3] * 0.25), what: "its right");
+}
+
+// A listener of weight a half hears the air of its own distance, not of half of it: every frame is half the whole one's.
+unsafe fn string airAtHalf() {
+    DynamicArray<float32> whole = DynamicArray::<float32>.empty();
+    isize k = 0;
+    while (k < 2) {
+        Optional<OfflineAudioContext> got = earsIn(quanta: 4, listeners: 1);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+        VoiceOptions o = placedWhole();
+        o.airAbsorption = 40;
+        Optional<VoiceNode> rv = voiceIn(context: context, options: o, stereo: false, l: 1, r: 0);
+        VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+        string why = "";
+        Scene s = Scene.at(x: 0, z: -40);
+        s.ears[0].weight = k == 0 ? 1 : 0.5;
+        listen(why: why, context: context, s: s, listeners: 1);
+        stand(why: why, v: v, s: s);
+        if (!why.isEmpty()) { return why; }
+        int32 u = 0;
+        while (u < 4) {
+            context.update();
+            u = u + 1;
+        }
+        Optional<AudioBuffer> rb = readyIn(r: r);
+        AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        int64 f = 0;
+        while (f < 512) {
+            float32 x = sampleIn(b: b, channel: 0, frame: f);
+            if (k == 0) {
+                whole.add(item: x);
+            } else {
+                float64 off = cast<float64>(x) - 0.5 * cast<float64>(whole[cast<isize>(f)]);
+                if (off > 0.00000001 || off < -0.00000001) { return "frame ${f} held ${x}, where half of it whole was due"; }
+            }
+            f = f + 1;
+        }
+        k = k + 1;
+    }
+    float32 first = whole[3];
+    float32 last = whole[511];
+    return first < last * 0.9 ? "" : "the air took nothing: ${first} of ${last}";
+}
+
+// Web Audio's panner is heard by the context's first listener alone, to the bit as in a context of one, at whatever weight
+// it is and wherever the others are.
+unsafe fn string aPanner() {
+    Optional<AudioBuffer> one = Optional::None;
+    Optional<AudioBuffer> three = Optional::None;
+    int32 k = 0;
+    while (k < 2) {
+        int32 listeners = k == 0 ? 1 : 3;
+        Optional<OfflineAudioContext> got = earsIn(quanta: 8, listeners: cast<isize>(listeners));
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+        PannerOptions po = PannerOptions.make();
+        po.positionX = 2;
+        po.positionZ = 1;
+        Result<PannerNode, AudioError> rp = PannerNode.make(context: context, options: po);
+        PannerNode p = match (give rp) { case Ok(value: n): give n; case Err(error: e): { return "the panner was refused"; } };
+        Result<ConstantSourceNode, AudioError> rc = ConstantSourceNode.make(context: context, options: ConstantSourceOptions.make());
+        ConstantSourceNode c = match (give rc) { case Ok(value: n): give n; case Err(error: e): { return "the constant was refused"; } };
+        AudioDestinationNode d = context.destination();
+        string why = takes(r: c.connect(destination: p), what: "the constant's connect");
+        if (why.isEmpty()) { why = takes(r: p.connect(destination: d), what: "the panner's connect"); }
+        if (why.isEmpty()) { why = takes(r: c.start(when: 0), what: "the start"); }
+        Scene s = Scene.at(x: 0, z: 0);
+        s.ears[0].weight = k == 0 ? 1 : 0.25;
+        s.ears[1] = Ears.at(x: 2, z: 2, weight: 1);
+        s.ears[2] = Ears.at(x: 3, z: 1, weight: 1);
+        listen(why: why, context: context, s: s, listeners: listeners);
+        AudioListener first = context.listener();
+        ramp(why: why, p: first.positionX(), from: 0, to: 3, until: 900);
+        if (!why.isEmpty()) { return why; }
+        int32 u = 0;
+        while (u < 8) {
+            context.update();
+            u = u + 1;
+        }
+        if (k == 0) { one = readyIn(r: r); } else { three = readyIn(r: r); }
+        k = k + 1;
+    }
+    AudioBuffer a = match (give one) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer b = match (give three) { case Some(value: x): give x; case None: { return "no render"; } };
+    return sameBits(a: a, b: b, frames: 1024, what: "a panner in a context of three");
+}
+
+// ---- fixed to the head --------------------------------------------------------------------------------------------------
+
+// A voice fixed to the head, heard through a listener that runs, turns and tilts, as due by its place from the head alone,
+// to the bit what a voice in the world is for a listener that stands at 0 facing ahead: on the lower right, a stereo one
+// too, and with a cone and a filter that hear how far from the head it is.
+unsafe fn string fixedToTheHead(bool stereo) {
+    Optional<AudioBuffer> world = Optional::None;
+    Optional<AudioBuffer> head = Optional::None;
+    int32 k = 0;
+    while (k < 2) {
+        Optional<OfflineAudioContext> got = earsIn(quanta: 16, listeners: 1);
+        OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+        Result<RenderRequest, AudioError> started = context.startRendering();
+        RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+        VoiceOptions o = placedWhole();
+        o.headRelative = k == 1;
+        o.panner.positionX = 1.5;
+        o.panner.positionY = -0.5;
+        o.panner.positionZ = -1;
+        o.panner.coneInnerAngle = 60;
+        o.panner.coneOuterAngle = 300;
+        o.panner.coneOuterGain = 0.2;
+        o.airAbsorption = 20;
+        o.nearSpread = 2;
+        o.heightSpread = 1;
+        o.sideSpread = 0.1;
+        Optional<VoiceNode> rv = voiceIn(context: context, options: o, stereo: stereo, l: 0.5, r: 0.25);
+        VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+        string why = "";
+        ramp(why: why, p: v.positionZ(), from: -1, to: -2, until: 1500);
+        if (k == 1) {
+            AudioListener l = context.listener();
+            ramp(why: why, p: l.positionX(), from: 5, to: -40, until: 2000);
+            ramp(why: why, p: l.forwardX(), from: -1, to: 1, until: 2000);
+            ramp(why: why, p: l.forwardZ(), from: 1, to: -1, until: 700);
+            ramp(why: why, p: l.upZ(), from: 0, to: 0.7, until: 900);
+        }
+        if (!why.isEmpty()) { return why; }
+        int32 u = 0;
+        while (u < 16) {
+            context.update();
+            u = u + 1;
+        }
+        if (k == 0) { world = readyIn(r: r); } else { head = readyIn(r: r); }
+        k = k + 1;
+    }
+    AudioBuffer a = match (give world) { case Some(value: x): give x; case None: { return "no render"; } };
+    AudioBuffer b = match (give head) { case Some(value: x): give x; case None: { return "no render"; } };
+    return sameBits(a: a, b: b, frames: 2048, what: "a voice fixed to the head");
+}
+
+// As loud as the listeners that hear it are heard, 1 at the most: in a context of three at 0.25, 0.5 and 0.75, by the first
+// two three quarters, by all whole, by the last alone three quarters, and by none silent; and taken off the head, in the
+// world again. Each from the quantum its set lands in.
+unsafe fn string asHeard() {
+    DynamicArray<Scene> list = DynamicArray::<Scene>.empty();
+    InlineArray<uint8>#(5) masks = [3, 255, 4, 0, 1];
+    InlineArray<float64>#(5) gains = [0.75, 1.0, 0.75, 0.0, 0.25];
+    isize k = 0;
+    while (k < 5) {
+        Scene s = Scene.at(x: -2, z: 0);
+        s.ears[0] = Ears.at(x: 30, z: 4, weight: 0.25);
+        s.ears[1] = Ears.at(x: 1, z: 0, weight: 0.5);
+        s.ears[2] = Ears.at(x: 2, z: 7, weight: 0.75);
+        s.mask = masks[k];
+        s.head = true;
+        list.add(item: s);
+        k = k + 1;
+    }
+    Scene off = list[0];
+    off.head = false;
+    list.add(item: off);
+    string why = "";
+    Optional<AudioBuffer> rb = heard(scenes: list, listeners: 3, stereo: false, why: why);
+    if (!why.isEmpty()) { return why; }
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "no render"; } };
+    k = 0;
+    while (k < 5) {
+        int64 at = cast<int64>(k) * 128 + 64;
+        why = holdsNear(b: b, channel: 0, frame: at, want: 0.5 * gains[k], what: "mask ${k}");
+        if (why.isEmpty()) { why = holdsNear(b: b, channel: 1, frame: at, want: 0, what: "mask ${k}"); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return dueIn(b: b, frame: 5 * 128 + 64, s: list[5], stereo: false, l: 1, r: 0, what: "off the head");
+}
+
+// Its level follows a weight on its way at every frame: two listeners, the first's going from 1 to 0 over 1,000 frames and the
+// second's 0.25, so the two come to 1 at first, held there, then to what the two weigh, and last to a quarter.
+unsafe fn string followsAWeight() {
+    Optional<OfflineAudioContext> got = earsIn(quanta: 10, listeners: 2);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    RenderRequest r = match (give started) { case Ok(value: q): give q; case Err(error: e): { return "the render was refused"; } };
+    Optional<VoiceNode> rv = voiceIn(context: context, options: placedWhole(), stereo: false, l: 1, r: 0);
+    VoiceNode v = match (give rv) { case Some(value: x): give x; case None: { return "the voice was refused"; } };
+    Scene s = Scene.at(x: -2, z: 0);
+    s.head = true;
+    s.ears[1].weight = 0.25;
+    string why = "";
+    listen(why: why, context: context, s: s, listeners: 2);
+    stand(why: why, v: v, s: s);
+    AudioListener first = context.listener();
+    ramp(why: why, p: first.weight(), from: 1, to: 0, until: 1000);
+    if (!why.isEmpty()) { return why; }
+    int64 k = 0;
+    while (k < 10) {
+        context.update();
+        k = k + 1;
+    }
+    Optional<AudioBuffer> rb = readyIn(r: r);
+    AudioBuffer b = match (give rb) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    int64 f = 0;
+    while (f < 1280 && why.isEmpty()) {
+        float64 weighs = 0.25 + (f < 1000 ? 1 - cast<float64>(f) / 1000 : 0);
+        why = holdsNear(b: b, channel: 0, frame: f, want: 0.5 * (weighs < 1 ? weighs : 1), what: "a weight on its way");
+        f = f + 1;
+    }
+    return why;
+}
+
+// ---- the contexts' ------------------------------------------------------------------------------------------------------
+
+// As declared: one listener by default and at most eight, a context of none or nine refused, each its own; the first whole
+// and Web Audio's own, the others silent until given a weight; none past them; and a voice's two answered as set.
+unsafe fn string asDeclared() {
+    isize n = 0;
+    while (n < 11) {
+        isize asked = n == 10 ? -1 : n;
+        OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+        if (o.listenerCapacity != 1) { return "the default was ${o.listenerCapacity} listeners"; }
+        o.listenerCapacity = asked;
+        Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+        string got = match (made) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
+        string want = asked >= 1 && asked <= 8 ? "taken" : "NotSupported";
+        if (got != want) { return "a context of ${asked} listeners was ${got} where ${want} was due"; }
+        n = n + 1;
+    }
+    Optional<OfflineAudioContext> got = earsIn(quanta: 2, listeners: 3);
+    OfflineAudioContext context = match (give got) { case Some(value: c): give c; case None: { return "the context was refused"; } };
+    if (context.listenerAt(index: -1).isSome() || context.listenerAt(index: 3).isSome()) { return "a listener was answered past the three"; }
+    string why = "";
+    int32 k = 0;
+    while (k < 3) {
+        Optional<AudioListener> at = context.listenerAt(index: k);
+        AudioListener l = match (give at) { case Some(value: x): give x; case None: { return "no listener ${k}"; } };
+        AudioParam w = l.weight();
+        float32 weight = w.value();
+        float32 initial = w.defaultValue();
+        float32 due = k == 0 ? 1 : 0;
+        if (weight != due || initial != due || w.minValue() != 0 || w.maxValue() != 1) { return "listener ${k} weighed ${weight}, by default ${initial}"; }
+        if (l.positionX().value() != 0 || l.forwardZ().value() != -1 || l.upY().value() != 1) { return "listener ${k} was not at 0 facing ahead"; }
+        put(why: why, p: l.positionX(), value: cast<float32>(k + 1));
+        put(why: why, p: l.upZ(), value: cast<float32>(k + 4));
+        ramp(why: why, p: l.weight(), from: 0, to: 0.5, until: 128);
+        k = k + 1;
+    }
+    if (!why.isEmpty()) { return why; }
+    Result<RenderRequest, AudioError> started = context.startRendering();
+    context.update();
+    context.update();
+    k = 0;
+    while (k < 3) {
+        Optional<AudioListener> at = context.listenerAt(index: k);
+        AudioListener l = match (give at) { case Some(value: x): give x; case None: { return "no listener ${k}"; } };
+        float32 x = l.positionX().value();
+        float32 up = l.upZ().value();
+        float32 weight = l.weight().value();
+        if (x != cast<float32>(k + 1) || up != cast<float32>(k + 4) || weight != 0.5) { return "listener ${k} read ${x}, ${up} and ${weight} after its quantum"; }
+        k = k + 1;
+    }
+    if (context.listener().positionX().value() != 1) { return "listener() was not the first"; }
+    Result<VoiceNode, AudioError> rv = VoiceNode.make(context: context, options: VoiceOptions.make());
+    VoiceNode v = match (give rv) { case Ok(value: x): give x; case Err(error: e): { return "the voice was refused"; } };
+    if (v.headRelative() || v.listenerMask() != 255) { return "a voice was on the head, or not heard by all, by default"; }
+    why = takes(r: v.setHeadRelative(headRelative: true), what: "setHeadRelative");
+    if (why.isEmpty()) { why = takes(r: v.setListenerMask(listenerMask: 5), what: "setListenerMask"); }
+    if (!why.isEmpty()) { return why; }
+    return v.headRelative() && v.listenerMask() == 5 ? "" : "a voice answered other than it was set";
+}
+
+// A make sends each of the two that is not its default behind its five, its make's and its four chunks': seven with both,
+// refused whole with room for six.
+unsafe fn string aMakesRoom() {
+    VoiceOptions both = VoiceOptions.make();
+    both.headRelative = true;
+    both.listenerMask = 2;
+    isize room = 7;
+    while (room > 5) {
+        OfflineAudioContextOptions co = OfflineAudioContextOptions.make(length: 128, sampleRate: 48000);
+        co.nodeCapacity = 4;
+        co.ringCapacity = 64;
+        co.backlogCapacity = room;
+        co.parameterCapacity = 8;
+        Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: co);
+        OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return "the context was refused"; } };
+        Result<VoiceNode, AudioError> r = VoiceNode.make(context: context, options: both);
+        string n = match (r) { case Ok(value: x): (x.headRelative() && x.listenerMask() == 2 ? "taken" : "made otherwise"); case Err(error: e): named(e: e); };
+        string want = room == 7 ? "taken" : "TooManyCommands";
+        if (n != want) { return "a make of seven commands with room for ${room} was ${n}"; }
+        string why = flushSends(context: context, want: room == 7 ? 7 : 0);
+        if (!why.isEmpty()) { return why; }
+        room = room - 1;
+    }
+    return "";
+}
+
+// A voice heard by three listeners, the second running and the third fading in, on a real-time context's route, and what
+// the second's place reads after: its frames into `out`; or why not.
+unsafe fn string heardOn(bool byMessage, ref DynamicArray<float32> out, ref float32 place) {
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.listenerCapacity = 3;
+    o.parameterCapacity = 16;
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; } };
+    string why = routeIs(context: context, byMessage: byMessage);
+    if (!why.isEmpty()) { return why; }
+    AudioBufferOptions bo = AudioBufferOptions.make(length: 1, sampleRate: 48000);
+    Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
+    AudioBuffer b = match (give rb) { case Ok(value: x): give x; case Err(error: e): { return "the buffer was refused"; } };
+    InlineArray<float32>#(1) one = [1; (1)];
+    borrow one.view() as w { Result<Unit, AudioError> c = b.copyToChannel(source: w, channelNumber: 0, bufferOffset: 0); }
+    VoiceOptions vo = placedWhole();
+    vo.source.loop = true;
+    vo.panner.positionX = 3;
+    vo.panner.positionZ = -1;
+    Result<VoiceNode, AudioError> rv = VoiceNode.make(context: context, options: vo);
+    VoiceNode v = match (give rv) { case Ok(value: x): give x; case Err(error: e): { return "the voice was refused"; } };
+    AudioDestinationNode d = context.destination();
+    why = takes(r: v.setBuffer(buffer: give b), what: "the buffer");
+    if (why.isEmpty()) { why = takes(r: v.connect(destination: d), what: "the connection"); }
+    if (why.isEmpty()) { why = takes(r: v.start(when: 0, offset: 0, duration: Optional::None), what: "the start"); }
+    Optional<AudioListener> r1 = context.listenerAt(index: 1);
+    Optional<AudioListener> r2 = context.listenerAt(index: 2);
+    if (context.listenerAt(index: 3).isSome()) { return "a fourth listener was answered"; }
+    AudioListener second = match (give r1) { case Some(value: l): give l; case None: { return "no second listener"; } };
+    AudioListener third = match (give r2) { case Some(value: l): give l; case None: { return "no third listener"; } };
+    put(why: why, p: second.weight(), value: 1);
+    put(why: why, p: third.positionX(), value: 4);
+    ramp(why: why, p: second.positionX(), from: 9, to: 2, until: 700);
+    ramp(why: why, p: third.weight(), from: 0, to: 1, until: 500);
+    if (!why.isEmpty()) { return why; }
+    context.update();
+    int64 q = 0;
+    while (q < 8) {
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 k = 0;
+        while (k < 256) {
+            Optional<float32> s = device.sampleAt(channel: cast<int32>(k % 2), frame: k / 2);
+            out.add(item: match (s) { case Some(value: x): x; case None: -7; });
+            k = k + 1;
+        }
+        q = q + 1;
+    }
+    context.update();
+    place = second.positionX().value();
+    return "";
+}
+
+// By message what is played in place, bit for bit, and a listener's place reads the same.
+unsafe fn string alikeOnEitherRoute() {
+    DynamicArray<float32> here = DynamicArray::<float32>.withCapacity(capacity: 2048);
+    DynamicArray<float32> there = DynamicArray::<float32>.withCapacity(capacity: 2048);
+    float32 a = 0;
+    float32 b = 0;
+    string why = heardOn(byMessage: false, out: here, place: a);
+    if (why.isEmpty()) { why = heardOn(byMessage: true, out: there, place: b); }
+    if (!why.isEmpty()) { return why; }
+    isize k = 0;
+    while (k < 2048) {
+        float32 x = here[k];
+        float32 y = there[k];
+        if (bitcast<uint32>(x) != bitcast<uint32>(y)) { return "sample ${k} played ${y} by message where ${x} was played in place"; }
+        k = k + 1;
+    }
+    if (a != 2 || b != 2) { return "the second listener read ${a} in place and ${b} by message, where 2 was due"; }
+    // Where the second and the third leave it: 1.41 from both, on the right of one and the left of the other.
+    float32 left = here[2046];
+    float32 right = here[2047];
+    return left > 0.3 && right > 0.3 ? "" : "the last frame played ${left} and ${right}";
+}
+
+unsafe fn void listenersTests(ref Tally t) {
+    t.verdict(name: "listeners: a footstep to one player's left and the other's right is as loud as for the nearest, in both speakers, more on its side",
+              why: aFootstep());
+    t.verdict(name: "listeners: a mono voice among one to eight, at any weights, by any model and mask, is heard as due", why: anywhere(stereo: false));
+    t.verdict(name: "listeners: a stereo voice among one to eight, at any weights, by any model and mask, is heard as due", why: anywhere(stereo: true));
+    t.verdict(name: "listeners: out of every one's range, or with no rolloff, a voice is placed by the inverse square of how far each is", why: outOfEverysRange());
+    t.verdict(name: "listeners: one out of range changes nothing, to the bit, wherever it is", why: outOfRange());
+    t.verdict(name: "listeners: a weight past 0 to 1 is heard as the end it is past, to the bit", why: pastItsRange());
+    t.verdict(name: "listeners: a mono voice heard by one of several is as in a context of one, to the bit", why: oneOfSeveral(stereo: false));
+    t.verdict(name: "listeners: a stereo voice heard by one of several is as in a context of one, to the bit", why: oneOfSeveral(stereo: true));
+    t.verdict(name: "listeners: an enemy running from one player to the other never jumps, mono", why: neverJumps(crossing: false, stereo: false));
+    t.verdict(name: "listeners: an enemy running from one player to the other never jumps, stereo", why: neverJumps(crossing: false, stereo: true));
+    t.verdict(name: "listeners: a weight crossing from one camera to another never jumps, mono", why: neverJumps(crossing: true, stereo: false));
+    t.verdict(name: "listeners: a weight crossing from one camera to another never jumps, stereo", why: neverJumps(crossing: true, stereo: true));
+    t.verdict(name: "listeners: one of two walking as the other stands is heard at every frame, the first", why: oneWalks(which: 0));
+    t.verdict(name: "listeners: one of two walking as the other stands is heard at every frame, the second", why: oneWalks(which: 1));
+    t.verdict(name: "listeners: its level, its cone and its air are by the nearest, and by the next for what the nearest leaves of 1", why: byTheNearest());
+    t.verdict(name: "listeners: a cone's gain is on a voice running among two, mono", why: coneAmong(stereo: false));
+    t.verdict(name: "listeners: a cone's gain is on a voice running among two, stereo", why: coneAmong(stereo: true));
+    t.verdict(name: "listeners: a stereo voice placed by half is half its blend among two", why: halfPlaced(muffled: false));
+    t.verdict(name: "listeners: a stereo voice placed by half, behind a wall, is half its blend among two", why: halfPlaced(muffled: true));
+    t.verdict(name: "listeners: the air of one heard by half is its distance's own", why: airAtHalf());
+    t.verdict(name: "listeners: a panner is heard by the context's first alone, whatever its weight", why: aPanner());
+    t.verdict(name: "head-relative: a mono voice fixed to the head is the same to the bit however the listener runs, turns and tilts", why: fixedToTheHead(stereo: false));
+    t.verdict(name: "head-relative: a stereo voice fixed to the head is the same to the bit however the listener runs, turns and tilts", why: fixedToTheHead(stereo: true));
+    t.verdict(name: "head-relative: it is as loud as the listeners it is heard by weigh in all, 1 at the most, and in the world again once taken off",
+              why: asHeard());
+    t.verdict(name: "head-relative: its level follows a listener's weight at every frame of its way", why: followsAWeight());
+    t.verdict(name: "listeners: a context has one to eight as declared, each its own, the first whole, and a voice's two are answered as set", why: asDeclared());
+    t.verdict(name: "listeners: a voice's make sends each of the two that is not its default, and needs its room in the backlog", why: aMakesRoom());
+    t.verdict(name: "listeners: three are heard by message as in place, bit for bit, and read back the same", why: alikeOnEitherRoute());
+}

@@ -24,7 +24,7 @@
 import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::TripleBuffer, audio::rt::CapacityError,
          audio::rt::slotOf, audio::store::Slots, std::collections::FixedArray, std::memory::AllocError,
          std::memory::replace, AudioSide, Command, Engine, Event, Snapshot, SnapshotRow, noPlayhead, engineFrom, QUANTUM,
-         FIRST_GENERATION_ID, FarOptions, FLUSH, POST_HEAD, putAt, getAt, flushBytes, postBytes, rowsFor, reportsFor };
+         FIRST_GENERATION_ID, MOST_LISTENERS, FarOptions, FLUSH, POST_HEAD, putAt, getAt, flushBytes, postBytes, rowsFor, reportsFor };
 
 export { Far, FarPort, FarCopyFn, FarReleaseFn, FarPostFn, FarReadyFn };
 
@@ -197,14 +197,15 @@ type resource Far {
             || options.connectionCapacity < 1 || options.eventCapacity < 1 || options.bufferCapacity < 1
             || options.bufferCapacity > FIRST_GENERATION_ID || options.channels < 1 || options.channelCapacity < 1
             || options.copyBudget < 4 || !(options.sampleRate > 0) || options.parameterCapacity < 0
-            || options.parameterCapacity % 2 != 0) {
+            || options.parameterCapacity % 2 != 0 || options.listenerCapacity < 1 || options.listenerCapacity > MOST_LISTENERS) {
             return Result::Err(error: AudioError::NotSupported);
         }
         isize nodes = cast<isize>(options.nodeCapacity);
         isize ring = cast<isize>(options.ringCapacity);
         isize buffers = cast<isize>(options.bufferCapacity);
         isize slots = nodes + 1;
-        Optional<isize> counted = rowsFor(nodeCapacity: nodes, parameterCapacity: cast<isize>(options.parameterCapacity));
+        Optional<isize> counted = rowsFor(nodeCapacity: nodes, parameterCapacity: cast<isize>(options.parameterCapacity),
+                                          listeners: cast<isize>(options.listenerCapacity));
         isize rows = match (counted) { case Some(value: r): r; case None: { return Result::Err(error: AudioError::OutOfMemory); } };
         int64 destination = FIRST_GENERATION_ID + options.nodeCapacity;
         int32 widest = options.channelCapacity > options.channels ? options.channelCapacity : options.channels;
@@ -214,6 +215,7 @@ type resource Far {
                                                      destination: destination, events: cast<isize>(options.eventCapacity),
                                                      buffers: buffers,
                                                      parameterCapacity: cast<isize>(options.parameterCapacity),
+                                                     listenerCapacity: cast<isize>(options.listenerCapacity),
                                                      sampleRate: options.sampleRate);
         Engine engine = match (give made) {
             case Ok(value: e): give e;
@@ -585,7 +587,7 @@ type resource Far {
         // (decision 120), each against the row the last post left: a quantum's end that brings a parameter back to the
         // value posted changes its owner and posts nothing. An owner at rest is not walked. A row the audio side no
         // longer stages, its slot freed, keeps its last node's id, which no node has again (decision 34), so it is
-        // never posted again, and the page reads it as none. Each owner's rows are its own and its chunks', the
+        // never posted again, and the page reads it as none. Each owner's rows are its own and its chunks', a
         // listener's as a node's (decision 105).
         int64 rows = 0;
         int64 walked = 0;

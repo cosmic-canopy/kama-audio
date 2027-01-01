@@ -409,7 +409,9 @@ kyoten's fps example (KYR-65).
        decision 137). Planned with `playbackRate` and `detune` a-rate, and built without: the roughness is the program's
        frames', not the quanta's, so each update aims the pitch ahead instead, and both stay Web Audio's k-rate.*
      - **7g. head-relative sounds, and several listeners.** Asked: a sound heard by the nearest listener alone, or FMOD
-       Studio's gain of the nearest and pan of all in range. FEATURES: Head-relative sounds, Listener.
+       Studio's gain of the nearest and pan of all in range. FEATURES: Head-relative sounds, Listener. *Built 2027-01-01, FMOD
+       Studio's, the owner's answer (SPEC.md § A voice in one node, Who hears it; § Emitters and the listener, Several
+       listeners; decision 138). Left to a row of its own: an output for each listener (AUD-65).*
      - **7h. sfx's uses, asked,** as 6f's were: its golden recorded again and its records raised, each with its reason.
        Every row above built then.
   8. **Codecs and resampling:** Vorbis and Opus in Ogg (AUD-21); the voices' resampling ladder, cubic and band-limited

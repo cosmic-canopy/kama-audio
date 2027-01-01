@@ -24,7 +24,7 @@
 
 import { std::math::sqrt, std::math::acos, std::math::cos, std::math::sin, std::math::pow };
 
-export { Vec3, Pan, PanRules, panOf, stereoPanOf, distanceGain, heldGain, distanceTo, azimuthOf, elevationOf, coneAngle,
+export { Vec3, Ear, Pan, PanRules, panOf, sharesOf, nearnessOf, floorOf, countsFor, stereoPanOf, distanceGain, heldGain, distanceTo, azimuthOf, elevationOf, coneAngle,
          coneGain };
 
 comptime float64 PI = 3.141592653589793;
@@ -78,34 +78,58 @@ type value Bearing {
     public ctor make() { }
 }
 
-// The bearing of the source at `source` from the listener at `listener` facing `forward` with `up`.
-@noheap fn Bearing bearingOf(Vec3 source, Vec3 listener, Vec3 forward, Vec3 up) {
+// A listener at one frame: where it is, and its head, its right, its forward and its up, each of length one and square to
+// the others; or `level` false, with no plane to hear an azimuth on, its forward along its up (the file's head).
+type value Ear {
+    public Vec3 place;
+    public Vec3 right;
+    public Vec3 forward;
+    public Vec3 up;
+    public float64 weight = 1;       // how much is heard by it, from 0 to 1 (decision 138)
+    public bool level = false;
+
+    // From its ten values, in its parameters' order: its position, its forward, its up and its weight, clamped to [0, 1]; a
+    // NaN, which no parameter without an input computes, is 0.
+    @noheap public ctor of(const ref InlineArray<float64>#(10) values) {
+        this.place = Vec3.of(x: values[0], y: values[1], z: values[2]);
+        Vec3 forward = Vec3.of(x: values[3], y: values[4], z: values[5]);
+        Vec3 right = cross(a: forward, b: Vec3.of(x: values[6], y: values[7], z: values[8]));
+        this.right = unit(a: right);
+        this.forward = unit(a: forward);
+        this.up = cross(a: this.right, b: this.forward);
+        this.level = magnitude(a: right) != 0;
+        this.weight = !(values[9] > 0) ? 0 : (values[9] > 1 ? 1 : values[9]);
+    }
+
+    @noheap public ctor facing(Vec3 place, Vec3 forward, Vec3 up) {
+        InlineArray<float64>#(10) v = [place.x, place.y, place.z, forward.x, forward.y, forward.z, up.x, up.y, up.z, 1];
+        return Ear.of(values: v);
+    }
+}
+
+// The bearing of the source at `source` from the listener `ear`.
+@noheap fn Bearing bearingOf(Vec3 source, const ref Ear ear) {
     Bearing at = Bearing.make();
-    Vec3 toSource = minus(a: source, b: listener);
+    Vec3 toSource = minus(a: source, b: ear.place);
     at.distance = magnitude(a: toSource);
-    if (at.distance == 0) { return at; }
+    if (at.distance == 0 || !ear.level) { return at; }
     toSource = scaled(a: toSource, k: 1.0 / at.distance);
-    Vec3 right = cross(a: forward, b: up);
-    if (magnitude(a: right) == 0) { return at; }
-    Vec3 rightNorm = unit(a: right);
-    Vec3 forwardNorm = unit(a: forward);
-    Vec3 upNorm = cross(a: rightNorm, b: forwardNorm);
-    at.rise = dot(a: toSource, b: upNorm);
-    Vec3 level = minus(a: toSource, b: scaled(a: upNorm, k: at.rise));
+    at.rise = dot(a: toSource, b: ear.up);
+    Vec3 level = minus(a: toSource, b: scaled(a: ear.up, k: at.rise));
     float64 m = magnitude(a: level);
     if (m <= ROUNDING) { return at; }
     Vec3 projected = scaled(a: level, k: 1.0 / m);
-    float64 across = dot(a: projected, b: rightNorm);
+    float64 across = dot(a: projected, b: ear.right);
     if (across < -1) { across = -1; } else if (across > 1) { across = 1; }
     float64 azimuth = 180 * acos(x: across) / PI;
-    if (dot(a: projected, b: forwardNorm) < 0) { azimuth = 360 - azimuth; }
+    if (dot(a: projected, b: ear.forward) < 0) { azimuth = 360 - azimuth; }
     at.azimuth = azimuth >= 0 && azimuth <= 270 ? 90 - azimuth : 450 - azimuth;
     return at;
 }
 
 // The azimuth alone.
 @noheap fn float64 azimuthOf(Vec3 source, Vec3 listener, Vec3 forward, Vec3 up) {
-    return bearingOf(source: source, listener: listener, forward: forward, up: up).azimuth;
+    return bearingOf(source: source, ear: Ear.facing(place: listener, forward: forward, up: up)).azimuth;
 }
 
 // Its elevation there, in degrees from -90 to 90, 0 on the plane of the listener's forward and its right and 90
@@ -169,14 +193,19 @@ type value Bearing {
 // One frame's pan (Web Audio's § Equal-power Panning, then § Distance Effects, and its StereoPannerNode's own, the same
 // law): a mono input `x` goes out as `x * left` and `x * right`. A stereo one, panned to the left (`leftSide`, an
 // azimuth or a pan at or below 0), keeps its left and adds its right times `left`, and its right is times `right`; on
-// the right, the other way round. A panner's are then times `gain`, the distance gain times its cone's, `cone` here, which
+// the right, the other way round; and one panned `among` several listeners keeps `keepL` of its left and `keepR` of its right, its
+// left takes `left` of its right and its right `right` of its left (decision 138). A panner's are then times `gain`, the distance gain times its cone's, `cone` here, which
 // the engine puts in it (`Engine.pan`), and a stereo panner's is 1.
 type value Pan {
     public float64 left = 0;
     public float64 right = 0;
     public float64 gain = 1;
     public float64 cone = 1;
+    public float64 far = 0;          // how far its source is
+    public float64 keepL = 0;
+    public float64 keepR = 0;
     public bool leftSide = true;
+    public bool among = false;
 
     public ctor make() { }
 
@@ -197,6 +226,12 @@ type value Pan {
         if (!stereo) { return l * this.right; }
         return this.leftSide ? r * this.right : r + l * this.right;
     }
+
+    // The same of a stereo input panned `among` several: apart from the two above, whose third case cost every placed voice
+    // 2 % of sfx's render, clang no longer lifting any of them out of its loop.
+    @noheap public const fn float64 leftAmong(float64 l, float64 r) { return l * this.keepL + r * this.left; }
+
+    @noheap public const fn float64 rightAmong(float64 l, float64 r) { return r * this.keepR + l * this.right; }
 }
 
 // What a source is panned by besides where it is, its attributes' values: a panner's distance model and its three
@@ -229,14 +264,11 @@ type value PanRules {
     return width * (1 - by.heightSpread * at.rise * at.rise) * (1 - by.sideSpread);
 }
 
-// The pan of the source at `values` 0 to 2 for the listener at 3 to 5, facing 6 to 8 with up 9 to 11, of a `stereo`
-// input or a mono one, by `by`; and with a cone, the source facing 12 to 14, its gain beside it, `cone`.
-@noheap fn Pan panOf(const ref InlineArray<float64>#(15) values, bool stereo, const ref PanRules by) {
+// The pan of the source at `values` 0 to 2 for the listener `ear`, of a `stereo` input or a mono one, by `by`; and with a
+// cone, the source facing 3 to 5, its gain beside it, `cone`.
+@noheap fn Pan panOf(const ref InlineArray<float64>#(6) values, const ref Ear ear, bool stereo, const ref PanRules by) {
     Vec3 source = Vec3.of(x: values[0], y: values[1], z: values[2]);
-    Vec3 listener = Vec3.of(x: values[3], y: values[4], z: values[5]);
-    Vec3 forward = Vec3.of(x: values[6], y: values[7], z: values[8]);
-    Vec3 up = Vec3.of(x: values[9], y: values[10], z: values[11]);
-    Bearing at = bearingOf(source: source, listener: listener, forward: forward, up: up);
+    Bearing at = bearingOf(source: source, ear: ear);
     float64 azimuth = at.azimuth;
     // Folded into [-90, 90]: a source behind is panned as its mirror in front.
     if (azimuth < -90) { azimuth = -180 - azimuth; } else if (azimuth > 90) { azimuth = 180 - azimuth; }
@@ -250,14 +282,58 @@ type value PanRules {
         x = azimuth / 90;
     }
     Pan pan = Pan.at(x: x, leftSide: azimuth <= 0);
+    pan.far = at.distance;
     pan.gain = by.holds
         ? heldGain(model: by.model, distance: at.distance, near: by.near, most: by.most, rolloff: by.rolloff)
         : distanceGain(model: by.model, distance: at.distance, near: by.near, most: by.most, rolloff: by.rolloff);
     if (by.coned) {
-        pan.cone = coneGain(source: source, faces: Vec3.of(x: values[12], y: values[13], z: values[14]), listener: listener,
+        pan.cone = coneGain(source: source, faces: Vec3.of(x: values[3], y: values[4], z: values[5]), listener: ear.place,
                             inner: by.inner, outer: by.outer, outerGain: by.outerGain);
     }
     return pan;
+}
+
+// What is heard among several listeners (decision 138; FMOD Studio's rule). A source's loudness is its nearest's: the share
+// of 1 each of the eight has of it, `into`, is its weight, taken from the nearest out while any of 1 is left, two as near in
+// their order, and nothing of one whose weight is 0. Weights under 1 in all leave the sound that much quieter.
+@noheap fn void sharesOf(const ref InlineArray<float64>#(8) far, const ref InlineArray<float64>#(8) weights,
+                         ref InlineArray<float64>#(8) into) {
+    InlineArray<bool>#(8) taken = [false; (8)];
+    float64 left = 1;
+    while (left > 0) {
+        isize nearest = -1;
+        isize k = 0;
+        while (k < 8) {
+            if (weights[k] > 0 && !taken[k] && (nearest < 0 || far[k] < far[nearest])) { nearest = k; }
+            k = k + 1;
+        }
+        if (nearest < 0) { return; }
+        taken[nearest] = true;
+        float64 share = weights[nearest] < left ? weights[nearest] : left;
+        into[nearest] = share;
+        left = left - share;
+    }
+}
+
+// How near a source is heard, for its place in the speakers: how far its `gain` by its distance is over `least`, what is
+// left of it at its maxDistance and past it (`floorOf`), squared, so one out of a listener's range is nowhere for that one,
+// and one going out of it goes smoothly.
+@noheap fn float64 nearnessOf(float64 gain, float64 least) { return gain > least ? (gain - least) * (gain - least) : 0; }
+
+@noheap fn float64 floorOf(const ref PanRules by) {
+    return distanceGain(model: by.model, distance: by.most, near: by.near, most: by.most, rolloff: by.rolloff);
+}
+
+// What a listener `far` off counts for in where a source is, before its weight: how near it hears it, `nearness`; or, all of
+// them together, `reach`, next to nothing, as where every one is out of range or the distance changes nothing, more and
+// more the inverse square of how far it is, so there is always a place.
+comptime float64 LEAST_REACH = 0.000001;
+
+@noheap fn float64 countsFor(float64 nearness, float64 reach, float64 far, const ref PanRules by) {
+    if (reach >= LEAST_REACH) { return nearness; }
+    float64 near = by.near > 0 ? by.near : 1;
+    float64 close = far > near ? near / far : 1;
+    return nearness + (1 - reach / LEAST_REACH) * LEAST_REACH * close * close;
 }
 
 // A stereo panner's pan at `pan` (Web Audio's § StereoPannerNode), clamped to [-1, 1] where it is used, a NaN, which no

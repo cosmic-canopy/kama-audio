@@ -807,6 +807,18 @@
           },
           "code": 195656,
           "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): all of it kama's, and most of it from 0.9.1284, where an index became a call judged against what it is called on, so each element of an array a context's state holds is read behind a check that nothing else holds it (KAUD-33); with those checks taken out the isolated build is 676 B over its last entry"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 118988,
+            "loop.js": 13907,
+            "loop-worklet.js": 69528
+          },
+          "code": 202423,
+          "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the table of where each listener is, worked once a quantum, and a pan among them, in the render whether a program declares one or eight. By function in loop's wasm: the blend 3.2 KB, the table 2.4, the stereo loop among several 1.5 and the shares 0.6, before brotli. Measured at the commit before it, this build was 195534 B; its worklet, where it has one, takes the same again."
         }
       ]
     },
@@ -1549,6 +1561,17 @@
           },
           "code": 129246,
           "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): all of it kama's, and most of it from 0.9.1284, where an index became a call judged against what it is called on, so each element of an array a context's state holds is read behind a check that nothing else holds it (KAUD-33); with those checks taken out the isolated build is 676 B over its last entry"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 118760,
+            "loop.js": 13950
+          },
+          "code": 132710,
+          "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the table of where each listener is, worked once a quantum, and a pan among them, in the render whether a program declares one or eight. By function in loop's wasm: the blend 3.2 KB, the table 2.4, the stereo loop among several 1.5 and the shares 0.6, before brotli. Measured at the commit before it, this build was 129151 B; its worklet, where it has one, takes the same again."
         }
       ]
     },
@@ -2346,6 +2369,18 @@
           },
           "code": 194540,
           "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): all of it kama's, and most of it from 0.9.1284, where an index became a call judged against what it is called on, so each element of an array a context's state holds is read behind a check that nothing else holds it (KAUD-33); with those checks taken out the isolated build is 676 B over its last entry"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 117638,
+            "loop.js": 13909,
+            "loop-worklet.js": 69528
+          },
+          "code": 201075,
+          "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the table of where each listener is, worked once a quantum, and a pan among them, in the render whether a program declares one or eight. By function in loop's wasm: the blend 3.2 KB, the table 2.4, the stereo loop among several 1.5 and the shares 0.6, before brotli. Measured at the commit before it, this build was 194197 B; its worklet, where it has one, takes the same again."
         }
       ]
     }

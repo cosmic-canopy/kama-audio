@@ -185,6 +185,13 @@
           "context": 2871588,
           "buffer": 384216,
           "why": "What a context says of where a change sent now lands (AUD-30's step 7f, decision 137): the frames rendered, kept beside the snapshot so that asking takes none of it, 8 bytes on each leg; the buffer draws what it did"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "context": 2886148,
+          "buffer": 384216,
+          "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the engine's table of where its listener is at each frame of a quantum, 14 KB; and a tenth parameter for it, its weight. A listener more is as much again, which the loop does not declare."
         }
       ]
     },
@@ -365,6 +372,13 @@
           "context": 2801072,
           "buffer": 384132,
           "why": "What a context says of where a change sent now lands (AUD-30's step 7f, decision 137): the frames rendered, kept beside the snapshot so that asking takes none of it, 8 bytes on each leg; the buffer draws what it did"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "context": 2815616,
+          "buffer": 384132,
+          "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the engine's table of where its listener is at each frame of a quantum, 14 KB; and a tenth parameter for it, its weight. A listener more is as much again, which the loop does not declare."
         }
       ]
     }

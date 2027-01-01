@@ -16,7 +16,7 @@ import {
     audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioDevice, audio::AudioMemory,
     audio::AudioContextState, audio::boxDevice, audio::WebAudioDevice, audio::WebAudioDeviceOptions, audio::DeviceError,
     audio::sound::Mixer, audio::sound::Refusal,
-    Bench, BenchSounds, Act, Reading, Script, SOURCES, SETTINGS, sourceName, mixerOptions,
+    Bench, BenchSounds, Act, Reading, Script, SOURCES, SETTINGS, LISTENERS, sourceName, mixerOptions,
     onPage, instancePath, instanceModule,
 };
 
@@ -79,6 +79,7 @@ type resource BenchPage implements App {
         AudioContextOptions options = AudioContextOptions.make();
         options.numberOfChannels = 2;
         options.sampleRate = 48000;
+        options.listenerCapacity = LISTENERS;
         Result<AudioContext, AudioError> madeContext = AudioContext.make(options: options, device: give device);
         AudioContext ctx = match (give madeContext) {
             case Ok(value: c): give c;
@@ -178,9 +179,9 @@ unsafe fn string handed(ref Bench<AudioContext> bench) {
     return "";
 }
 
-// The bench handed to the page: whether it narrows, the volume, each setting, then each source's reading.
+// The bench handed to the page: whether it narrows, the volume, each setting, where the second listener is, then each source's reading.
 unsafe fn void shown(const ref Bench<AudioContext> bench) {
-    DynamicArray<float64> state = DynamicArray::<float64>.withCapacity(capacity: 2 + SETTINGS + SOURCES * 13);
+    DynamicArray<float64> state = DynamicArray::<float64>.withCapacity(capacity: 4 + SETTINGS + SOURCES * 13);
     state.add(item: bench.isNarrowing() ? 1 : 0);
     state.add(item: bench.level());
     isize i = 0;
@@ -188,6 +189,8 @@ unsafe fn void shown(const ref Bench<AudioContext> bench) {
         state.add(item: bench.setting(index: i));
         i = i + 1;
     }
+    state.add(item: bench.otherX());
+    state.add(item: bench.otherZ());
     i = 0;
     while (i < SOURCES) {
         Reading r = bench.read(index: i);

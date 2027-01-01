@@ -1,0 +1,1022 @@
+// split: a mixer's listeners, each a handle, and its emitters fixed to the head or heard by some of them (AUD-30's second
+// part, step 7g; AGENTS.audio.md decision 138).
+// - `mixer.listenerAt` answers as many as the context declares, each set, read back and refused as the mixer's first is,
+//   and the mixer's next update moves the context's own.
+// - A voice is heard among them as its voice node is (listeners_tests.kama): what the nearest hears sets its level, its
+//   curves, its shift and which voice a steal takes, held here to a mixer of one listener, whose values the other files hold
+//   to their references, each by its share.
+// - An emitter fixed to the head is the same to the bit wherever its listener goes, and one heard by one listener alone as in
+//   a mixer of that listener alone. A voice played nowhere knows nothing of weights and masks.
+
+import { Tally, named, noted, takes, readyIn, sampleIn, keptSamples, updated, virtualAs, playedFrom, roomFor, refusedWith,
+         Axis, less, toOne, rightOf, f32, put, anywhere, builtIn, valueIn, levelBy, pitchBy, between2, routedOf, optionsAt, contextOn, playOn, routeIs, roomOn,
+         rampSound, airOptions, goes, pitchIs, mixerWorkedIn,
+         audio::AudioBuffer, audio::AudioContext, audio::AudioContextOptions, audio::AudioError, audio::AudioListener, audio::AudioMemory, audio::BaseAudioContext, audio::ManualDevice,
+         audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::RenderRequest, audio::sound::Emitter, audio::sound::EmitterOptions,
+         audio::sound::GameParameter, audio::sound::Listener, audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::ParameterType, audio::sound::Refusal,
+         audio::sound::Sound, audio::sound::SoundOptions, audio::sound::StealRule, audio::sound::Variation, audio::sound::Voice,
+         std::collections::DynamicArray, std::math::sqrt, std::random::Rng };
+
+export { splitTests };
+
+// ---- parts --------------------------------------------------------------------------------------------------------------
+
+// A mixer's of `voices` heard at once and `kept` more.
+fn MixerOptions mixerOptions(isize voices, isize kept) {
+    MixerOptions m = MixerOptions.make();
+    m.voiceCapacity = voices;
+    m.fadeCapacity = 1;
+    m.virtualCapacity = voices + kept;
+    m.soundCapacity = 4;
+    m.busCapacity = 2;
+    m.seed = Optional::Some(value: 5);
+    return m;
+}
+
+// A mixer over an offline context of `frames` frames at 48 kHz in stereo, 128 an update, heard by `listeners`; or none.
+fn Optional<Mixer<OfflineAudioContext>> splitMixer(int64 frames, isize listeners, isize voices, isize kept) {
+    MixerOptions m = mixerOptions(voices: voices, kept: kept);
+    OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: frames, sampleRate: 48000);
+    o.numberOfChannels = 2;
+    o.framesPerUpdate = 128;
+    o.nodeCapacity = 16;
+    o.connectionCapacity = 32;
+    o.bufferCapacity = 8;
+    o.eventCapacity = 512;
+    o.listenerCapacity = listeners;
+    roomFor(o: o, mixer: m);
+    Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
+    OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return Optional::None; } };
+    Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: m);
+    return match (give rm) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): Optional::None; };
+}
+
+// A placed looping sound of 1 throughout, narrowed by nothing.
+fn SoundOptions flat() {
+    SoundOptions o = SoundOptions.make();
+    o.placed = true;
+    o.loop = true;
+    o.nearSpread = 0;
+    o.heightSpread = 0;
+    o.sideSpread = 0;
+    o.fade = 0;
+    return o;
+}
+
+unsafe fn Optional<Sound> ones<C: BaseAudioContext>(ref Mixer<C> mixer, SoundOptions options, ref string why) {
+    DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
+    Optional<AudioBuffer> b = keptSamples(frames: 480, value: 1, ramp: false);
+    match (give b) { case Some(value: x): list.add(item: Variation.make(buffer: give x, weight: 1)); case None: {} };
+    Result<Sound, AudioError> made = Sound.make(mixer: mixer, variations: list.viewMut(), options: options);
+    return match (give made) {
+        case Ok(value: s): Optional::Some(value: give s);
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "the sound was ${n}"; } return Optional::None; }
+    };
+}
+
+// An emitter at `at`, on the head or in the world, heard by `mask`; or none.
+fn Optional<Emitter> heardBy<C: BaseAudioContext>(ref Mixer<C> mixer, Axis at, bool head, uint8 mask, ref string why) {
+    EmitterOptions o = EmitterOptions.make();
+    o.positionX = f32(v: at.x);
+    o.positionY = f32(v: at.y);
+    o.positionZ = f32(v: at.z);
+    o.headRelative = head;
+    o.listenerMask = mask;
+    o.smoothingTime = 0;
+    Result<Emitter, AudioError> r = Emitter.make(mixer: mixer, options: o);
+    return match (give r) {
+        case Ok(value: x): Optional::Some(value: give x);
+        case Err(error: e): { string n = named(e: e); if (why.isEmpty()) { why = "an emitter was ${n}"; } return Optional::None; }
+    };
+}
+
+// Where a listener is, how it is turned, how fast it goes and how much is heard by it.
+type value Look {
+    public Axis at;
+    public Axis forward;
+    public Axis up;
+    public Axis runs;
+    public float64 weight = 1;
+
+    public ctor make() {
+        this.at = Axis.of(x: 0, y: 0, z: 0);
+        this.forward = Axis.of(x: 0, y: 0, z: -1);
+        this.up = Axis.of(x: 0, y: 1, z: 0);
+        this.runs = Axis.of(x: 0, y: 0, z: 0);
+    }
+
+    public ctor standing(float64 x, float64 z, float64 weight) {
+        this.at = Axis.of(x: x, y: 0, z: z);
+        this.forward = Axis.of(x: 0, y: 0, z: -1);
+        this.up = Axis.of(x: 0, y: 1, z: 0);
+        this.runs = Axis.of(x: 0, y: 0, z: 0);
+        this.weight = weight;
+    }
+}
+
+// Anywhere within 40 m, turned anyhow, going anywhere.
+fn Look lookedAt(ref Rng rng, float64 weight) {
+    Look l = Look.make();
+    l.at = anywhere(rng: rng);
+    l.runs = anywhere(rng: rng);
+    l.weight = weight;
+    bool fine = false;
+    while (!fine) {
+        l.forward = anywhere(rng: rng);
+        l.up = anywhere(rng: rng);
+        Axis r = rightOf(f: l.forward, u: l.up);
+        fine = r.size() > 1;
+    }
+    return l;
+}
+
+// Listener `index` of `mixer` as `look` says, at once.
+fn void listen<C: BaseAudioContext>(ref Mixer<C> mixer, int32 index, Look look, ref string why) {
+    Optional<Listener> got = mixer.listenerAt(index: index);
+    match (give got) {
+        case Some(value: l): {
+            noted(why: why, r: l.setSmoothingTime(smoothingTime: 0), what: "a listener's smoothing");
+            noted(why: why, r: l.setPosition(x: f32(v: look.at.x), y: f32(v: look.at.y), z: f32(v: look.at.z)), what: "a listener's place");
+            noted(why: why, r: l.setOrientation(forwardX: f32(v: look.forward.x), forwardY: f32(v: look.forward.y), forwardZ: f32(v: look.forward.z),
+                                                upX: f32(v: look.up.x), upY: f32(v: look.up.y), upZ: f32(v: look.up.z)), what: "a listener's turn");
+            noted(why: why, r: l.setVelocity(x: f32(v: look.runs.x), y: f32(v: look.runs.y), z: f32(v: look.runs.z)), what: "a listener's velocity");
+            noted(why: why, r: l.setWeight(weight: f32(v: look.weight)), what: "a listener's weight");
+        }
+        case None: { if (why.isEmpty()) { why = "no listener ${index}"; } }
+    };
+}
+
+fn Optional<RenderRequest> begun(ref Mixer<OfflineAudioContext> mixer, ref string why) {
+    Result<RenderRequest, AudioError> started = mixer.context().startRendering();
+    return match (give started) { case Ok(value: x): Optional::Some(value: give x); case Err(error: e): { why = "the render was refused"; return Optional::None; } };
+}
+
+unsafe fn string sameRender(ref AudioBuffer a, ref AudioBuffer b, int64 frames, const ref string what) {
+    bool any = false;
+    int64 f = 0;
+    while (f < frames) {
+        int32 c = 0;
+        while (c < 2) {
+            float32 x = sampleIn(b: a, channel: c, frame: f);
+            float32 y = sampleIn(b: b, channel: c, frame: f);
+            if (bitcast<uint32>(x) != bitcast<uint32>(y)) { return "${what}: frame ${f} of channel ${c} was ${x}, where ${y} was due"; }
+            any = any || x != 0;
+            c = c + 1;
+        }
+        f = f + 1;
+    }
+    return any ? "" : "${what}: nothing was heard";
+}
+
+// ---- the handles --------------------------------------------------------------------------------------------------------
+
+// Three, each its own: none past them; the first whole and the others silent, each at 0 facing ahead and gliding over 10 ms;
+// set, each answers what it was set to and a copy of it the same, the context's own is there after an update, and the mixer's
+// own setters set the first; refused, nothing of it changes.
+unsafe fn string eachItsOwn() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 1024, listeners: 3, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    if (m.listenerAt(index: -1).isSome() || m.listenerAt(index: 3).isSome()) { return "a listener was answered past the three"; }
+    int32 k = 0;
+    while (k < 3) {
+        Optional<Listener> got = m.listenerAt(index: k);
+        Listener l = match (give got) { case Some(value: x): give x; case None: { return "no listener ${k}"; } };
+        float32 due = k == 0 ? 1 : 0;
+        float32 w = l.weight();
+        if (l.index() != k || w != due || l.smoothingTime() != 0.01) { return "listener ${k} weighed ${w} at its make"; }
+        if (l.positionX() != 0 || l.positionY() != 0 || l.positionZ() != 0 || l.forwardX() != 0 || l.forwardY() != 0 || l.forwardZ() != -1 || l.upX() != 0 ||
+            l.upY() != 1 || l.upZ() != 0 || l.velocityX() != 0 || l.velocityY() != 0 || l.velocityZ() != 0) { return "listener ${k} was not at 0 facing ahead"; }
+        float32 b = cast<float32>(k + 1);
+        noted(why: why, r: l.setPosition(x: b, y: b * 2, z: b * 3), what: "its place");
+        noted(why: why, r: l.setOrientation(forwardX: b * 4, forwardY: b * 5, forwardZ: b * 6, upX: b * 7, upY: b * 8, upZ: b * 9), what: "its turn");
+        noted(why: why, r: l.setVelocity(x: b * 10, y: b * 11, z: b * 12), what: "its velocity");
+        noted(why: why, r: l.setWeight(weight: 0.25 * b), what: "its weight");
+        noted(why: why, r: l.setSmoothingTime(smoothingTime: 0.001 * b), what: "its smoothing");
+        float32 nan = 0;
+        nan = nan / nan;
+        if (!refusedWith(r: l.setPosition(x: 1, y: nan, z: 1), want: "Range")) { return "a position not finite was taken"; }
+        if (!refusedWith(r: l.setOrientation(forwardX: 1, forwardY: nan, forwardZ: 1, upX: 1, upY: 1, upZ: 1), want: "Range")) { return "a forward not finite was taken"; }
+        if (!refusedWith(r: l.setOrientation(forwardX: 1, forwardY: 1, forwardZ: 1, upX: 1, upY: 1, upZ: nan), want: "Range")) { return "an up not finite was taken"; }
+        if (!refusedWith(r: l.setVelocity(x: nan, y: 1, z: 1), want: "Range")) { return "a velocity not finite was taken"; }
+        if (!refusedWith(r: l.setWeight(weight: 1.0001), want: "Range")) { return "a weight past 1 was taken"; }
+        if (!refusedWith(r: l.setWeight(weight: -0.0001), want: "Range")) { return "a weight below 0 was taken"; }
+        if (!refusedWith(r: l.setWeight(weight: nan), want: "Range")) { return "a weight not a number was taken"; }
+        if (!refusedWith(r: l.setSmoothingTime(smoothingTime: -1), want: "Range")) { return "a smoothing below 0 was taken"; }
+        if (!refusedWith(r: l.setSmoothingTime(smoothingTime: nan), want: "Range")) { return "a smoothing not a number was taken"; }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    updated(mixer: m, n: 6);
+    k = 0;
+    while (k < 3) {
+        Optional<Listener> got = m.listenerAt(index: k);
+        Listener first = match (give got) { case Some(value: x): give x; case None: { return "no listener ${k}"; } };
+        Listener l = copy first;
+        float32 b = cast<float32>(k + 1);
+        if (l.positionX() != b || l.positionY() != b * 2 || l.positionZ() != b * 3 || l.forwardX() != b * 4 || l.forwardY() != b * 5 || l.forwardZ() != b * 6 ||
+            l.upX() != b * 7 || l.upY() != b * 8 || l.upZ() != b * 9 || l.velocityX() != b * 10 || l.velocityY() != b * 11 || l.velocityZ() != b * 12 ||
+            l.weight() != 0.25 * b || l.smoothingTime() != 0.001 * b || l.index() != k) { return "listener ${k} answered other than it was set"; }
+        Optional<AudioListener> at = m.context().listenerAt(index: k);
+        AudioListener c = match (give at) { case Some(value: x): give x; case None: { return "the context has no listener ${k}"; } };
+        float32 x = c.positionX().value();
+        float32 up = c.upZ().value();
+        float32 w = c.weight().value();
+        if (x != b || up != b * 9 || w != 0.25 * b) { return "the context's listener ${k} read ${x}, ${up} and ${w} after the updates"; }
+        k = k + 1;
+    }
+    noted(why: why, r: m.setListenerPosition(x: 20, y: 21, z: 22), what: "the mixer's own");
+    noted(why: why, r: m.setListenerOrientation(forwardX: 1, forwardY: 2, forwardZ: 3, upX: 4, upY: 5, upZ: 6), what: "the mixer's own turn");
+    noted(why: why, r: m.setListenerVelocity(x: 30, y: 31, z: 32), what: "the mixer's own velocity");
+    noted(why: why, r: m.setListenerSmoothingTime(smoothingTime: 0.5), what: "the mixer's own smoothing");
+    Optional<Listener> r0 = m.listenerAt(index: 0);
+    Listener l0 = match (give r0) { case Some(value: x): give x; case None: { return "no first listener"; } };
+    Optional<Listener> r1 = m.listenerAt(index: 1);
+    Listener l1 = match (give r1) { case Some(value: x): give x; case None: { return "no second listener"; } };
+    if (l0.positionY() != 21 || l0.upX() != 4 || l0.velocityZ() != 32 || l0.smoothingTime() != 0.5) { return "the mixer's own setters did not set the first listener"; }
+    if (l1.positionY() != 4 || l1.upX() != 14 || l1.velocityZ() != 24 || l1.smoothingTime() != 0.002) { return "the mixer's own setters set another listener"; }
+    noted(why: why, r: l0.setPosition(x: 7, y: 8, z: 9), what: "the first's place");
+    if (m.listenerPositionX() != 7 || m.listenerPositionZ() != 9) { return "the mixer did not answer what its first listener was set to"; }
+    return why;
+}
+
+// An emitter answers its two as made: in the world and heard by all by default.
+fn string asMade() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 128, listeners: 1, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Result<Emitter, AudioError> r = Emitter.make(mixer: m, options: EmitterOptions.make());
+    Emitter plain = match (give r) { case Ok(value: x): give x; case Err(error: e): { return "the emitter was refused"; } };
+    if (plain.headRelative() || plain.listenerMask() != 255) { return "an emitter was on the head, or not heard by all, by default"; }
+    Optional<Emitter> ro = heardBy(mixer: m, at: Axis.of(x: 1, y: 2, z: 3), head: true, mask: 6, why: why);
+    Emitter own = match (give ro) { case Some(value: x): give x; case None: { return why; } };
+    return own.headRelative() && own.listenerMask() == 6 ? "" : "an emitter answered other than it was made";
+}
+
+// ---- what each hears ---------------------------------------------------------------------------------------------------
+
+// What a voice of 1 at `at`, heard by `mask`, is in the two speakers with two listeners as they look; or why not.
+unsafe fn string splitAt(Axis at, uint8 mask, const ref InlineArray<Look>#(2) ears, float64 left, float64 right, const ref string what) {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 1024, listeners: 2, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    listen(mixer: m, index: 0, look: ears[0], why: why);
+    listen(mixer: m, index: 1, look: ears[1], why: why);
+    Optional<Emitter> re = heardBy(mixer: m, at: at, head: false, mask: mask, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+    updated(mixer: m, n: 8);
+    Optional<AudioBuffer> ready = readyIn(r: q);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!why.isEmpty()) { return "${what}: ${why}"; }
+    float64 l = cast<float64>(sampleIn(b: b, channel: 0, frame: 1000));
+    float64 r = cast<float64>(sampleIn(b: b, channel: 1, frame: 1000));
+    float64 dl = l - left;
+    float64 dr = r - right;
+    if (dl * dl > 0.0000000001 || dr * dr > 0.0000000001) { return "${what} was heard at ${l} and ${r}, where ${left} and ${right} were due"; }
+    return "";
+}
+
+// Two players on one pair of speakers, a footstep 4 m to the left of one and 5 m to the right of the other, as the context's
+// own (listeners_tests.kama): in both speakers; and heard by either alone, on its side alone.
+unsafe fn string aFootstep() {
+    InlineArray<Look>#(2) ears = [Look.make(); (2)];
+    ears[1] = Look.standing(x: -9, z: 0, weight: 1);
+    Axis at = Axis.of(x: -4, y: 0, z: 0);
+    string why = splitAt(at: at, mask: 255, ears: ears, left: 0.195222, right: 0.156161, what: "a footstep between the two");
+    if (why.isEmpty()) { why = splitAt(at: at, mask: 1, ears: ears, left: 0.25, right: 0, what: "one the first hears"); }
+    if (why.isEmpty()) { why = splitAt(at: at, mask: 2, ears: ears, left: 0, right: 0.2, what: "one the second hears"); }
+    if (why.isEmpty()) { why = splitAt(at: at, mask: 4, ears: ears, left: 0, right: 0, what: "one no listener hears"); }
+    return why;
+}
+
+// A listener given a weight fades in over its smoothing time, 40 ms, in a straight line, and out as it is given none.
+unsafe fn string fadesIn() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 8192, listeners: 2, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: -1, y: 0, z: 0), head: false, mask: 2, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Listener> got = m.listenerAt(index: 1);
+    Listener second = match (give got) { case Some(value: x): give x; case None: { return "no second listener"; } };
+    noted(why: why, r: second.setSmoothingTime(smoothingTime: 0.04), what: "its smoothing");
+    Voice v = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+    updated(mixer: m, n: 8);
+    noted(why: why, r: second.setWeight(weight: 1), what: "its weight");
+    updated(mixer: m, n: 24);
+    noted(why: why, r: second.setWeight(weight: 0), what: "its weight");
+    updated(mixer: m, n: 32);
+    Optional<AudioBuffer> ready = readyIn(r: q);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!why.isEmpty()) { return why; }
+    int64 began = 0;
+    while (began < 8192 && sampleIn(b: b, channel: 0, frame: began) == 0) { began = began + 1; }
+    began = began - 1;
+    int64 ended = began + 1920;
+    while (ended < 8192 && sampleIn(b: b, channel: 0, frame: ended) == 1) { ended = ended + 1; }
+    ended = ended - 1;
+    if (began < 1000 || began > 1160 || ended < 4070 || ended > 4240) { return "it faded in from frame ${began} and out from ${ended}"; }
+    int64 f = 0;
+    while (f < 8192) {
+        float64 due = f <= began ? 0 : (f < began + 1920 ? cast<float64>(f - began) / 1920 : (f <= ended ? 1 : (f < ended + 1920 ? 1 - cast<float64>(f - ended) / 1920 : 0)));
+        float64 heard = cast<float64>(sampleIn(b: b, channel: 0, frame: f));
+        float64 off = heard - due;
+        if (off > 0.00001 || off < -0.00001) { return "frame ${f} was ${heard}, where ${due} was due"; }
+        f = f + 1;
+    }
+    return "";
+}
+
+// A listener fading in over half a second, 2 m from a voice the first is 10 m from: how far the voice is, by a parameter, goes
+// from the one to the other as the weight does; and a voice the second alone hears is real from the update it is given one,
+// whatever is heard of it yet, and until it is heard by no more, however long it goes: then virtual.
+unsafe fn string readAsItFades() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 65536, listeners: 2, voices: 2, kept: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Distance, why: why);
+    GameParameter distance = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    listen(mixer: m, index: 0, look: Look.standing(x: -10, z: 0, weight: 1), why: why);
+    listen(mixer: m, index: 1, look: Look.standing(x: 2, z: 0, weight: 0), why: why);
+    Optional<Emitter> ra = heardBy(mixer: m, at: Axis.of(x: 0, y: 0, z: 0), head: false, mask: 255, why: why);
+    Emitter all = match (give ra) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Emitter> rb = heardBy(mixer: m, at: Axis.of(x: 0, y: 0, z: 0), head: false, mask: 2, why: why);
+    Emitter second = match (give rb) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Listener> got = m.listenerAt(index: 1);
+    Listener other = match (give got) { case Some(value: x): give x; case None: { return "no second listener"; } };
+    Voice a = playedFrom(r: m.playAt(sound: s, emitter: all), why: why);
+    updated(mixer: m, n: 4);
+    noted(why: why, r: other.setSmoothingTime(smoothingTime: 0.5), what: "its smoothing");
+    isize way = 0;
+    Voice b = Voice.none();
+    while (way < 2 && why.isEmpty()) {
+        bool comes = way == 0;
+        noted(why: why, r: other.setWeight(weight: comes ? 1 : 0), what: "its weight");
+        if (comes) { b = playedFrom(r: m.playAt(sound: s, emitter: second), why: why); }
+        isize u = 0;
+        while (u < 200 && why.isEmpty()) {
+            m.update();
+            float64 part = cast<float64>(u * 128) / 24000;
+            if (part > 1) { part = 1; }
+            float64 w = comes ? part : 1 - part;
+            float64 due = 2 * w + 10 * (1 - w);
+            float64 read = cast<float64>(valueIn(mixer: m, voice: a, by: distance));
+            float64 off = read - due;
+            if (off > 0.0001 || off < -0.0001) { why = "${u} updates on its way, ${w} of it heard, the voice was ${read} off, where ${due} was due"; }
+            if (why.isEmpty()) { why = virtualAs(mixer: m, voice: b, want: !comes && w == 0, what: "one it alone hears, ${u} updates on"); }
+            u = u + 1;
+        }
+        way = way + 1;
+    }
+    return why;
+}
+
+// A level by how far the voice is, a tenth at 10 and whole at 2, ahead of two listeners there: it is the nearer's once that one
+// is given a weight, and the other's again once it is given none, though nothing but the weight is set. And while it has
+// none its moves work no curve again, where the other's do.
+unsafe fn string curvedByAWeight() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 4096, listeners: 2, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    SoundOptions o = flat();
+    o.rolloffFactor = 0;
+    Optional<Sound> rs = ones(mixer: m, options: o, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<GameParameter> rp = builtIn(mixer: m, type: ParameterType::Distance, why: why);
+    GameParameter distance = match (give rp) { case Some(value: x): give x; case None: { return why; } };
+    levelBy(why: why, sound: s, by: distance, points: between2(at: 2, to: 0, at2: 10, to2: -20));
+    listen(mixer: m, index: 0, look: Look.standing(x: 0, z: 10, weight: 1), why: why);
+    listen(mixer: m, index: 1, look: Look.standing(x: 0, z: 2, weight: 0), why: why);
+    Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 0, y: 0, z: 0), head: false, mask: 255, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Listener> got = m.listenerAt(index: 1);
+    Listener second = match (give got) { case Some(value: x): give x; case None: { return "no second listener"; } };
+    noted(why: why, r: second.setSmoothingTime(smoothingTime: 0), what: "its smoothing");
+    Voice v = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+    updated(mixer: m, n: 5);
+    int64 rests = mixerWorkedIn(mixer: m);
+    noted(why: why, r: second.setPosition(x: 0, y: 0, z: 3), what: "its place");
+    updated(mixer: m, n: 1);
+    int64 unheard = mixerWorkedIn(mixer: m);
+    noted(why: why, r: second.setPosition(x: 0, y: 0, z: 2), what: "its place");
+    noted(why: why, r: m.setListenerPosition(x: 0, y: 0, z: 11), what: "the first's place");
+    updated(mixer: m, n: 1);
+    int64 heard = mixerWorkedIn(mixer: m);
+    noted(why: why, r: m.setListenerPosition(x: 0, y: 0, z: 10), what: "the first's place");
+    updated(mixer: m, n: 1);
+    if (why.isEmpty() && (unheard != rests || heard <= rests)) { return "at rest an update worked ${rests}, as one unheard by moved ${unheard}, and as one heard by did ${heard}"; }
+    noted(why: why, r: second.setWeight(weight: 1), what: "its weight");
+    updated(mixer: m, n: 12);
+    noted(why: why, r: second.setWeight(weight: 0), what: "its weight");
+    updated(mixer: m, n: 12);
+    Optional<AudioBuffer> ready = readyIn(r: q);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!why.isEmpty()) { return why; }
+    InlineArray<int64>#(3) at = [1023, 2559, 4095];
+    InlineArray<float64>#(3) due = [0.1, 1.0, 0.1];
+    isize k = 0;
+    while (k < 3) {
+        float64 level = cast<float64>(sampleIn(b: b, channel: 0, frame: at[k]));
+        float64 off = level - due[k] * 0.7071067811865476;
+        int64 frame = at[k];
+        if (off > 0.0001 || off < -0.0001) { return "frame ${frame} was ${level}"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// One voice node played again at one emitter after another: in the world for all, on the head for the first alone, in the world
+// for the second alone, and for all again, each as its own emitter says and not as the last's did.
+unsafe fn string playedAgain() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 8192, listeners: 2, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    listen(mixer: m, index: 0, look: Look.standing(x: -1, z: 0, weight: 1), why: why);
+    listen(mixer: m, index: 1, look: Look.standing(x: -13, z: 0, weight: 1), why: why);
+    InlineArray<bool>#(4) head = [false, true, false, false];
+    InlineArray<uint8>#(4) mask = [255, 1, 2, 255];
+    isize k = 0;
+    while (k < 4) {
+        Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: -5, y: 0, z: 0), head: head[k], mask: mask[k], why: why);
+        Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+        Voice v = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+        updated(mixer: m, n: 12);
+        noted(why: why, r: m.stop(voice: v), what: "its stop");
+        updated(mixer: m, n: 4);
+        k = k + 1;
+    }
+    Optional<AudioBuffer> ready = readyIn(r: q);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!why.isEmpty()) { return why; }
+    // 4 to the left of the first and 8 to the right of the second: as loud as at 4, the left by the two's nearness, squared.
+    float64 w = 0.24990001 * 0.24990001;
+    float64 o = 0.12490001 * 0.12490001;
+    InlineArray<float64>#(4) left = [0.25 * sqrt(x: w / (w + o)), 0.2, 0.0, 0.25 * sqrt(x: w / (w + o))];
+    InlineArray<float64>#(4) right = [0.25 * sqrt(x: o / (w + o)), 0.0, 0.125, 0.25 * sqrt(x: o / (w + o))];
+    k = 0;
+    while (k < 4) {
+        int64 at = cast<int64>(k) * 2048 + 1500;
+        float64 l = cast<float64>(sampleIn(b: b, channel: 0, frame: at));
+        float64 r = cast<float64>(sampleIn(b: b, channel: 1, frame: at));
+        float64 dl = l - left[k];
+        float64 dr = r - right[k];
+        if (dl * dl > 0.00000001 || dr * dr > 0.00000001) { float64 a = left[k]; float64 c = right[k]; return "play ${k} was heard at ${l} and ${r}, where ${a} and ${c} were due"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// The only listener's weight, over half a second each way: a voice is real from the update it is given one, and until nothing is
+// heard by it.
+unsafe fn string aloneAsItFades() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 65536, listeners: 1, voices: 1, kept: 1);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Listener> got = m.listenerAt(index: 0);
+    Listener only = match (give got) { case Some(value: x): give x; case None: { return "no listener"; } };
+    noted(why: why, r: only.setSmoothingTime(smoothingTime: 0), what: "its smoothing");
+    noted(why: why, r: only.setWeight(weight: 0), what: "its weight");
+    Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 0, y: 0, z: -2), head: false, mask: 255, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+    updated(mixer: m, n: 4);
+    if (why.isEmpty()) { why = virtualAs(mixer: m, voice: v, want: true, what: "one nobody hears"); }
+    noted(why: why, r: only.setSmoothingTime(smoothingTime: 0.5), what: "its smoothing");
+    isize way = 0;
+    while (way < 2 && why.isEmpty()) {
+        noted(why: why, r: only.setWeight(weight: way == 0 ? 1 : 0), what: "its weight");
+        isize u = 0;
+        while (u < 200 && why.isEmpty()) {
+            m.update();
+            if (why.isEmpty()) { why = virtualAs(mixer: m, voice: v, want: way == 1 && u * 128 >= 24000, what: "way ${way}, ${u} updates on"); }
+            u = u + 1;
+        }
+        way = way + 1;
+    }
+    return why;
+}
+
+// The only listener at a tenth of its weight, one voice kept: what is placed beside it is a tenth as loud as the sound played
+// nowhere at half its level, so it gives way; at all its weight it does not.
+unsafe fn string givesWayByTheWeight() {
+    isize at = 0;
+    while (at < 2) {
+        Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 4096, listeners: 1, voices: 1, kept: 2);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        string why = "";
+        Optional<RenderRequest> rq = begun(mixer: m, why: why);
+        RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+        Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+        Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        SoundOptions o = flat();
+        o.placed = false;
+        o.gain = 0.5;
+        Optional<Sound> rf = ones(mixer: m, options: o, why: why);
+        Sound f = match (give rf) { case Some(value: x): give x; case None: { return why; } };
+        listen(mixer: m, index: 0, look: Look.standing(x: 0, z: 0, weight: at == 0 ? 0.1 : 1), why: why);
+        Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 0, y: 0, z: -1), head: false, mask: 255, why: why);
+        Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+        Voice beside = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+        Voice flatly = playedFrom(r: m.play(sound: f), why: why);
+        updated(mixer: m, n: 4);
+        if (why.isEmpty()) { why = virtualAs(mixer: m, voice: beside, want: at == 0, what: "way ${at}, the one beside it"); }
+        if (why.isEmpty()) { why = virtualAs(mixer: m, voice: flatly, want: at == 1, what: "way ${at}, the one played nowhere"); }
+        if (!why.isEmpty()) { return why; }
+        at = at + 1;
+    }
+    return "";
+}
+
+// The second of two listeners turned to its right before anything else is set on it: each number of its turn reaches the graph,
+// the one that goes to 0 too, so what was ahead of it is in its left ear alone.
+unsafe fn string turnedAtOnce() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 1024, listeners: 2, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    string why = "";
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Listener> got = m.listenerAt(index: 1);
+    Listener second = match (give got) { case Some(value: x): give x; case None: { return "no second listener"; } };
+    Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 0, y: 0, z: -1), head: false, mask: 2, why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+    Voice v = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+    noted(why: why, r: second.setSmoothingTime(smoothingTime: 0), what: "its smoothing");
+    noted(why: why, r: second.setWeight(weight: 1), what: "its weight");
+    noted(why: why, r: second.setOrientation(forwardX: 1, forwardY: 0, forwardZ: 0, upX: 0, upY: 1, upZ: 0), what: "its turn");
+    updated(mixer: m, n: 8);
+    Optional<AudioBuffer> ready = readyIn(r: q);
+    AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+    if (!why.isEmpty()) { return why; }
+    float32 l = sampleIn(b: b, channel: 0, frame: 1000);
+    float32 r = sampleIn(b: b, channel: 1, frame: 1000);
+    if (l != 1 || r > 0.000001) { return "it was heard at ${l} and ${r}"; }
+    return "";
+}
+
+// ---- to the bit --------------------------------------------------------------------------------------------------------
+
+// How a run is made: an emitter that runs, turns and bends its pitch, by three curves, on the head or in the world, among
+// `listeners`, the one that hears it `which`, which runs and turns where `runs`; the others, where there are any, anywhere.
+unsafe fn Optional<AudioBuffer> ranAs(isize listeners, int32 which, bool head, bool runs, ref string why) {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 8192, listeners: listeners, voices: 2, kept: 2);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { why = "the mixer was refused"; return Optional::None; } };
+    Optional<RenderRequest> rq = begun(mixer: m, why: why);
+    RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return Optional::None; } };
+    SoundOptions o = SoundOptions.make();
+    o.placed = true;
+    o.loop = true;
+    o.dopplerFactor = 1;
+    o.airAbsorption = 1;
+    o.coneInnerAngle = 60;
+    o.coneOuterAngle = 300;
+    o.coneOuterGain = 0.25;
+    o.refDistance = 8;
+    Optional<Sound> rs = rampSound(mixer: m, options: o, why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<GameParameter> r1 = builtIn(mixer: m, type: ParameterType::Distance, why: why);
+    GameParameter distance = match (give r1) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<GameParameter> r2 = builtIn(mixer: m, type: ParameterType::Direction, why: why);
+    GameParameter direction = match (give r2) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Optional<GameParameter> r3 = builtIn(mixer: m, type: ParameterType::Speed, why: why);
+    GameParameter speed = match (give r3) { case Some(value: x): give x; case None: { return Optional::None; } };
+    levelBy(why: why, sound: s, by: distance, points: between2(at: 0, to: 1, at2: 90, to2: 0.5));
+    levelBy(why: why, sound: s, by: direction, points: between2(at: -180, to: 0.5, at2: 180, to2: 1));
+    pitchBy(why: why, sound: s, by: speed, points: between2(at: 0, to: 0, at2: 90, to2: 300));
+    Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 1, y: 0, z: -3), head: head, mask: cast<uint8>(1 << which), why: why);
+    Emitter e = match (give re) { case Some(value: x): give x; case None: { return Optional::None; } };
+    Rng its = Rng.fromSeed(seed: 11);
+    Rng ear = Rng.fromSeed(seed: 12);
+    Rng others = Rng.fromSeed(seed: 13);
+    isize u = 0;
+    while (u < 64 && why.isEmpty()) {
+        if (u % 4 == 0) {
+            Axis at = anywhere(rng: its);
+            Axis faces = anywhere(rng: its);
+            put(emitter: e, at: at, why: why);
+            goes(emitter: e, v: anywhere(rng: its), why: why);
+            noted(why: why, r: e.setOrientation(x: f32(v: faces.x), y: f32(v: faces.y), z: f32(v: faces.z)), what: "its facing");
+        }
+        if (u % 3 == 0) {
+            Look l = lookedAt(rng: ear, weight: 1);
+            listen(mixer: m, index: which, look: runs ? l : Look.make(), why: why);
+            int32 k = 0;
+            while (k < cast<int32>(listeners)) {
+                if (k != which) { listen(mixer: m, index: k, look: lookedAt(rng: others, weight: 1), why: why); }
+                k = k + 1;
+            }
+        }
+        if (u == 0) { Voice v = playedFrom(r: m.playAt(sound: s, emitter: e), why: why); }
+        m.update();
+        u = u + 1;
+    }
+    return why.isEmpty() ? readyIn(r: q) : Optional::None;
+}
+
+// Two runs the same to the bit, and a third, told apart from them, that is not.
+unsafe fn string threeRuns(Optional<AudioBuffer> one, Optional<AudioBuffer> other, Optional<AudioBuffer> apart, const ref string why) {
+    if (!why.isEmpty()) { return copy why; }
+    AudioBuffer a = match (give one) { case Some(value: x): give x; case None: { return "the first was not ready"; } };
+    AudioBuffer b = match (give other) { case Some(value: x): give x; case None: { return "the second was not ready"; } };
+    AudioBuffer c = match (give apart) { case Some(value: x): give x; case None: { return "the third was not ready"; } };
+    string said = sameRender(a: a, b: b, frames: 8192, what: "the two");
+    if (!said.isEmpty()) { return said; }
+    string otherwise = sameRender(a: a, b: c, frames: 8192, what: "the third");
+    return otherwise.isEmpty() ? "the third, heard otherwise, was the same" : "";
+}
+
+unsafe fn string heardByOne() {
+    string why = "";
+    Optional<AudioBuffer> several = ranAs(listeners: 3, which: 1, head: false, runs: true, why: why);
+    Optional<AudioBuffer> alone = ranAs(listeners: 1, which: 0, head: false, runs: true, why: why);
+    Optional<AudioBuffer> still = ranAs(listeners: 1, which: 0, head: false, runs: false, why: why);
+    return threeRuns(one: give several, other: give alone, apart: give still, why: why);
+}
+
+unsafe fn string fixedToTheHead() {
+    string why = "";
+    Optional<AudioBuffer> running = ranAs(listeners: 1, which: 0, head: true, runs: true, why: why);
+    Optional<AudioBuffer> still = ranAs(listeners: 1, which: 0, head: true, runs: false, why: why);
+    Optional<AudioBuffer> world = ranAs(listeners: 1, which: 0, head: false, runs: true, why: why);
+    return threeRuns(one: give running, other: give still, apart: give world, why: why);
+}
+
+// A voice played nowhere, and one at an emitter of a sound not placed, are heard whole by no one's weight and no one's mask.
+unsafe fn string nowhere() {
+    isize at = 0;
+    while (at < 2) {
+        Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 1024, listeners: 2, voices: 1, kept: 0);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        string why = "";
+        Optional<RenderRequest> rq = begun(mixer: m, why: why);
+        RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+        SoundOptions o = flat();
+        o.placed = at == 0;
+        Optional<Sound> rs = ones(mixer: m, options: o, why: why);
+        Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        listen(mixer: m, index: 0, look: Look.standing(x: 9, z: 4, weight: 0), why: why);
+        Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 5, y: 0, z: 0), head: false, mask: 4, why: why);
+        Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+        Voice v = at == 0 ? playedFrom(r: m.play(sound: s), why: why) : playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+        updated(mixer: m, n: 8);
+        Optional<AudioBuffer> ready = readyIn(r: q);
+        AudioBuffer b = match (give ready) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
+        if (!why.isEmpty()) { return why; }
+        float32 l = sampleIn(b: b, channel: 0, frame: 1000);
+        float32 r = sampleIn(b: b, channel: 1, frame: 1000);
+        if (l != 1 || r != 1) { return at == 0 ? "a voice played nowhere was heard at ${l} and ${r}" : "one not placed was heard at ${l} and ${r}"; }
+        at = at + 1;
+    }
+    return "";
+}
+
+// ---- the nearest's ------------------------------------------------------------------------------------------------------
+
+comptime isize READ = 8;   // the parameters the mixer works out itself
+
+fn ParameterType readAs(isize what) {
+    if (what == 0) { return ParameterType::Distance; }
+    if (what == 1) { return ParameterType::Direction; }
+    if (what == 2) { return ParameterType::Elevation; }
+    if (what == 3) { return ParameterType::Speed; }
+    if (what == 4) { return ParameterType::SpeedAbsolute; }
+    if (what == 5) { return ParameterType::ConeAngle; }
+    if (what == 6) { return ParameterType::Orientation; }
+    return ParameterType::ListenerOrientation;
+}
+
+// The degrees from `from` to `to` by the short way.
+fn float64 shortWay(float64 from, float64 to) {
+    float64 d = to - from;
+    while (d > 180) { d = d - 360; }
+    while (d < -180) { d = d + 360; }
+    return d;
+}
+
+// What `listener`'s own axes make of `v`, given along them, in the world.
+fn Axis turned(Axis v, Look listener) {
+    Axis f = toOne(a: listener.forward);
+    Axis u = toOne(a: less(a: listener.up, b: f, k: listener.up.along(other: f)));
+    Axis r = rightOf(f: f, u: u);
+    return Axis.of(x: r.x * v.x + u.x * v.y - f.x * v.z, y: r.y * v.x + u.y * v.y - f.y * v.z, z: r.z * v.x + u.z * v.y - f.z * v.z);
+}
+
+// Each of the eight at 300 scenes at random, three listeners at weights of 1, 0 and between, any two or all of them hearing it,
+// in the world and on the head: what a mixer of each listener alone reads, each by its share, the nearest's first, an angle by the
+// short way from the nearest's. On the head each is a listener's at 0 facing ahead, but how fast it goes in the world, the
+// listener's velocity and its own turned as the head is, and the way the listener faces.
+unsafe fn string readByTheNearest() {
+    Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 128, listeners: 3, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+    Optional<Mixer<OfflineAudioContext>> ro = splitMixer(frames: 128, listeners: 1, voices: 1, kept: 0);
+    Mixer<OfflineAudioContext> one = match (give ro) { case Some(value: v): give v; case None: { return "the mixer of one was refused"; } };
+    string why = "";
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    Optional<Sound> rt = ones(mixer: one, options: flat(), why: why);
+    Sound t = match (give rt) { case Some(value: x): give x; case None: { return why; } };
+    DynamicArray<GameParameter> many = DynamicArray::<GameParameter>.empty();
+    DynamicArray<GameParameter> single = DynamicArray::<GameParameter>.empty();
+    isize p = 0;
+    while (p < READ) {
+        Optional<GameParameter> a = builtIn(mixer: m, type: readAs(what: p), why: why);
+        match (give a) { case Some(value: x): many.add(item: give x); case None: { return why; } };
+        Optional<GameParameter> b = builtIn(mixer: one, type: readAs(what: p), why: why);
+        match (give b) { case Some(value: x): single.add(item: give x); case None: { return why; } };
+        p = p + 1;
+    }
+    Rng rng = Rng.fromSeed(seed: 138);
+    isize crossed = 0;
+    isize n = 0;
+    while (n < 300 && why.isEmpty()) {
+        bool head = n % 3 == 2;
+        uint8 mask = n % 5 == 0 ? 3 : (n % 5 == 1 ? 6 : 255);
+        InlineArray<Look>#(3) ears = [Look.make(); (3)];
+        isize k = 0;
+        while (k < 3) {
+            float64 drawn = rng.nextFloat();
+            ears[k] = lookedAt(rng: rng, weight: drawn < 0.35 ? 1 : (drawn > 0.85 ? 0 : cast<float64>(f32(v: drawn))));
+            listen(mixer: m, index: cast<int32>(k), look: ears[k], why: why);
+            k = k + 1;
+        }
+        Axis at = anywhere(rng: rng);
+        Axis v = anywhere(rng: rng);
+        Axis faces = anywhere(rng: rng);
+        Optional<Emitter> re = heardBy(mixer: m, at: at, head: head, mask: mask, why: why);
+        Emitter e = match (give re) { case Some(value: x): give x; case None: { return why; } };
+        Optional<Emitter> rf = heardBy(mixer: one, at: at, head: false, mask: 255, why: why);
+        Emitter f = match (give rf) { case Some(value: x): give x; case None: { return why; } };
+        goes(emitter: e, v: v, why: why);
+        noted(why: why, r: e.setOrientation(x: f32(v: faces.x), y: f32(v: faces.y), z: f32(v: faces.z)), what: "its facing");
+        noted(why: why, r: f.setOrientation(x: f32(v: faces.x), y: f32(v: faces.y), z: f32(v: faces.z)), what: "its facing");
+        Voice here = playedFrom(r: m.playAt(sound: s, emitter: e), why: why);
+        Voice alone = playedFrom(r: one.playAt(sound: t, emitter: f), why: why);
+        // what each reads alone, and how far it is
+        DynamicArray<float64> reads = DynamicArray::<float64>.empty();
+        InlineArray<float64>#(3) far = [0.0; (3)];
+        k = 0;
+        while (k < 3) {
+            // The seven from the head, or from the listener, and the two of the world.
+            listen(mixer: one, index: 0, look: head ? Look.make() : ears[k], why: why);
+            goes(emitter: f, v: v, why: why);
+            p = 0;
+            while (p < READ) {
+                if (head && p == 4) {
+                    Axis own = turned(v: v, listener: ears[k]);
+                    goes(emitter: f, v: less(a: own, b: ears[k].runs, k: -1), why: why);
+                }
+                if (head && p == 7) { listen(mixer: one, index: 0, look: ears[k], why: why); }
+                reads.add(item: cast<float64>(valueIn(mixer: one, voice: alone, by: single[p])));
+                p = p + 1;
+            }
+            Axis d = less(a: at, b: ears[k].at, k: 1);
+            far[k] = head ? 0 : d.size();
+            k = k + 1;
+        }
+        // each one's share, the nearest's first, the lowest index first of two as near
+        InlineArray<float64>#(3) share = [0.0; (3)];
+        InlineArray<bool>#(3) taken = [false; (3)];
+        InlineArray<bool>#(3) inMask = [mask != 6, true, mask != 3];
+        float64 left = 1;
+        isize nearest = -1;
+        isize step = 0;
+        while (step < 3) {
+            isize best = -1;
+            k = 0;
+            while (k < 3) {
+                bool hears = inMask[k] && ears[k].weight > 0;
+                if (hears && !taken[k] && (best < 0 || far[k] < far[best])) { best = k; }
+                k = k + 1;
+            }
+            if (best >= 0) {
+                taken[best] = true;
+                share[best] = ears[best].weight < left ? ears[best].weight : left;
+                left = left - share[best];
+                if (nearest < 0) { nearest = best; }
+            }
+            step = step + 1;
+        }
+        // with none that hears it, as of the first its mask names
+        if (nearest < 0) { nearest = mask == 6 ? 1 : 0; share[nearest] = 1; }
+        p = 0;
+        while (p < READ && why.isEmpty()) {
+            bool circle = p == 1 || p == 6 || p == 7;
+            float64 first = reads[nearest * READ + p];
+            float64 total = 0;
+            float64 sum = 0;
+            k = 0;
+            while (k < 3) {
+                float64 x = reads[k * READ + p];
+                total = total + share[k];
+                sum = sum + share[k] * (circle ? shortWay(from: first, to: x) : x - first);
+                if (circle && share[k] > 0 && (x - first > 180 || x - first < -180)) { crossed = crossed + 1; }
+                k = k + 1;
+            }
+            float64 due = first + sum / total;
+            float64 got = cast<float64>(valueIn(mixer: m, voice: here, by: many[p]));
+            float64 off = circle ? shortWay(from: due, to: got) : got - due;
+            if (!(off < 0.001 && off > -0.001) || (circle && (got > 180 || got < -180))) {
+                why = "scene ${n}, parameter ${p} read ${got}, where ${due} was due";
+            }
+            p = p + 1;
+        }
+        noted(why: why, r: m.stop(voice: here), what: "a stop");
+        noted(why: why, r: one.stop(voice: alone), what: "a stop");
+        n = n + 1;
+    }
+    if (why.isEmpty() && crossed < 20) { return "only ${crossed} angles went by the short way"; }
+    return why;
+}
+
+// A car 100 m from the second listener going to it at 30 m/s and away from the first as fast, 500 m off: shifted as the second
+// hears it, 158.31 cents; weighed at a quarter, by that a quarter and the first's -145.04 the rest; heard by the first alone, the
+// first's; on the head, going with it, none, and going to it, as from a listener that stands; and with the first at a half and
+// the second at a quarter, by a third the second's and by two the first's, the shift of one whole.
+unsafe fn string bentByTheNearest() {
+    InlineArray<float64>#(6) weight = [1, 0.25, 1, 1, 1, 0.25];
+    InlineArray<uint8>#(6) mask = [255, 255, 1, 255, 255, 255];
+    InlineArray<float64>#(6) speed = [-30, -30, -30, 0, -30, -30];
+    InlineArray<float64>#(6) due = [158.31010510344353, -69.20155993537116, -145.03878161497573, 0, 158.31010510344353, -43.92248604216932];
+    isize k = 0;
+    while (k < 6) {
+        string why = "";
+        bool head = k == 3 || k == 4;
+        Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 8192, listeners: 2, voices: 1, kept: 1);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Optional<RenderRequest> rq = begun(mixer: m, why: why);
+        RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+        Optional<Sound> rs = rampSound(mixer: m, options: airOptions(factor: 1), why: why);
+        Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        Look first = Look.standing(x: 600, z: 0, weight: k == 5 ? 0.5 : 1);
+        if (head) { first.runs = Axis.of(x: 77, y: 5, z: -9); }
+        listen(mixer: m, index: 0, look: first, why: why);
+        listen(mixer: m, index: 1, look: Look.standing(x: 0, z: 0, weight: weight[k]), why: why);
+        Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 100, y: 0, z: 0), head: head, mask: mask[k], why: why);
+        Emitter car = match (give re) { case Some(value: x): give x; case None: { return why; } };
+        goes(emitter: car, v: Axis.of(x: speed[k], y: 0, z: 0), why: why);
+        Voice v = playedFrom(r: m.playAt(sound: s, emitter: car), why: why);
+        updated(mixer: m, n: 40);
+        if (why.isEmpty()) { why = pitchIs(mixer: m, voice: v, n: 8, cents: due[k], what: "car ${k}"); }
+        if (!why.isEmpty()) { return why; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// A play past the two voices there is room for, one 1 m from the second listener and 100 m from the first, the other 20 m from
+// the first: the one 20 m off goes, by the mixer's rule and by the sound's `Farthest`; but with the first at the second's
+// place heard by the first alone, that one goes; and with one kept virtual, the same is virtual.
+unsafe fn string stolenByTheNearest() {
+    isize k = 0;
+    while (k < 6) {
+        string why = "";
+        bool alone = k % 2 == 1;
+        bool farthest = k / 2 == 1;
+        bool kept = k / 2 == 2;
+        Optional<Mixer<OfflineAudioContext>> rm = splitMixer(frames: 1024, listeners: 2, voices: farthest ? 4 : 2, kept: kept ? 2 : 0);
+        Mixer<OfflineAudioContext> m = match (give rm) { case Some(value: v): give v; case None: { return "the mixer was refused"; } };
+        Optional<RenderRequest> rq = begun(mixer: m, why: why);
+        RenderRequest q = match (give rq) { case Some(value: x): give x; case None: { return why; } };
+        SoundOptions o = flat();
+        if (farthest) { o.voiceLimit = 2; o.steal = StealRule::Farthest; }
+        Optional<Sound> rs = ones(mixer: m, options: o, why: why);
+        Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+        listen(mixer: m, index: 1, look: Look.standing(x: 100, z: 0, weight: 1), why: why);
+        Optional<Emitter> r1 = heardBy(mixer: m, at: Axis.of(x: 101, y: 0, z: 0), head: false, mask: alone ? 1 : 255, why: why);
+        Emitter there = match (give r1) { case Some(value: x): give x; case None: { return why; } };
+        Optional<Emitter> r2 = heardBy(mixer: m, at: Axis.of(x: -20, y: 0, z: 0), head: false, mask: 255, why: why);
+        Emitter off = match (give r2) { case Some(value: x): give x; case None: { return why; } };
+        Optional<Emitter> r3 = heardBy(mixer: m, at: Axis.of(x: 0, y: 0, z: -2), head: false, mask: 255, why: why);
+        Emitter near = match (give r3) { case Some(value: x): give x; case None: { return why; } };
+        Voice a = playedFrom(r: m.playAt(sound: s, emitter: there), why: why);
+        Voice b = playedFrom(r: m.playAt(sound: s, emitter: off), why: why);
+        m.update();
+        Voice c = playedFrom(r: m.playAt(sound: s, emitter: near), why: why);
+        if (!why.isEmpty()) { return "steal ${k}: ${why}"; }
+        if (kept) {
+            updated(mixer: m, n: 2);
+            why = virtualAs(mixer: m, voice: a, want: alone, what: "the one by the second listener");
+            if (why.isEmpty()) { why = virtualAs(mixer: m, voice: b, want: !alone, what: "the one 20 m from the first"); }
+            if (why.isEmpty()) { why = virtualAs(mixer: m, voice: c, want: false, what: "the play"); }
+            if (!why.isEmpty()) { return "steal ${k}: ${why}"; }
+        } else if (m.playing(voice: a) == alone || m.playing(voice: b) != alone || !m.playing(voice: c)) { return "steal ${k} took the other voice"; }
+        k = k + 1;
+    }
+    return "";
+}
+
+// ---- by either route ----------------------------------------------------------------------------------------------------
+
+// A mixer of two listeners on a real-time context's route, one running and one fading in, an emitter between them, one on the head
+// and one the second hears alone: its frames into `out`; or why not.
+unsafe fn string playedOn(bool byMessage, ref DynamicArray<float32> out) {
+    Optional<ManualDevice> md = routedOf(interleaved: false, byMessage: byMessage);
+    ManualDevice device = match (give md) { case Some(value: x): give x; case None: { return "the device was refused"; } };
+    MixerOptions mo = mixerOptions(voices: 3, kept: 0);
+    AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+    o.listenerCapacity = 2;
+    o.nodeCapacity = 16;
+    o.connectionCapacity = 32;
+    o.bufferCapacity = 8;
+    roomOn(o: o, mixer: mo);
+    Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+    AudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { string n = named(e: e); return "the context was refused: ${n}"; } };
+    string why = routeIs(context: context, byMessage: byMessage);
+    if (!why.isEmpty()) { return why; }
+    Result<Mixer<AudioContext>, Refusal<AudioContext>> rm = Mixer.make(context: give context, options: mo);
+    Mixer<AudioContext> m = match (give rm) { case Ok(value: x): give x; case Err(error: e): { return "the mixer was refused"; } };
+    Optional<Sound> rs = ones(mixer: m, options: flat(), why: why);
+    Sound s = match (give rs) { case Some(value: x): give x; case None: { return why; } };
+    InlineArray<uint8>#(3) masks = [255, 255, 2];
+    DynamicArray<Emitter> from = DynamicArray::<Emitter>.empty();
+    isize k = 0;
+    while (k < 3) {
+        Optional<Emitter> re = heardBy(mixer: m, at: Axis.of(x: 3 - cast<float64>(k) * 2, y: 0, z: -2), head: k == 1, mask: masks[k], why: why);
+        match (give re) { case Some(value: x): from.add(item: give x); case None: { return why; } };
+        Voice v = playedFrom(r: m.playAt(sound: s, emitter: from[k]), why: why);
+        k = k + 1;
+    }
+    Optional<Listener> got = m.listenerAt(index: 1);
+    Listener second = match (give got) { case Some(value: x): give x; case None: { return "no second listener"; } };
+    noted(why: why, r: second.setPosition(x: 6, y: 0, z: 1), what: "the second's place");
+    isize u = 0;
+    while (u < 16 && why.isEmpty()) {
+        noted(why: why, r: m.setListenerPosition(x: cast<float32>(u) * 0.25, y: 0, z: 0), what: "the first's place");
+        if (u == 3) { noted(why: why, r: second.setWeight(weight: 1), what: "the second's weight"); }
+        m.update();
+        if (!playOn(device: device, frames: 128)) { return "the device did not run"; }
+        int64 f = 0;
+        while (f < 256) {
+            Optional<float32> x = device.sampleAt(channel: cast<int32>(f % 2), frame: f / 2);
+            out.add(item: match (x) { case Some(value: v): v; case None: -7; });
+            f = f + 1;
+        }
+        u = u + 1;
+    }
+    return why;
+}
+
+unsafe fn string alikeOnEitherRoute() {
+    DynamicArray<float32> here = DynamicArray::<float32>.withCapacity(capacity: 4096);
+    DynamicArray<float32> there = DynamicArray::<float32>.withCapacity(capacity: 4096);
+    string why = playedOn(byMessage: false, out: here);
+    if (why.isEmpty()) { why = playedOn(byMessage: true, out: there); }
+    if (!why.isEmpty()) { return why; }
+    isize k = 0;
+    while (k < 4096) {
+        float32 x = here[k];
+        float32 y = there[k];
+        if (bitcast<uint32>(x) != bitcast<uint32>(y)) { return "sample ${k} played ${y} by message where ${x} was played in place"; }
+        k = k + 1;
+    }
+    float32 left = here[4094];
+    float32 right = here[4095];
+    return left > 0.3 && right > 0.3 ? "" : "the last frame played ${left} and ${right}";
+}
+
+unsafe fn void splitTests(ref Tally t) {
+    t.verdict(name: "split: a mixer has its context's listeners, each set, read back and refused as its own, the first the mixer's", why: eachItsOwn());
+    t.verdict(name: "split: an emitter is in the world and heard by every listener, or as its make says", why: asMade());
+    t.verdict(name: "split: a footstep between two players is in both speakers, and by either alone on its side alone", why: aFootstep());
+    t.verdict(name: "split: a listener given a weight fades in over its smoothing time, and out as it is given none", why: fadesIn());
+    t.verdict(name: "split: what the nearest reads follows a weight as it fades, and a voice is real until its listener has gone", why: readAsItFades());
+    t.verdict(name: "split: a curve by how far a voice is is worked again as a weight is set, and nothing else", why: curvedByAWeight());
+    t.verdict(name: "split: a voice node played again is heard by who its own emitter says, and where", why: playedAgain());
+    t.verdict(name: "split: a voice is real from as its only listener is given a weight, and until nothing is heard by it", why: aloneAsItFades());
+    t.verdict(name: "split: the one voice kept is what is louder by the only listener's weight", why: givesWayByTheWeight());
+    t.verdict(name: "split: a second listener turned before anything else is heard by as turned", why: turnedAtOnce());
+    t.verdict(name: "split: an emitter one of three hears is as in a mixer of that one, its curves, cone, air and shift, to the bit", why: heardByOne());
+    t.verdict(name: "split: an emitter on the head is the same to the bit however the listener runs and turns, its curves, cone, air and shift",
+              why: fixedToTheHead());
+    t.verdict(name: "split: a voice played nowhere, and one not placed, are heard whole whoever weighs and hears", why: nowhere());
+    t.verdict(name: "split: each parameter the mixer works is the nearest's, and the next's for what it leaves, an angle the short way round",
+              why: readByTheNearest());
+    t.verdict(name: "split: a car's pitch is shifted as the nearest hears it, and on the head by its own way alone", why: bentByTheNearest());
+    t.verdict(name: "split: a steal takes the quietest and the farthest by who hears each nearest, and keeps virtual the same", why: stolenByTheNearest());
+    t.verdict(name: "split: two listeners and an emitter on the head are played by message as in place, bit for bit", why: alikeOnEitherRoute());
+}

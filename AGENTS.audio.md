@@ -78,11 +78,12 @@ index of its samples' address (decision 123), the lifetime walk runs only for a 
 nodes, and an update visits only the voices and voice nodes with work. Its steps 3 to 6 are built since: virtual voices,
 a cooldown and sounds as data, the lower tier's effects, and the mix, its sends, keys, snapshots and game parameters
 (decisions 126 to 133, 2026-12-22 to 28), which sfx's scene uses. Its step 7, the rest of spatial sound, was laid out
-in eight parts on 2026-12-30 (decision 134), and its first five are built: a placed sound narrowed near the listener and
+in eight parts on 2026-12-30 (decision 134), and its first seven are built: a placed sound narrowed near the listener and
 above or below it; the listening bench, `examples/bench`, whose page an ear judges such defaults by; a voice held at
 its `maxDistance` by every distance model, a curve by distance beside it; Web Audio's cones, an emitter facing one way; and
-one low-pass a voice, for the highs the air takes and for what stands in the way (decision 135). The owner heard them
-on the bench that night, and two defaults changed by it: a sound at a side is never in one ear alone (decision 136). AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
+one low-pass a voice, for the highs the air takes and for what stands in the way (decision 135); a pitch that bends as a sound
+passes (decision 137); and several listeners, and sounds fixed to the head (decision 138). The owner heard the first five
+on the bench on 2026-12-30, and two defaults changed by it: a sound at a side is never in one ear alone (decision 136). AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
 kyoten's next pin since 2027-01-01,** 0.9.1523, past kama's `const` rules (AUD-64), and KAMA_GAPS.md's KAUD-22 is closed. 0.1.0 is on the registry (AUD-39,
 2026-12-28); 0.2.0 is on `main`, not published, with what kyoten's audio module asked for (AUD-56, `decodeSamples` and
 `BusRecord`). **That module plays through the package since 2026-12-28** (kyoten's KYR-15), so an API it uses moves with a
@@ -1989,26 +1990,54 @@ natively. What it built is SPEC.md; how, session by session, follows.
            output, and none of 12 once it read the context's own rate. And nine of the ten debug browser runs were ended at 300 s
            before their page opened: `kama run` compiles the program each time, C file by C file (kyoten's KY-102), 116 s here,
            3 to 4 s of it 7f's, and the bound counts it. Those runs have 900 s now (`BOUNDED_SECONDS`).
-         - *Worth doing:* the tests' three page programs built once a mode and served by `tools/route-page.mjs`, where `kama run`
-           builds them ten times. Here that is 7 builds of 116 s in debug and 7 of about 46 s in release.
          - *kama's newest that day,* 0.9.1420: every KAUD entry's repro answers as KAMA_GAPS.md says, and `kama check` passes. No
            bump.
+       - **At the session of 2027-01-01** (the owner: "lets start the next session"; the plan approved, and two questions
+         answered: split screen's blend, decision 138, and CI's red run taken from the Windows box): kama 0.9.1523's cost found
+         (AUD-66), then AUD-30's step 7g, test-first.
+         - *CI was red from the move to kama 0.9.1523* (`c9b89c0`): five web builds 3.7 to 10.3 KB over their records, and the
+           loop's instructions 2.4 %. Found function by function against the kama before it. Two things are kama's, filed: an
+           element read through a `Shared`'s object is checked, and the check is compiled for speed (KAUD-33); and every
+           argument of a call is bound to a temporary first (KAUD-34). One was the package's: the render's walk copied each
+           node twice. It reads one once now, and sfx executes fewer instructions than before the move.
+         - *CI's instruction count can be had here* (`.scratch/k1523/x86count.sh <loop|sfx> <copy>`, about 15 s): its clang
+           and glibc in a container, its Valgrind in an emulated one. It gives CI's count less a constant, so a change is
+           weighed on x86_64 and on arm64 (`incount.sh`) before it is pushed, and `x86fn.sh` says which function. A form of the
+           walk that was 0.4 % quicker on arm64 cost x86_64 1 %, which the Mac alone could not have said.
+         - *What was wrong with one listener* is decision 138's first lines. *Built:* `listenerCapacity`, `listenerAt(index:)` on
+           a context and a mixer, a listener's `weight`, and an emitter's `listenerMask` and `headRelative`.
+         - *Found by the cases on the way, and fixed:* a weight sent to 0 over a second took its voices virtual at once; and a
+           voice on the head was a last bit off, its pitch aimed again as the listener turned.
+         - *45 cases, and 99 mutations,* 95 caught and four that change only the work done; 17 were missed at first, and 14
+           cases written for them (SPEC.md § Proved by mutation, Several listeners, and what is fixed to the head).
+         - *The bench has a second listener* to drag and its weight. Its script is 41 acts, and nobody has heard it.
+         - *What it costs a game of one listener:* 6.9 KB of the loop's web code on the page route and 3.6 isolated, 11.0 and
+           7.3 of sfx's; 14.6 KB of a context's memory, and 7.5 of sfx's mixer's. Its instructions are 0.4 % fewer on x86_64. Both
+           goldens are the same to the bit.
+         - *Filed:* AUD-65, an output for each listener, which a headset for each player needs.
+         - *The gate:* `tools/test.sh` on 0.9.1523 in its three parts, every one of its 84 steps in one of them: all passed. The
+           tests are 1,297 cases natively and 1,274 on wasm.
        - **Next:**
-         0. *The start:* read CI's run on the newest push. The last one that changed code, `7f059c3` (run 53058859118), is green on
-            all three jobs; the pushes after it are docs, which run nothing.
-         1. **AUD-30's step 7, from 7g on** (ROADMAP_DETAIL.md § AUD-30, step 7): head-relative sounds and several listeners, which
-            opens with a question for the owner; and sfx's uses, the FEATURES rows that name sfx, asked too.
-         2. *The owner's ear on the bend,* when they ask for it: nobody has heard it yet, and no other work waits on it (the owner,
-            2026-12-31: "I will do the listening session later"). On the Mac, a headset picked as the output first
+         0. *The start:* read CI's run on the newest push that changed code, the listeners' (decision 138). The one before it, on
+            `8648f03` (53209513329), was green on Linux and Windows, its macOS job ended by that push, and this Mac's own gate passed.
+         1. **Publishing,** once a kama release at 0.9.1523 or later is out (`kama`'s newest was 0.9.1392 on 2027-01-01) and at the
+            owner's word: 0.2.0, with `@kama/window`, `@kama/image` and `@kama/jolt`, kyoten's `FIRST-SLICE.md` naming each commit.
+         2. **The Mac goes to kyoten's native window next** (the owner, 2027-01-01): `@kama/window`'s WIN-12 and `@kama/gpu`'s GPU-11.
+            What is left of this package's AUD-30 stands as it is meanwhile: step 7h, sfx's uses, which is asked, then step 8.
+         3. *The owner's ear,* when they ask for it, and no other work waits on it (the owner, 2026-12-31: "I will do the listening
+            session later"): nobody has heard the bend, nor two listeners. On the Mac, a headset picked as the output first
             (`system_profiler SPAudioDataType`), and nothing played before they say so. Driven for them: `.scratch/bench/play-driven.sh`, then
             `node .scratch/bench/drive.mjs <test>`, the first two each a *one* without the bend and a *two* with it, not named until the answer:
             - `car`, a hum going by at 30 m/s, 3 m off: which sounds like a car going past?
             - `run`, past a hum at 7 m/s, 1 m off: can they tell the two apart, and does either bother them?
             - `smooth`, the car again, bent: does its pitch slide, or step and wobble?
             By their own hand: `.scratch/bench/play.sh`, the Hum turned on, **How much it bends** at 0 and then 1, and **Fly past**. What they
-            hear may change kyoten's `app.dopplerFactor`, 1, or what a pitch aims at (decision 137).
-         3. *The gate's page builds,* the "Worth doing" above, or `@kama/graphics`' way, whose gate gives each run its build's own
-            seconds beside the bound (kyoten's KY-102, kama's KR-782, which would end the need for either).
+            hear may change kyoten's `app.dopplerFactor`, 1, or what a pitch aims at (decision 137). For two listeners, the second
+            one dragged to the Hum's other side and its weight moved from 0 to 1: is it still clear where the Hum is?
+         4. *The gate's page builds:* the tests' three page programs built once a mode and served by `tools/route-page.mjs`, where
+            `kama run` builds them ten times, 7 builds of 116 s in debug here and 7 of about 46 s in release; or `@kama/graphics`'
+            way, whose gate gives each run its build's own seconds beside the bound (kyoten's KY-102, kama's KR-782, which would
+            end the need for either).
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended
@@ -9284,6 +9313,47 @@ Those questions stay in kyoten's `audio.md`.
          after a stall.
        - *Written for anything that moves,* not Doppler alone: a program that schedules by `currentTime()` can read where its
          changes land too.
+138. **Decided on 2027-01-01: several listeners heard as FMOD Studio's are, and a sound fixed to the head** (step 7g, asked as
+     the roadmap has it). The owner's answer for two players on one pair of speakers: the blend, as the production answer;
+     and a headset for each player later, a feature on top (AUD-65).
+     - **What was wrong.** Two players share one screen and one pair of speakers, and a footstep 4 m to the left of one is 5 m
+       to the right of the other. Heard by the nearer alone it is hard left, and as the enemy runs between the two it jumps
+       from one speaker to the other. And a radio in a helmet, or the player's own gun, put in the world, slides round the
+       head as the head turns.
+     - **The rule, FMOD Studio's** (its manual's 14.6 to 14.9). A placed voice's level, cone, air, Doppler shift, its built-in
+       parameters and which voice a steal takes are by the nearest listener; its left and right are by every one within range,
+       the nearer counting more, at constant power. Each listener has a weight, 0 to 1: what the nearest leaves of 1 is the
+       next's, so 60 %, 60 % and 60 % are heard as 60, 40 and 0. Each emitter says which listeners hear it
+       (`EmitterOptions.listenerMask`, a bit each, all by default).
+     - **How near counts, which FMOD does not publish:** each listener's pan counts by its weight times the square of how far
+       its gain is above what its model leaves at `maxDistance`. So one going out of range fades out of the average before it
+       leaves it, a model's own curve says how near is near, and nothing jumps as an enemy crosses or a weight does. Where
+       that says nothing, all of them out of range or a `rolloffFactor` of 0, they count by the inverse square of how far
+       each is, blended in, so neither end is a step.
+     - **What is averaged is each coefficient's power,** and the whole scaled by the nearest's gain: a footstep between the
+       two is at 0.195 and 0.156, as loud as at 4 m and 1.9 dB more on that side. FMOD blends matrices; Wwise renders each
+       listener's mix apart, which is what a headset each needs, and costs a voice's render for each.
+     - **One listener is what it was, to the bit,** and so is a voice that one of several hears, at a weight of 1: `panOf`'s
+       own formula, taken where one alone counts.
+     - **On the head** (`EmitterOptions.headRelative`, a voice's `headRelative`): position, orientation and velocity are
+       measured from the head, +x its right, +y up, −z ahead, as a listener at 0 facing ahead has them. So it is the same
+       to the bit wherever the head goes, its Doppler its own way alone, and as loud as the listeners it is heard by weigh in
+       all, 1 at the most. It is the emitter's, not the sound's, so one gunshot is played in the world and in the hands.
+     - **As many as the program declares,** `listenerCapacity` on a context, 1 by default and at most 8, an emitter's mask being
+       a byte: 14 KB each of the engine's memory. `context.listenerAt(index:)` and `mixer.listenerAt(index:)` answer them,
+       the first being Web Audio's `listener` and what `setListenerPosition` sets; each has a `weight`, a ranged
+       `AudioParam`, 1 for the first and 0 for the rest, which the mixer glides over its smoothing time. What the mixer works
+       itself follows the glide, and a voice is weighed by where it is or where it goes, whichever is more: sent to 0 over a
+       second, a weight took its voices virtual at once until a case heard it.
+     - **Kept as it was:** `PannerNode` is heard by the context's first listener alone, whole, Web Audio's having no other.
+       A wall's muffling stays one setting for each emitter, even where it hides the sound from one player only. A voice
+       played nowhere, or of a sound not placed, is at the head and heard by no one's weight or mask. The mask and the
+       fixing to the head are the emitter's from its make.
+     - **Each listener's place is worked once a quantum for every voice,** not once by each voice: a table of each one's
+       place and head axes, filled when the first placed node asks, at one frame where it stands and at 128 where it moves.
+       A voice reads its own three coordinates and no listener's nine, so one listener costs sfx 0.2 % less than it did on
+       arm64 and 0.4 % on x86_64, in instructions. The law of a stereo voice among several is a loop of its own: as a
+       third case of the one every placed voice runs it cost them 2.4 %, clang then lifting none of the cases out of the loop.
 
 ## Where the truth is
 

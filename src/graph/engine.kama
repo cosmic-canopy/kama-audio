@@ -96,8 +96,8 @@ import { audio::AudioMemory, audio::AudioError, audio::rt::Ring, audio::rt::Slot
          Chains, NO_CHUNK, CHUNK, chunksFor, rowsFor, FIRST_GENERATION_ID, LISTENER_PARAMETERS, listenerInitial,
          SET_VALUE, LINEAR_RAMP, EXPONENTIAL_RAMP, SET_TARGET, CURVE_END, PANNER_PARAMETERS, DISTANCE_MODEL,
          REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR, CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, NEAR_SPREAD, HEIGHT_SPREAD, SIDE_SPREAD, VOICE_CONED, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE, Pan,
-         Vec3, distanceTo, muffles, muffle, clearMuffling,
-         PanRules, panOf, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
+         Ears, Hearing, HEAD_RELATIVE, LISTENER_MASK, muffles, muffle, clearMuffling,
+         PanRules, stereoPanOf, walkBefore, walkAfter, walkOracleBuilt, std::math::floor, std::math::fmod,
          std::math::pow, BIQUAD_FREQUENCY, BIQUAD_DETUNE, BIQUAD_Q, BIQUAD_GAIN, BIQUAD_TYPE, BIQUAD_HEAD, BIQUAD_CHANNELS,
          BIQUAD_COMPUTED, Coefficients, computedFrequency, coefficientsOf, biquadStep, COMPRESSOR_THRESHOLD,
          COMPRESSOR_KNEE, COMPRESSOR_RATIO, COMPRESSOR_ATTACK, COMPRESSOR_RELEASE, COMPRESSOR_MAKEUP, COMPRESSOR_REDUCTION,
@@ -125,13 +125,6 @@ comptime float64 LEAST_NORMAL = 1.1754943508222875e-38;
     if (value > 1) { return 1; }
     return cast<float64>(value);
 }
-
-// Where a source's own parameters begin among those that place it, after the listener's nine (`Engine.placing`); and
-// where among them the k-th of the fifteen that move it is: its position's three, then the listener's nine, then which way it
-// faces, its orientation's three, read only where it has a cone.
-comptime isize PLACED = 9;
-
-@noheap fn isize movingAt(isize k) { return k < 3 ? PLACED + k : (k < 12 ? k - 3 : PLACED + k - 9); }
 
 // How long a voice's cone takes from 1 to 0 at the fastest, in seconds (decision 135): it never steps.
 comptime float64 CONE_GLIDE = 0.01;
@@ -407,12 +400,13 @@ type value Mark {
 // `destination`, is held from the start, its input fixed to the context's `channels`.
 fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize connectionCapacity, int32 channels,
                                          int32 capacity, int64 destination, isize events, isize buffers,
-                                         isize parameterCapacity, float32 sampleRate) {
-    // Which chunks of the pool each owner holds, the listener the owner past the destination (decision 105), and so the
+                                         isize parameterCapacity, isize listenerCapacity, float32 sampleRate) {
+    // Which chunks of the pool each owner holds, the listeners the owners past the destination (decision 105), and so the
     // parameters, two a row.
-    Optional<isize> counted = rowsFor(nodeCapacity: slots - 1, parameterCapacity: parameterCapacity);
+    Optional<isize> counted = rowsFor(nodeCapacity: slots - 1, parameterCapacity: parameterCapacity, listeners: listenerCapacity);
     isize rows = match (counted) { case Some(value: r): r; case None: { return Result::Err(error: AudioError::OutOfMemory); } };
-    Result<Chains, CapacityError> chained = Chains.withCapacity(memory: memory, owners: slots + 1, pool: parameterCapacity / 2, listed: false);
+    Result<Chains, CapacityError> chained = Chains.withCapacity(memory: memory, owners: slots + listenerCapacity, listeners: listenerCapacity,
+                                                                       pool: parameterCapacity / 2, listed: false);
     Chains chains = match (give chained) {
         case Ok(value: c): give c;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -484,10 +478,15 @@ fn Result<Engine, AudioError> engineFrom(AudioMemory memory, isize slots, isize 
         case Ok(value: o): give o;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
+    Result<Ears, CapacityError> heard = Ears.withCapacity(memory: memory, listeners: listenerCapacity);
+    Ears ears = match (give heard) {
+        case Ok(value: e): give e;
+        case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
+    };
     return Result::Ok(value: Engine.make(nodes: give nodes, edges: give edges, marks: give marks, order: give order,
                                          outputs: give outputs, blocks: give blocks, automation: give automation,
                                          chains: give chains, views: give views, players: give players,
-                                         changes: give changes, owning: give owning,
+                                         changes: give changes, owning: give owning, ears: give ears,
                                          channels: channels, capacity: capacity, destination: destination,
                                          sampleRate: sampleRate));
 }
@@ -508,6 +507,7 @@ type resource Engine {
     Slots<Player, AudioMemory> players;  // by slot: a buffer source's playback
     Slots<Change, AudioMemory> changes;  // by owner: when its rows last changed, in a list, the latest first (decision 120)
     Slots<int32, AudioMemory> owning;    // by chunk: the owner it is chained to, or was last
+    Ears ears;                           // the listeners through the quantum, for everything placed in it (decision 138)
     int64 latest = -1;                   // the owner whose rows changed last, the list's head, or -1 with none
     int64 quanta = 0;                    // the quanta begun: what a change is stamped with
     InlineArray<int64>#(3) wholeAt = [-1; (3)];   // by the snapshot's copy: the quantum it holds every row as of, -1 before any
@@ -543,7 +543,7 @@ type resource Engine {
                      Slots<int64, AudioMemory> order, Slots<Output, AudioMemory> outputs,
                      Slots<float32, AudioMemory> blocks, Automation automation, Chains chains,
                      SlotArray<BufferView, AudioMemory> views, Slots<Player, AudioMemory> players,
-                     Slots<Change, AudioMemory> changes, Slots<int32, AudioMemory> owning, int32 channels,
+                     Slots<Change, AudioMemory> changes, Slots<int32, AudioMemory> owning, Ears ears, int32 channels,
                      int32 capacity, int64 destination, float32 sampleRate) {
         this.nodes = give nodes;
         this.edges = give edges;
@@ -557,6 +557,7 @@ type resource Engine {
         this.players = give players;
         this.changes = give changes;
         this.owning = give owning;
+        this.ears = give ears;
         this.latest = -1;
         this.quanta = 0;
         this.wholeAt = [-1; (3)];
@@ -594,7 +595,7 @@ type resource Engine {
         }
         this.outputs[this.destinationSlot].fixed = channels;
         bool placed = this.nodes.put(id: destination, value: EngineNode.make(kind: NodeKind::Destination));
-        // No owner holds a node yet, but the listener, whose rows every copy of the snapshot is yet to hold; its chunks
+        // No owner holds a node yet, but each listener, whose rows every copy of the snapshot is yet to hold; its chunks
         // are its own from the make (decision 120).
         int64 owners = this.changes.count();
         int64 o = 0;
@@ -604,18 +605,23 @@ type resource Engine {
             this.changes[o].later = OLDEST;
             o = o + 1;
         }
-        // The listener's parameters, the context's own (decision 105), at their defaults from the make.
-        int64 owner = this.chains.listener();
-        this.enlist(owner: owner);
-        int64 chunk = this.chains.first(owner: owner);
-        while (chunk != NO_CHUNK) {
-            this.owning[chunk] = cast<int32>(owner);
-            chunk = this.chains.next(chunk: chunk);
-        }
-        int64 i = 0;
-        while (i < LISTENER_PARAMETERS) {
-            this.automation.reset(parameter: this.chains.parameterOf(owner: owner, index: i), value: listenerInitial(index: i));
-            i = i + 1;
+        // The listeners' parameters, the context's own (decision 105), at their defaults from the make.
+        int64 l = 0;
+        while (l < this.chains.listeners()) {
+            int64 owner = this.chains.listener(index: l);
+            this.enlist(owner: owner);
+            int64 chunk = this.chains.first(owner: owner);
+            while (chunk != NO_CHUNK) {
+                this.owning[chunk] = cast<int32>(owner);
+                chunk = this.chains.next(chunk: chunk);
+            }
+            int64 i = 0;
+            while (i < LISTENER_PARAMETERS) {
+                this.automation.reset(parameter: this.chains.listenerParameter(listener: l, index: i),
+                                      value: listenerInitial(listener: l, index: i));
+                i = i + 1;
+            }
+            l = l + 1;
         }
     }
 
@@ -677,7 +683,7 @@ type resource Engine {
 
     // Stages the snapshot of the quantum just rendered (decisions 9 and 55): the frames rendered and the counts, then
     // the rows that changed since the copy being staged was last staged (decision 120).
-    // - A row is an owner's: a node's own and its chunks' (decision 105), or the listener's, each its id beside its two
+    // - A row is an owner's: a node's own and its chunks' (decision 105), or a listener's, each its id beside its two
     //   parameters' values at the first frame of the last quantum that ended for them and its playhead. The destination
     //   has no parameter and no row.
     // - An owner's rows change when it is made, when a chunk is chained to it, when a quantum's end changes one of its
@@ -730,12 +736,12 @@ type resource Engine {
     // The quanta begun: what the owners' last changes are stamped with.
     @noheap public const fn int64 begun() { return this.quanta; }
 
-    // The id `owner`'s rows are staged with: its node's, or the listener's.
+    // The id `owner`'s rows are staged with: its node's, or a listener's, which no node holds (decision 105).
     @noheap const fn int64 idOf(int64 owner) {
-        return owner == this.chains.listener() ? this.listenerId() : this.nodes.idAt(slot: owner);
+        return this.chains.isListener(owner: owner) ? FIRST_GENERATION_ID + owner : this.nodes.idAt(slot: owner);
     }
 
-    // Puts `owner` at the head of the owners by last change, stamped with this quantum: a node made in it, and the
+    // Puts `owner` at the head of the owners by last change, stamped with this quantum: a node made in it, and each
     // listener at the engine's make.
     @noheap fn void enlist(int64 owner) {
         if (this.changes[owner].sooner != UNLISTED) { this.unlist(owner: owner); }
@@ -813,15 +819,12 @@ type resource Engine {
 
     // The playhead `owner`'s rows publish (decision 113): a buffer source's position in its buffer's frames once the
     // audio side has placed it there, a `Cue` or an `Attach` naming its buffer, and none otherwise: a node of another
-    // kind, whose playback its make cleared, and the listener, past the slots.
+    // kind, whose playback its make cleared, and a listener, past the slots.
     @noheap const fn float64 playheadOf(int64 owner) {
         if (owner >= this.players.count()) { return noPlayhead(); }
         Player p = this.players.read(at: owner);
         return p.buffer != 0 ? p.position : noPlayhead();
     }
-
-    // The listener's id (decision 105): the owner past the destination's, which no node holds.
-    @noheap const fn int64 listenerId() { return FIRST_GENERATION_ID + this.chains.listener(); }
 
     // The frames rendered: the first frame of the next quantum, as the snapshot's header says.
     @noheap public const fn int64 rendered() { return this.clock; }
@@ -1326,13 +1329,14 @@ type resource Engine {
     // times the distance model's gain (`pan`), by the attributes its state holds. A panner whose chain is shorter
     // than its parameters, which no make leaves, sounds nothing.
     @noheap unsafe fn void renderPanner(int64 slot, EngineNode n) {
-        InlineArray<int64>#(15) ps = [-1; (15)];
-        if (!this.placing(owner: slot, first: 0, ps: ps)) {
+        InlineArray<int64>#(6) ps = [-1; (6)];
+        if (!this.parametersOf(owner: slot, first: 0, into: ps)) {
             this.outputs[slot].silent = true;
             return;
         }
         PanRules by = panRulesOf(kept: n.state);
-        this.pan(slot: slot, n: n, ps: ps, by: by, bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1, muffled: false);
+        this.ears.work(automation: this.automation, chains: this.chains, clock: this.clock);
+        this.pan(slot: slot, n: n, ps: ps, by: by, who: this.ears.first(), bc: Cursor.make(first: -1), blend: -1, blendSteady: true, level: 1, muffled: false);
     }
 
     // A voice's level and place (decisions 118 and 119), after its playback, its pause and its fade: its block times its
@@ -1360,8 +1364,8 @@ type resource Engine {
             kept[CONED] = -1;   // placed again, it starts where it is
             return;
         }
-        InlineArray<int64>#(15) ps = [-1; (15)];
-        if (!this.placing(owner: slot, first: VOICE_PLACE, ps: ps)) {
+        InlineArray<int64>#(6) ps = [-1; (6)];
+        if (!this.parametersOf(owner: slot, first: VOICE_PLACE, into: ps)) {
             this.outputs[slot].silent = true;
             return;
         }
@@ -1370,23 +1374,17 @@ type resource Engine {
         by.nearSpread = kept[keptAt(which: NEAR_SPREAD)];
         by.heightSpread = kept[keptAt(which: HEIGHT_SPREAD)];
         by.sideSpread = kept[keptAt(which: SIDE_SPREAD)];
-        this.pan(slot: slot, n: n, ps: ps, by: by, bc: bc, blend: blend, blendSteady: blendSteady, level: at, muffled: muffled);
-    }
-
-    // The parameters that place `owner`'s source, the listener's nine, then from `PLACED` its own six from its parameter
-    // `first`, a panner's position and orientation, into `ps`: whether every one is there.
-    @noheap fn bool placing(int64 owner, int64 first, ref InlineArray<int64>#(15) ps) {
-        return this.parametersOf(owner: owner, first: first, count: PANNER_PARAMETERS, into: ps, offset: PLACED)
-            && this.parametersOf(owner: this.chains.listener(), first: 0, count: LISTENER_PARAMETERS, into: ps, offset: 0);
+        this.ears.work(automation: this.automation, chains: this.chains, clock: this.clock);
+        Hearing who = this.ears.hearing(mask: cast<int64>(kept[keptAt(which: LISTENER_MASK)]), head: kept[keptAt(which: HEAD_RELATIVE)] != 0);
+        this.pan(slot: slot, n: n, ps: ps, by: by, who: who, bc: bc, blend: blend, blendSteady: blendSteady, level: at, muffled: muffled);
     }
 
     // The panning of `slot`'s block, a panner's input or a voice's playback levelled, by the place parameters `ps` give
-    // (`placing`) and by its attributes, `by`, which hold through the quantum, since they change only by an `Assign`
+    // (`parametersOf`), by who hears it, `who`, through the quantum (`Ears`), and by its attributes, `by`, which hold through the quantum, since they change only by an `Assign`
     // (decision 106): a panner's law, written once.
     //
     // - **Each frame's pan comes from the parameters' values at it,** every one a-rate: computed once for the quantum
-    //   when none of the twelve that place the source and the listener, nor, with a cone, the three it is turned by, moves
-    //   inside it, as Chromium computes once while none has sample-accurate values, and at every frame otherwise.
+    //   when neither the source's place, nor a listener it is heard by, nor, with a cone, the way the source is turned moves inside it, as Chromium computes once while none has sample-accurate values, and at every frame otherwise.
     // - **Its cone's gain,** in the pan's `gain` (decision 135), is where its place and its turn put it, at every frame, a
     //   panner's; a voice's moves there from where its last frame left it, its state's, no faster than from 1 to 0 in
     //   `CONE_GLIDE`, so neither a turn nor a set clicks: one there already with nothing moving is computed once, and one with
@@ -1407,16 +1405,16 @@ type resource Engine {
     //   `Pan`'s (`leftOf`, `rightOf`), which clang inlines: kama has no inline attribute, and a method of `this` taking
     //   the frame, called from both loops, is compiled out of line, its pan copied and the block's place read again at
     //   every frame, 3 % of sfx's render (CI's Linux count on 6842cad, 2026-12-24).
-    @noheap unsafe fn void pan(int64 slot, const ref EngineNode n, ref InlineArray<int64>#(15) ps, const ref PanRules by, Cursor bc,
-                               int64 blend, bool blendSteady, float64 level, bool muffled) {
-        // The source's position, then the listener's nine, then with a cone the source's orientation (`movingAt`).
-        InlineArray<Cursor>#(15) cursors = [Cursor.make(first: -1); (15)];
-        InlineArray<float64>#(15) values = [0.0; (15)];
-        isize moving = by.coned ? 15 : 12;
-        bool steady = true;
+    @noheap unsafe fn void pan(int64 slot, const ref EngineNode n, ref InlineArray<int64>#(6) ps, const ref PanRules by,
+                               const ref Hearing who, Cursor bc, int64 blend, bool blendSteady, float64 level, bool muffled) {
+        // The source's position, then with a cone which way it faces.
+        InlineArray<Cursor>#(6) cursors = [Cursor.make(first: -1); (6)];
+        InlineArray<float64>#(6) values = [0.0; (6)];
+        isize moving = by.coned ? 6 : 3;
+        bool steady = who.still;
         isize k = 0;
         while (k < moving) {
-            int64 p = ps[movingAt(k: k)];
+            int64 p = ps[k];
             cursors[k] = this.automation.cursorAt(parameter: p, frame: this.clock);
             steady = steady && this.automation.steady(c: cursors[k], frame: this.clock, frames: QUANTUM);
             values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: p, frame: this.clock)));
@@ -1425,7 +1423,7 @@ type resource Engine {
         int32 inputs = this.outputs[slot].channels;
         bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
-        Pan pan = panOf(values: values, stereo: stereo, by: by);
+        Pan pan = this.ears.pan(who: who, frame: 0, values: values, stereo: stereo, by: by);
         // The cone's gain before this quantum, and the most it moves in a frame: a panner's any way.
         float64 cone = pan.cone;
         float64 step = 1;
@@ -1436,22 +1434,18 @@ type resource Engine {
             if (!fresh) { cone = kept[CONED]; }
             step = 1 / (CONE_GLIDE * cast<float64>(this.rate));
         }
-        float64 distance = 0;
-        if (muffled) {
-            distance = distanceTo(source: Vec3.of(x: values[0], y: values[1], z: values[2]),
-                                  listener: Vec3.of(x: values[3], y: values[4], z: values[5]));
-        }
+        float64 distance = pan.far;
         bool still = steady && cone == pan.cone;
         pan.gain = pan.gain * cone;
         if (!blendSteady || level < 1) {
             if (muffled) {
                 cone = this.blendMuffled(slot: slot, n: n, distance: distance, fresh: fresh, ps: ps, cursors: cursors, values: values,
                                          moving: moving, still: still, pan: pan, cone: cone, step: step, bc: bc, blend: blend,
-                                         blendSteady: blendSteady, level: level, by: by);
+                                         blendSteady: blendSteady, level: level, by: by, who: who);
             } else {
                 cone = this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, moving: moving, still: still, pan: pan,
                                      cone: cone, step: step, bc: bc, blend: blend, blendSteady: blendSteady, level: level, by: by,
-                                     placed: null);
+                                     who: who, placed: null);
             }
             if (voiced) { kept[CONED] = cone; }
             return;
@@ -1464,19 +1458,24 @@ type resource Engine {
             muffle(kept: kept, distance: distance, rate: cast<float64>(this.rate), fresh: fresh, l: l, r: stereo ? r : none);
             this.applyEnds(slot: slot, n: n);
         }
+        bool both = pan.among && stereo;
+        if (both) {
+            cone = this.panAmong(ps: ps, cursors: cursors, values: values, moving: moving, still: still, pan: pan, cone: cone, step: step, by: by,
+                                 who: who, l: l, r: r);
+        }
         isize frames = cast<isize>(QUANTUM);
-        isize i = 0;
+        isize i = both ? frames : 0;
         while (i < frames) {
             if (!still) {
                 int64 frame = this.clock + cast<int64>(i);
                 k = 0;
                 while (k < moving) {
-                    int64 p = ps[movingAt(k: k)];
+                    int64 p = ps[k];
                     this.automation.advance(c: cursors[k], parameter: p, frame: frame);
                     values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: p, frame: frame)));
                     k = k + 1;
                 }
-                pan = panOf(values: values, stereo: stereo, by: by);
+                pan = this.ears.pan(who: who, frame: cast<int64>(i), values: values, stereo: stereo, by: by);
                 cone = nearer(from: cone, to: pan.cone, step: step);
                 pan.gain = pan.gain * cone;
             }
@@ -1495,6 +1494,41 @@ type resource Engine {
         if (voiced) { kept[CONED] = cone; }
         this.outputs[slot].channels = folded ? 1 : 2;
         if (folded) { this.downMixedCount = this.downMixedCount + 1; }
+    }
+
+    // `pan`'s quantum of a stereo input heard among several listeners (decision 138), at `l` and `r`, which a node of one
+    // channel never has: each side keeps a part of its own and takes one of the other's. Apart from `pan`'s own loop, which
+    // every placed voice runs. It answers its cone's gain at its last frame.
+    @noheap unsafe fn float64 panAmong(ref InlineArray<int64>#(6) ps, ref InlineArray<Cursor>#(6) cursors, ref InlineArray<float64>#(6) values,
+                                       isize moving, bool still, Pan pan, float64 cone, float64 step, const ref PanRules by,
+                                       const ref Hearing who, UnsafePtr<float32> l, UnsafePtr<float32> r) {
+        Pan p = pan;
+        float64 left = cone;
+        isize frames = cast<isize>(QUANTUM);
+        isize i = 0;
+        while (i < frames) {
+            if (!still) {
+                int64 frame = this.clock + cast<int64>(i);
+                isize k = 0;
+                while (k < moving) {
+                    int64 q = ps[k];
+                    this.automation.advance(c: cursors[k], parameter: q, frame: frame);
+                    values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: q, frame: frame)));
+                    k = k + 1;
+                }
+                p = this.ears.pan(who: who, frame: cast<int64>(i), values: values, stereo: true, by: by);
+                left = nearer(from: left, to: p.cone, step: step);
+                p.gain = p.gain * left;
+            }
+            float64 inL = cast<float64>(l[i]);
+            float64 inR = cast<float64>(r[i]);
+            float64 outL = p.leftAmong(l: inL, r: inR);
+            float64 outR = p.rightAmong(l: inL, r: inR);
+            l[i] = cast<float32>(outL * p.gain);
+            r[i] = cast<float32>(outR * p.gain);
+            i = i + 1;
+        }
+        return left;
     }
 
     // A stereo panner (AUD-30's second part, step 5a; Web Audio's § StereoPannerNode): its input, at most two channels
@@ -1940,10 +1974,10 @@ type resource Engine {
     // by the speaker rules, blended in gain at the blend's value there. The block then carries the destination's
     // channels. It answers its cone's gain at its last frame. The placed half's input is `placed`'s, a left and a right of a
     // quantum each, where it is not null: a muffled voice's (`blendMuffled`).
-    @noheap unsafe fn float64 blendPan(int64 slot, ref InlineArray<int64>#(15) ps, ref InlineArray<Cursor>#(15) cursors,
-                                ref InlineArray<float64>#(15) values, isize moving, bool still, Pan pan, float64 cone, float64 step,
+    @noheap unsafe fn float64 blendPan(int64 slot, ref InlineArray<int64>#(6) ps, ref InlineArray<Cursor>#(6) cursors,
+                                ref InlineArray<float64>#(6) values, isize moving, bool still, Pan pan, float64 cone, float64 step,
                                 Cursor bc, int64 blend, bool blendSteady, float64 level, const ref PanRules by,
-                                UnsafePtr<float32> placed) {
+                                const ref Hearing who, UnsafePtr<float32> placed) {
         int32 inputs = this.outputs[slot].channels;
         bool stereo = inputs > 1;
         bool folded = this.capacity < 2;
@@ -1960,12 +1994,12 @@ type resource Engine {
             if (!still) {
                 isize k = 0;
                 while (k < moving) {
-                    int64 q = ps[movingAt(k: k)];
+                    int64 q = ps[k];
                     this.automation.advance(c: cursors[k], parameter: q, frame: frame);
                     values[k] = cast<float64>(cast<float32>(this.automation.valueOf(c: cursors[k], parameter: q, frame: frame)));
                     k = k + 1;
                 }
-                p = panOf(values: values, stereo: stereo, by: by);
+                p = this.ears.pan(who: who, frame: i, values: values, stereo: stereo, by: by);
                 left = nearer(from: left, to: p.cone, step: step);
                 p.gain = p.gain * left;
             }
@@ -1988,8 +2022,9 @@ type resource Engine {
                 inL = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 0));
                 inR = cast<float64>(this.mixedTo(x: x, inputs: inputs, target: 1));
             }
-            float64 outL = p.leftOf(l: inL, r: inR, stereo: stereo);
-            float64 outR = p.rightOf(l: inL, r: inR, stereo: stereo);
+            bool both = p.among && stereo;
+            float64 outL = both ? p.leftAmong(l: inL, r: inR) : p.leftOf(l: inL, r: inR, stereo: stereo);
+            float64 outR = both ? p.rightAmong(l: inL, r: inR) : p.rightOf(l: inL, r: inR, stereo: stereo);
             if (folded) {
                 y[0] = 0.5 * (outL + outR) * p.gain;
             } else {
@@ -2025,10 +2060,10 @@ type resource Engine {
 
     // `blendPan` for a muffled voice: its placed half's input, its block's stereo down-mix, filtered and levelled apart from
     // the unpanned half's, and both then paused and faded.
-    @noheap unsafe fn float64 blendMuffled(int64 slot, const ref EngineNode n, float64 distance, bool fresh, ref InlineArray<int64>#(15) ps,
-                                           ref InlineArray<Cursor>#(15) cursors, ref InlineArray<float64>#(15) values, isize moving,
+    @noheap unsafe fn float64 blendMuffled(int64 slot, const ref EngineNode n, float64 distance, bool fresh, ref InlineArray<int64>#(6) ps,
+                                           ref InlineArray<Cursor>#(6) cursors, ref InlineArray<float64>#(6) values, isize moving,
                                            bool still, Pan pan, float64 cone, float64 step, Cursor bc, int64 blend, bool blendSteady,
-                                           float64 level, const ref PanRules by) {
+                                           float64 level, const ref PanRules by, const ref Hearing who) {
         int32 inputs = this.outputs[slot].channels;
         bool stereo = inputs > 1;
         InlineArray<float32>#(256) apart = [0.0; (256)];
@@ -2060,7 +2095,7 @@ type resource Engine {
         }
         this.applyEnds(slot: slot, n: n);
         return this.blendPan(slot: slot, ps: ps, cursors: cursors, values: values, moving: moving, still: still, pan: pan, cone: cone,
-                             step: step, bc: bc, blend: blend, blendSteady: blendSteady, level: level, by: by, placed: l);
+                             step: step, bc: bc, blend: blend, blendSteady: blendSteady, level: level, by: by, who: who, placed: l);
     }
 
     // A frame's `inputs` channels, `x`, mixed to stereo channel `target` as `mixInto` mixes them: the first that goes to
@@ -2109,10 +2144,10 @@ type resource Engine {
         }
     }
 
-    // `owner`'s parameters `first` to `first + count - 1`, its own row's then its chunks' in order, into `into` from
-    // `offset`, -1 for each past a chain that is shorter: whether every one is there. A chain holds its rows in order and
-    // ends with none, so the last being there says every one is.
-    @noheap fn bool parametersOf(int64 owner, int64 first, int64 count, ref InlineArray<int64>#(15) into, isize offset) {
+    // `owner`'s six that place its source, a panner's position and orientation, its parameters from `first` on, its own
+    // row's then its chunks' in order, into `into`, -1 for each past a chain that is shorter: whether every one is there. A
+    // chain holds its rows in order and ends with none, so the last being there says every one is.
+    @noheap fn bool parametersOf(int64 owner, int64 first, ref InlineArray<int64>#(6) into) {
         int64 row = owner;
         int64 c = this.chains.first(owner: owner);
         int64 index = 0;
@@ -2122,15 +2157,15 @@ type resource Engine {
             index = index + CHUNK;
         }
         index = first;
-        while (index < first + count) {
-            into[offset + cast<isize>(index - first)] = row < 0 ? -1 : row * CHUNK + index % CHUNK;
+        while (index < first + PANNER_PARAMETERS) {
+            into[cast<isize>(index - first)] = row < 0 ? -1 : row * CHUNK + index % CHUNK;
             index = index + 1;
             if (index % CHUNK == 0) {
                 row = c == NO_CHUNK ? -1 : this.chains.rowOfChunk(chunk: c);
                 if (c != NO_CHUNK) { c = this.chains.next(chunk: c); }
             }
         }
-        return count == 0 || into[offset + cast<isize>(count - 1)] >= 0;
+        return into[cast<isize>(PANNER_PARAMETERS - 1)] >= 0;
     }
 
     // The end of the quantum for each parameter with something to do, its node rendered or not (decisions 42 and 120):
@@ -2682,7 +2717,7 @@ type resource Engine {
     // rendered. Otherwise the command is refused, counted, and this answers -1.
     @noheap fn int64 parameterFor(int64 id, uint8 index, int64 frame) {
         int64 count = LISTENER_PARAMETERS;
-        if (id != this.listenerId()) {
+        if (!this.chains.isListener(owner: slotOf(id: id))) {
             Optional<EngineNode> held = this.nodes.at(id: id);
             count = match (held) { case Some(value: n): n.kind.parameters(); case None: 0; };
         }
@@ -3178,8 +3213,8 @@ type resource Engine {
     }
 
     // Whether what the lists leave out is as a whole walk would have left it (decision 120): the tests' oracle, walking
-    // every node held, as each quantum once did, and the listener. 0 when it is, else the first it finds:
-    // 1, the owners by last change are not the nodes held and the listener, each once, the latest first;
+    // every node held, as each quantum once did, and the listeners. 0 when it is, else the first it finds:
+    // 1, the owners by last change are not the nodes held and the listeners, each once, the latest first;
     // 2, a parameter off the list of those with something to do that a quantum's end would change, or that list broken;
     // 3, a node whose render is passed, or not, against what it is;
     // 4, a row of `snapshots`' reading copy that is not what a stage would write now: asked after an update that
@@ -3194,21 +3229,22 @@ type resource Engine {
             Change c = this.changes.read(at: owner);
             if (listed >= owners || cast<int64>(c.sooner) != sooner || c.at > at) { return 1; }
             if (owner == this.destinationSlot) { return 1; }
-            if (owner != this.chains.listener() && this.nodes.idAt(slot: owner) == 0) { return 1; }
+            if (!this.chains.isListener(owner: owner) && this.nodes.idAt(slot: owner) == 0) { return 1; }
             at = c.at;
             sooner = owner;
             owner = cast<int64>(c.later);
             listed = listed + 1;
         }
-        // The nodes held but the destination, and the listener.
-        if (listed != cast<int64>(this.nodes.length())) { return 1; }
+        // The nodes held but the destination, and the listeners.
+        if (listed != cast<int64>(this.nodes.length()) - 1 + this.chains.listeners()) { return 1; }
         if (!this.automation.listWhole()) { return 2; }
         isize held = this.nodes.length();
         isize position = 0;
-        while (position <= held) {
-            bool listener = position == held;
-            int64 id = listener ? this.listenerId() : this.nodes.idHeldAt(position: position);
-            int64 slot = listener ? this.chains.listener() : slotOf(id: id);
+        while (position < held + cast<isize>(this.chains.listeners())) {
+            bool listener = position >= held;
+            int64 slot = listener ? this.chains.listener(index: cast<int64>(position - held))
+                                  : slotOf(id: this.nodes.idHeldAt(position: position));
+            int64 id = this.idOf(owner: slot);
             int64 count = LISTENER_PARAMETERS;
             if (!listener) {
                 Optional<EngineNode> node = this.nodes.at(id: id);

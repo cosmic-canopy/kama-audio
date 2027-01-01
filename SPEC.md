@@ -427,7 +427,7 @@ made:
     count, taken two at a time (§ Parameters, The pool of a node's parameters; decisions 105 and 135): the 640 a
     default mixer's voice nodes take, and 160 for a program's own nodes, forty panners' or twenty voices';
   - `memory`, `AudioMemory.global()` by default.
-- **What a make takes:** forty-eight parts, drawn from `options.memory` once each and in this order: the slot table,
+- **What a make takes:** forty-nine parts, drawn from `options.memory` once each and in this order: the slot table,
   the command ring, the backlog, the way back, the program side's connections (the connections, and a list head and a
   count of inputs for each slot, three allocations, AUD-53), the audio side (the chains of the pool, a head for each
   owner and a link for each chunk, two allocations, decision 105, its array of nodes, its connections, three
@@ -436,7 +436,7 @@ made:
   channels a node carries, decision 38, and its parameters: their timelines, the events and a list head for each
   parameter, two allocations, the events' values, the parameters' states and the curves, then the buffers it holds and
   each slot's playback, the owners by when their rows of the snapshot last changed and each chunk's owner, decision
-  120, and the snapshot's three copies, decision 55: their headers, then their rows, one a slot), the
+  120, where its listeners are through the quantum, decision 138, and the snapshot's three copies, decision 55: their headers, then their rows, one a slot), the
   rows' source states, a byte each, the frames the rows' sources started on, 8 bytes each (decision 111), the rows'
   buffers, a buffer source's
   each (an `Optional<AudioBuffer>`, seven pointers wide: 56 bytes on a 64-bit target, 28 on wasm32), the buffer each
@@ -468,19 +468,19 @@ made:
 
   | Capacity | Default | A row | wasm32 | At the default | wasm32 | Share |
   |---|---:|---:|---:|---:|---:|---:|
-  | `nodeCapacity` | 1,024 | 1,869 | 1,825 | 1,913,856 | 1,868,800 | 66.6 % |
-  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.3 % |
+  | `nodeCapacity` | 1,024 | 1,869 | 1,825 | 1,913,856 | 1,868,800 | 66.3 % |
+  | `eventCapacity` | 4,096 | 72 | 72 | 294,912 | 294,912 | 10.2 % |
   | `bufferCapacity` | 1,024 | 216 | 192 | 221,184 | 196,608 | 7.7 % |
   | `backlogCapacity` | 4,096 | 40 | 40 | 163,840 | 163,840 | 5.7 % |
-  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.6 % |
+  | `connectionCapacity` | 4,096 | 32 | 32 | 131,072 | 131,072 | 4.5 % |
   | `parameterCapacity` | 800 | 122 | 122 | 97,600 | 97,600 | 3.4 % |
   | `ringCapacity` | 1,024 | 40 | 40 | 40,960 | 40,960 | 1.4 % |
   | `suspendCapacity` | 64 | 8 | 8 | 512 | 512 | 0.02 % |
-  | the rest | | | | 8,164 | 7,280 | 0.3 % |
-  | **the context** | | | | **2,872,100** | **2,801,584** | |
+  | the rest | | | | 22,724 | 21,824 | 0.8 % |
+  | **the context** | | | | **2,886,660** | **2,816,128** | |
 
   - **A node row** is its slot in every part sized for the nodes (§ Parameters, Tested): its blocks, a quantum of
-    float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.5 % of the context, then its
+    float32s for each channel a node carries, 1,024 of its bytes in stereo and 35.3 % of the context, then its
     parameters, the way back's three reports, 24 bytes each since a start's carries its frame, and the frame its source
     started on with the count of its starts sent, 16 (decisions 111 and 115), its snapshot's three copies, 96 bytes with
     a buffer source's playhead and the start it belongs to (decisions 113 and 115),
@@ -517,7 +517,10 @@ made:
     effect chains hold back from the backlog for their cuts (decision 129), 8 bytes, none on wasm32, where it fills the
     padding after the index's shift; and the audio side's count of the compressors whose kernel ran in the last
     quantum, which the tests read (decision 131), 8 bytes on both, and its count of the meters whose ballistics ran
-    (decision 132), 8 more.
+    (decision 132), 8 more; and where its listeners are through the quantum, 112 bytes a frame for each and 224 of its own
+    (208), 14,560 for the one it has by default (14,544; decision 138).
+  - **`listenerCapacity`,** 1 by default, takes 14,336 bytes more for each listener past the first, and a node row's parts
+    sized by the slots for it and its four chunks.
   - The context column is the loop's memory record (`examples/loop/cost.json`), to the byte.
 - **What a make answers instead** (`audio::AudioError`), with nothing left allocated:
   - `NotSupported` for an option outside Web Audio's ranges, as Web Audio's `NotSupportedError`: 1 to 32 channels, a
@@ -1660,14 +1663,14 @@ Decisions 105 and 106: a node's parameters past its own two come from one pool a
 - **A make the pool cannot serve is `TooManyParameters`,** changing nothing, after `TooManyCommands` and before
   `TooManyNodes`: a make needs room in the backlog for its `Made`, a `Chain` for each chunk and an `Assign` for each
   option it sets.
-- **The listener's nine parameters are the context's own,** its own row's two and four chunks past the pool
-  (`LISTENER_CHUNKS`), so it takes nothing from `parameterCapacity`. Its row is the one past the destination's, and its
-  id the one past the destination's, which no node holds.
+- **Each listener's ten parameters are the context's own,** its own row's two and four chunks past the pool
+  (`LISTENER_CHUNKS`), so it takes nothing from `parameterCapacity`. The first's row is the one past the destination's, and its
+  id the one past the destination's, which no node holds; each after it has the next (decision 138).
 - **An attribute is a value no `AudioParam` answers** (decision 106), set by an `Assign` command, never automated, its
   index past the node's parameters. A panner's and a voice's are in the node's own block and take nothing of the pool
   (decision 135; § A node's state): a panner's `panningModel`, `distanceModel`, `refDistance`, `maxDistance` and
   `rolloffFactor` and its cone's three are its 6 to 13, and a voice's its 10 to 17, with its two spreads its 18 and 19 (decision
-  134) and what muffles it its 20 to 23. The
+  134), what muffles it its 20 to 23, and its `sideSpread`, whether it is on the head and who hears it its 24 to 26. The
   program side keeps the exact float64 set, which its getter answers; `Assign` carries it as a float32, the value the
   render uses: a cast that rounds to the nearest, and goes to infinity past the largest finite float32, which the
   setters' ranges leave nothing to reach. A filter's `type` and a meter's times are parameters of the pool still, in
@@ -2377,6 +2380,15 @@ Web Audio's § Spatialization/Panning, in `audio::graph`'s `spatial.kama` and th
   living as long as the context.
 - **Its parameters are the context's own,** past the pool (§ Parameters, The pool of a node's parameters), so it takes
   nothing from `parameterCapacity`, and its id is one no node holds.
+- **A context has as many as it declares** (decision 138): `listenerCapacity` on each context's options, 1 by default and
+  at most 8, `NotSupported` outside it. `listenerAt(index:)` on `BaseAudioContext` answers each as an
+  `Optional<AudioListener>`, none past them, the first being `listener()`'s.
+- **`weight()`** is a tenth `AudioParam`, past Web Audio's nine, a-rate and from 0 to 1: how much is heard by it, 1 by
+  default for the first and 0 for each other. A voice is heard by them as § A voice in one node, Who hears it, says; a
+  `PannerNode` by the first alone, whole, whatever its weight, as Web Audio's is by the only one it has.
+- **Where each is, is worked once a quantum for all that are heard by it,** in a table of its place, its head's axes and
+  its weight, when the first placed node asks: at the quantum's first frame where nothing of it moves, else at every one.
+  The table takes 14 KB a listener.
 
 ### Tested
 
@@ -3017,7 +3029,9 @@ three nodes stay, for a program that builds its own graph.
   - a panner's options, `panner` (`PannerOptions`);
   - its `nearSpread`, its `heightSpread` and its `sideSpread`, each 0, off (How near and height narrow it, below);
   - its `airAbsorption`, 0, off, and its `occlusionGain` 1, `occlusionFrequency` 20,000 and `occlusionTime` 0.1, open (What
-    muffles it, below).
+    muffles it, below);
+  - whether it is fixed to the head, `headRelative`, false, and which listeners hear it, `listenerMask`, a bit each, 255 for
+    every one (Who hears it, below).
 
   Each of Web Audio's is at its default, so a voice of the defaults is heard as a buffer source into a gain of 1.
 - **Its make sends its kind, with its playback's rate and detune, then its four chunks, then each value that is not
@@ -3030,7 +3044,7 @@ three nodes stay, for a program that builds its own graph.
     the panner's law reads them as its own.
   - 18 is `nearSpread`, and 19 is `heightSpread`, right after them.
   - 20 is `airAbsorption`, and 21 to 23 are `occlusionGain`, `occlusionFrequency` and `occlusionTime`.
-  - 24 is `sideSpread`.
+  - 24 is `sideSpread`, 25 `headRelative` and 26 `listenerMask`.
 - **Its playback is a buffer source's, whole** (§ The buffer player). Each of these answers as the buffer source's
   does, through the hold both share:
   - `setBuffer(buffer:)` and `buffer()`;
@@ -3206,6 +3220,30 @@ none, 0, which is the middle:
   with its bearing, once a quantum at rest: the first two put 138,332 instructions on `examples/sfx`'s scene's 60,826,832
   a second of audio, counted in a container on aarch64 Linux on the pin.
 
+### Who hears it
+
+**A voice is heard by every listener its `listenerMask` names, by how much each weighs** (AUD-30's step 7g, decision 138;
+RESEARCH.md § 24.12). Two players share one pair of speakers, and a footstep 4 m to the left of one is 5 m to the right of
+the other: by the nearer alone it is hard left, and it jumps to the other side as the one who walks gets nearer to the
+other. The rule is FMOD Studio's: as loud as for the nearest, and placed for every one within range.
+- **Shares:** the nearest listener takes its weight, and each after it what is left of 1, so three at 60 % are heard as
+  60, 40 and 0 %. Of two as near, the lower index is first. One of weight 0, or not in the mask, is as if it were not there.
+- **How loud it is** is each share times its listener's distance gain and cone, added up: the nearest's alone at a weight of
+  1, and silent where all of them weigh 0. **The air's low-pass** is by the same shares of each one's distance.
+- **Where it is, left and right,** is each listener's own pan (§ Space: the panner and the listener, and How near and height
+  narrow it), each of its coefficients' power averaged, each listener counting by its weight times the square of how far its
+  gain is above what the distance model leaves at `maxDistance`. The whole is as loud as the level above, so nothing is lost
+  in the middle.
+  - One past `maxDistance` counts for nothing, and one coming into range for little, so none is heard to arrive or leave.
+  - Where that leaves nothing to go by, every listener out of range or a `rolloffFactor` of 0, each counts by the inverse
+    square of its distance, blended in as the first runs out.
+- **One listener alone is as it was,** to the bit, whether the context has one or the mask, the weights or the range leave one.
+- **`setHeadRelative(headRelative: true)` fixes it to the head:** its position and its orientation are measured from there, +x
+  to the right, +y up and −z ahead, so nothing of it changes as a listener runs, turns or tilts, to the bit. It is as loud as
+  the weights of the listeners its mask names add up to, 1 at the most. A helmet's radio, or the player's own gun.
+- **Both are attributes,** as its spreads are: set by a command, never automated, 8 bytes each on each side. `headRelative()`
+  and `listenerMask()` answer what was set.
+
 ### Held at its `maxDistance`
 
 **Past its `maxDistance` a voice keeps the level it has there,** by every distance model (AUD-30's step 7c, decision 134;
@@ -3250,7 +3288,7 @@ of its make and calls, green on their first run, and the sharpenings the mutatio
   settings out of range, HRTF, and a pool short of four chunks, changing nothing, and a pool of four chunks takes it;
 - `voice-node`: a make needs room in the backlog for its make, its four chunks and each value it sets;
 - `voice-node`: started again at its end, placed and unplaced, as the chain started again, to the bit;
-- `voice-node`: a panner's make draws one block of 128 bytes and a voice's one of 376, each refused `OutOfMemory` with a
+- `voice-node`: a panner's make draws one block of 128 bytes and a voice's one of 408, each refused `OutOfMemory` with a
   byte too few, changing nothing, and given back once the node is freed.
 
 `tests/src/near_tests.kama`, the `near` cases, 12 of them, each render held to a reference the test works in float64 from
@@ -3279,6 +3317,25 @@ changes, were seen red against one kept and changing nothing (§ Proved by mutat
   by the defaults again as at first, so a voice node keeps nothing of the plays between. Then by the defaults 1 to the
   right, and 3, 22.08 dB to the right each time;
 - a sound's spreads out of range are `Range` at its make.
+
+`tests/src/listeners_tests.kama`, the `listeners` and `head-relative` cases, 28 of them (AUD-30's second part, step 7g), voices
+in a context of one to eight listeners, held to the rule worked apart from the package, nine of them written for the mutations
+(§ Proved by mutation, Several listeners, and what is fixed to the head):
+- the footstep between two players, as loud as for the nearest, in both speakers and more on its side; mono and stereo voices
+  among one to eight listeners at places, turns, weights and masks at random, by each distance model; and out of every one's
+  range, or with no rolloff;
+- a listener out of range, of no weight or not in the mask changing nothing, to the bit, and a voice one of several hears as in a
+  context of one;
+- an enemy running from one player past the other in half a second, and a weight crossing from one camera to the other in a tenth,
+  each as due at every frame and never more than a thousandth from one frame to the next;
+- one of two walking as the other stands, whichever it is, heard at every frame;
+- its level, its cone and its air by the nearest and the next; a cone on a voice running among two, mono and stereo; the air of
+  one heard by half, its distance's own; a stereo voice placed by half, in the open and behind a wall, half its blend; a weight
+  past 0 to 1 as the end it is past; and a `PannerNode` by the first alone, whatever it weighs;
+- a voice on the head to the bit the same as the listener runs, turns and tilts, as loud as the weights come to at every frame as
+  one moves, and in the world again once taken off;
+- one to eight declared and no other number, each with defaults of its own; the two attributes answered as set and, at a make,
+  needing their room in the backlog; and three listeners by the page route as in place, bit for bit.
 
 `tests/src/held_tests.kama`, five of the `distance` cases. Four were seen red against a `heldDistanceGain` that held
 nothing; the curve's, green on its first run, is proved by mutation (§ Proved by mutation, A voice held at its
@@ -4266,7 +4323,9 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
 - **`Emitter.make(mixer:, options:)`** makes an emitter, a place sounds are played from, and returns
   `Result<Emitter, AudioError>`. `EmitterOptions.make()`: `positionX`, `positionY` and `positionZ`, 0 by default;
   `orientationX`, `orientationY` and `orientationZ`, which way it faces, 0, 0, 0 by default for no way; `occlusionGain`,
-  `occlusionFrequency` and `occlusionTime`, what stands between it and the listener, 1, 20,000 and 0.1 by default for nothing; and
+  `occlusionFrequency` and `occlusionTime`, what stands between it and the listener, 1, 20,000 and 0.1 by default for nothing;
+  `headRelative`, whether it is fixed to the listener's head, false by default, and `listenerMask`, which listeners hear what is
+  placed at it, every one by default (Several listeners, below), both for as long as it lasts; and
   `smoothingTime`, the seconds a move of its voices glides over, 0.01 by default (decision 110, as decision 109's for a
   bus's level).
 - **An emitter is a counted resource** (decision 104): a copy shares it, and its last drop gives its place back at
@@ -4313,7 +4372,28 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   `listenerPositionX()` to `listenerUpZ()` read them as set.
   Its velocity is set and read so too, `setListenerVelocity(x:, y:, z:)` and `listenerVelocityX()` to
   `listenerVelocityZ()`, 0 until set, and sends the context nothing.
-- **Its record of the listener starts where the context's is** at the mixer's make, each parameter's `value()`, and
+- **Several listeners** (decision 138), for a split screen, or a camera that crosses to another:
+  - **`listenerAt(index:)`** answers a `Listener`, one of as many as the mixer's context declares in its `listenerCapacity`, 1 by
+    default and at most 8, and none past them. It is a counted handle, its copies naming the same listener, and the mixer's own
+    setters are the first's. Each has the setters and getters above, `setPosition`, `setOrientation`, `setVelocity` and
+    `setSmoothingTime`, with `index()`, the bit of a mask that names it.
+  - **`setWeight(weight:)`** says how much is heard by it, 0 to 1: 1 for the first at the mixer's make and 0 for each other, so
+    one joins as it is given one. It glides there over the listener's smoothing time, so one that joins fades in, and one
+    weight taken to 0 as another goes to 1 crosses from one camera to the other. What the mixer works follows it at each
+    update; and a voice counts as loud as by where the weight is or where it goes, whichever is more, so none goes virtual
+    while it is still heard, nor comes back only once its listener has.
+  - **A placed voice is heard as its node is** (§ A voice in one node, Who hears it): as loud as for the nearest, and placed for
+    each within range. What the mixer works is the nearest's as well, and the next's for what the nearest's weight leaves: how
+    loud a steal and a virtual voice count it, `Farthest`'s distance, each built-in parameter, an angle that goes round by the
+    short way, and its Doppler shift.
+  - **An emitter's `listenerMask`** says who hears it: bit 0 the first. A sound for one player alone is at an emitter of that
+    player's. With no listener of any weight in it, it is silent, and its parameters are the first's it names.
+  - **An emitter that is `headRelative`** has its position, its orientation and its velocity measured from the head, +x to the
+    right, +y up and −z ahead, so what is played at it stays put as the player turns and runs: its built-in parameters and its
+    bend are from there. `SpeedAbsolute` alone adds the listener's own velocity, and `ListenerOrientation` is the listener's.
+  - **A voice at a position is in the world, for every listener,** and one played nowhere, or of a sound not placed, is heard
+    whole whatever they weigh.
+- **Its record of each listener starts where the context's is** at the mixer's make, each parameter's `value()`, and
   the mixer sends the listener nothing until one of its values is set apart from it, so what a program scheduled on the
   context's listener before plays on. The context's `AudioListener` stays the lower tier's, for a program's own panners:
   a program with a mixer moves the listener through the mixer, as FMOD Core's page tells a Studio program, and one
@@ -4352,8 +4432,8 @@ and the mixer moves the context's listener, as FMOD Studio's `setListenerAttribu
   and the listener were last set, so a move counts from the call that sets it, before an update sends it, and a voice
   at an emitter dropped is weighed where the emitter was last set.
 - **Their refusals change nothing:**
-  - an emitter's position, at its make or a move, a play's, the listener's position or orientation, or a velocity of
-    either, infinite or NaN, is `Range`;
+  - an emitter's position, at its make or a move, a play's, a listener's position or orientation, or a velocity of
+    either, infinite or NaN, is `Range`, and a listener's weight outside 0 to 1;
   - an emitter's or the listener's smoothing time below 0, infinite, NaN or of 2^51 frames or more at the context's
     rate, which the graph's `setSmoothingTime` refuses, is `Range`;
   - an occlusion's level outside 0 to 1, its cutoff not above 0 or not finite, or its time as a smoothing time's, at a make or a
@@ -4878,6 +4958,28 @@ the thirteenth, written for two mutations the others missed, is proved by them (
   whose curves name one to the bit the sound given them in code;
 - and a car's engine that passes a listener who turns after it, its level by its distance and its direction and its
   pitch by its elevation, held to the voice by hand and to the golden `builtin-params`.
+
+`tests/src/split_tests.kama`, the `split` cases, 17 of them (AUD-30's second part, step 7g), a mixer whose context has one to
+three listeners, five of them written for the mutations (§ Proved by mutation, Several listeners, and what is fixed to the head):
+- each answered by its index and none past them, each set and read back as its own, the first the mixer's own setters', and a
+  weight outside 0 to 1 or not a number, or a place not finite, `Range`, changing nothing;
+- a footstep between two players in both speakers, and by either alone on that one's side;
+- a listener given a weight fading in over its smoothing time, its level at each frame its weight's, and out again; the
+  parameters read by it following; and its voice real until it has gone and from when it comes, one of several or the only one;
+- the one voice kept the louder by the only listener's weight, a tenth and whole; and a second listener turned before
+  anything else is set on it, heard by as turned;
+- a curve by how far a voice is worked again as a weight is set, and by nothing a listener that does not hear it does; and a
+  voice node played again heard by who its own emitter says, and where;
+- an emitter one of three hears, with curves, a cone, air and a shift, to the bit as in a mixer of that listener alone; and one on
+  the head, with the same, to the bit wherever the listener runs and turns, its speed in the world and its listener's facing read
+  as they are;
+- a voice played nowhere, and one not placed, whole whatever the listeners weigh and hear;
+- each built-in parameter worked apart from the package for two and three listeners, an angle across the back the short way
+  round; a shift by the nearest; and a steal's quietest and farthest, and a virtual voice, by who hears each nearest;
+- and two listeners with an emitter on the head, by the page route as in place, bit for bit.
+
+Two faults the cases found in the code they were written beside, both fixed: a weight sent to 0 over a second took its voices
+virtual at once; and a voice on the head was a last bit off, its pitch aimed again as the listener turned.
 
 `tests/src/doppler_tests.kama`, the `doppler` cases, nine of them (AUD-30's second part, step 7f). Six were seen red against a
 stub whose factor bent nothing, the bursts' red with no word of when a change lands, and what is refused, with the case
@@ -5954,9 +6056,9 @@ front of it, the converter when the rates differ, and the snapshot the program r
   then. The state is drawn at the rate asked, or the device's, and, when the device gave another, a converter
   (`RateConverter`, its rates whole, pulled at most the device's period at a time) boxed in a block of the memory; the
   feed is filled in, and the device started.
-- **What a make takes:** the feed's block, the block the device's events are read into, the state's forty-three parts
-  (the offline context's, less the offline render's), and with a converter its three parts and its block: forty-five
-  or forty-nine allocations.
+- **What a make takes:** the feed's block, the block the device's events are read into, the state's forty-four parts
+  (the offline context's, less the offline render's), and with a converter its three parts and its block: forty-six
+  or fifty allocations.
 - **What a make answers instead:** `NotSupported` for channels outside 1 to 32, a node's channels outside 1 to 32, a
   capacity below one, a `parameterCapacity` below zero or odd, a rate outside 3,000 to 768,000 Hz or not whole, a `latencyHint` in seconds that is not finite (Web
   Audio's IDL `TypeError`, folded in as for a rate; a negative one is handed on, the user agent's to clamp), a request
@@ -6148,9 +6250,9 @@ the frames rendered since the update, by either route, however often it is asked
     `InvalidState`, and the playhead stays where the device left it;
   - a suspend a scripted device refuses answers `OutOfMemory`, its refusal, and the context stays running; a resume it
     refuses answers `InvalidState`, and the context stays suspended;
-  - memory with no room is `OutOfMemory` at every budget short of the context, each of its forty-five parts in turn
-    the one refused, leaving nothing out; and so with a converter's, forty-nine (forty-four and forty-eight until
-    decision 128's nodes' states, forty-three and forty-seven until decision 123's index, and forty-one and forty-five until AUD-53's counts of inputs on each side; thirty-nine and
+  - memory with no room is `OutOfMemory` at every budget short of the context, each of its forty-six parts in turn
+    the one refused, leaving nothing out; and so with a converter's, fifty (forty-five and forty-nine until decision 138's
+    listeners, forty-four and forty-eight until decision 128's nodes' states, forty-three and forty-seven until decision 123's index, and forty-one and forty-five until AUD-53's counts of inputs on each side; thirty-nine and
     forty-three until the work followed what changed, decision 120; thirty-four and thirty-eight until the pool,
     decision 105); the drop closes the device and gives back every block;
   - while another thread renders the device, a call at a time of 441, 1, 128 or 300 frames, every update reads one
@@ -7082,11 +7184,13 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
     works out nothing itself. A source played again and again is silent between its plays, so its loudest over its period is
     held. The meter holds each ear's loudest sample for the loop's 0.5 s too, which the script below holds the hum's level
     by.
+- **A second listener** (decision 138), a fainter head beside the first, is dragged about the floor and weighed by a slider,
+  0 when the page opens, so the bench is one listener's until it is raised.
 - **An `Act` is what a hand does,** four numbers: a source moved, raised, turned on or off, turned to face another way, put
-  behind a wall, or flown past; a setting set; the
+  behind a wall, or flown past; the second listener moved; a setting set; the
   narrowing off or on; the volume. The page queues each its hand makes (`js/bench.js`, `csrc/bench.h`), and the program
   takes them in order at each of the page's refreshes, updates the bench and hands it back to be drawn (`src/page.kama`).
-- **It is held by a script of 38 acts** (`src/script.kama`), a source heard after each but five, once 1.2 s are past: the
+- **It is held by a script of 41 acts** (`src/script.kama`), a source heard after each but five, once 1.2 s are past: the
   act's own coming in, what the meter held from before it let go, and the hum's loop once round. What is held does not turn
   on when it is read, for a page reads when it is drawn: how a source leans is the two ears' at one moment, the same at any,
   and how loud the hum is, is its loudest sample, which its meter holds until the loop comes round to it again. A source
@@ -7096,8 +7200,10 @@ its own, `examples/bench/kama.json`, on the package by path, for either of its w
   two was silent. It is held to how much louder it is in the right ear, within 0.15 dB, or at a side 0.5, where a pixel of a
   drag is most, of a number worked from the pan's law apart from the package, or in one ear alone, or silent. The footstep
   is 0.19 dB to the right, in the right ear alone with the narrowing off, and 0.19 again with it on; the overhead hum 0.47,
-  and silent once off. The hum dragged to the left is 22.08 dB louder there, and from there past the listener to 0.5 m on
-  the right 22.08 there, and 7.96 dB louder than 2.5 m off; with a `nearSpread` of 2 3.14, raised 0.5 m 2.19, and dragged
+  and silent once off. The hum dragged to the left is 22.08 dB louder there; a second listener dragged 0.8 m past it, heard by
+  nothing yet, leaves it so, and weighing 1 leans it 9.31 to the right, 7.96 louder by how near it is, and weighing 0 again
+  gives both back (decision 138). From there past the listener to 0.5 m on
+  the right it is 22.08 there, and 7.96 dB louder than 2.5 m off; with a `nearSpread` of 2 3.14, raised 0.5 m 2.19, and dragged
   0.5 m ahead at that height 1.78; then with a `heightSpread` of 0 2.70, a `sideSpread` of 0 3.01, a `refDistance` of 0.5
   6.42, and a `nearSpread` of 0 7.66. Two settings leave it where it is and are heard in its level alone, within 0.05 dB:
   0.87 m off, a `maxDistance` of 0.6 makes it 3.19 dB louder than it was, and a `rolloffFactor` of 0 1.58 more. Then it is
@@ -10300,6 +10406,29 @@ What they changed:
 - **The bench's** (16): the factor's slider unread, or on one source of the four; the flight's speed or its distance its first; its
   velocity turned round or none; its place turned round; where it began not kept, or not gone back to; its length; and the pitch
   read upside down, past its loop's end, or its highest or lowest the last.
+
+### Several listeners, and what is fixed to the head (AUD-30's second part, step 7g, decision 138, 2027-01-01)
+
+**99 mutations: 95 caught** (`.scratch/seventh/mutate.py`, by the cases of `listeners_tests.kama`, `split_tests.kama` and fifteen
+more groups, natively in debug), and **all 9 of the bench's** (`.scratch/seventh/bench.sh`, by `bench offline`). The four
+it misses change no sample, only the work done for it: a listener of no weight given a share of 0, or asked what its mask hears;
+and a voice on the head worked as if its listener moved, by either of two readings. 17 were missed at first, one of them
+because kama refused it and it had to be written another way, and the cases that catch them now are those § Tests says were
+written for the mutations, and a row added to each of two others.
+
+What they changed:
+- **The law** (16): a weight past either end taken as it is; the nearest the farthest, or the later of two as near; a share past
+  what is left of 1, or the first taking all; what counts for a side by its gain, or without the gain at the farthest it is
+  heard; a pan kept in its own speaker put in the other; and out of every range, no inverse square, or one of another reach.
+- **The table of ears** (34): worked once and never again, or for the first alone; each of its four flags always, never, or the
+  last listener's; the mask or the weight not asked; a head's gain without its weights, or past 1; a cone or the air by one of
+  two alone, or undivided; a side's share lost; and a stereo voice among two by the mono law, its cone or its blend left out.
+- **The lower tier** (12): every listener whole by default; the mask's default; a listener's parameters the first's; an index at
+  either end; either capacity past its range, and the page's not sent; and a make's room and its mask.
+- **The mixer's** (37): a weight's glide begun at 0, ended at once, never ended or never begun; a voice virtual by the weight
+  heard, or by the one set, alone; a curve worked for a weight or a place that changed nothing, or not for one that did; an
+  angle the long way round, or a share not weighed; what is on the head by the listener's place, its turn or its speed; an
+  emitter's two not sent, or not sent again to a node played before; and a listener past the first never told its first values.
 
 ### A sound's placing settings set as it plays (AUD-30's second part, step 7b, decision 134, 2026-12-30)
 

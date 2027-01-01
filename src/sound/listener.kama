@@ -1,0 +1,121 @@
+// audio::sound::Listener, one of a mixer's listeners: a player's ears in split screen, or a camera's (AUD-30's second part,
+// step 7g; AGENTS.audio.md decision 138).
+//
+// - **`Mixer.listenerAt(index:)` answers it,** one of as many as the mixer's context declares (`listenerCapacity`, one by
+//   default and at most eight), the first the one `Mixer.setListenerPosition` and its others set. It is a counted handle:
+//   copies name the same listener, which lasts as long as the mixer's state does.
+// - **A placed voice is as loud as for the nearest of those that hear it,** and is panned to where each of them hears it,
+//   averaged in power, one counting more the nearer it hears it and none past its sound's `maxDistance` (FMOD Studio's
+//   rule): so a footstep to one player's left and another's right is heard in both speakers, more on the side of the one
+//   it is nearer to. The air, its pitch's bend, its curves by where it is, and which voice a steal takes go by the nearest.
+// - **Its weight is how much is heard by it,** from 0 to 1: the first's is 1 from the mixer's make and each other's 0, so one
+//   joins as it is given one. What the nearest leaves of 1 is the next's, so one weight going from 1 to 0 as another's goes
+//   from 0 to 1 crosses from one camera to the other.
+// - **The mixer's next `update()` moves it,** each value that changed gliding over its own smoothing time, 10 ms by default,
+//   its weight among them, so a listener that joins fades in.
+// - **Which listeners hear an emitter is the emitter's** (`EmitterOptions.listenerMask`), and so is whether it is fixed to the
+//   head (`headRelative`).
+// - **A refusal changes nothing:** a position, an orientation or a velocity not finite, a weight outside 0 to 1, or a smoothing
+//   time below 0, not finite, or past what the graph counts in frames, `Range`.
+
+import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::finite, audio::mix::countable,
+         std::memory::Shared };
+
+export { Listener };
+
+type resource Listener implements Copyable<This>(bare: give) {
+    Shared<MixerState, AudioMemory> state;
+    int32 which = 0;
+
+    // Listener `index` of the mixer whose state is `state`, reached with a key only the package mints.
+    public ctor of(MixerKey key, Shared<MixerState, AudioMemory> state, int32 index) {
+        this.state = give state;
+        this.which = index;
+    }
+
+    public ctor copy(ref Listener source) {
+        this.state = copy source.state;
+        this.which = source.which;
+    }
+
+    // Which of the mixer's listeners it is, from 0: the bit of an emitter's `listenerMask` that names it.
+    public const fn int32 index() { return this.which; }
+
+    const fn float32 value(isize at) { return this.state.listeners().at(index: this.which).values[at]; }
+
+    // Where it was last set, Web Audio's `positionX` to `positionZ`.
+    public const fn float32 positionX() { return this.value(at: 0); }
+
+    public const fn float32 positionY() { return this.value(at: 1); }
+
+    public const fn float32 positionZ() { return this.value(at: 2); }
+
+    // Sets where it is (decision 110): the mixer's next update moves it there, gliding over its smoothing time, and a steal
+    // weighs each voice's distance from it as set. `Range` for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setPosition(float32 x, float32 y, float32 z) { return this.set(first: 0, x: x, y: y, z: z); }
+
+    // The way it was last set to face and to hold up, Web Audio's `forwardX` to `upZ`.
+    public const fn float32 forwardX() { return this.value(at: 3); }
+
+    public const fn float32 forwardY() { return this.value(at: 4); }
+
+    public const fn float32 forwardZ() { return this.value(at: 5); }
+
+    public const fn float32 upX() { return this.value(at: 6); }
+
+    public const fn float32 upY() { return this.value(at: 7); }
+
+    public const fn float32 upZ() { return this.value(at: 8); }
+
+    // Sets the way it faces and the way it holds up (decision 110), moved by the next update as its position is. `Range` for
+    // one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setOrientation(float32 forwardX, float32 forwardY, float32 forwardZ, float32 upX,
+                                                     float32 upY, float32 upZ) {
+        if (!finite(value: upX) || !finite(value: upY) || !finite(value: upZ)) { return Result::Err(error: AudioError::Range); }
+        Result<Unit, AudioError> faced = this.set(first: 3, x: forwardX, y: forwardY, z: forwardZ);
+        return match (faced) {
+            case Ok(value: u): this.set(first: 6, x: upX, y: upY, z: upZ);
+            case Err(error: e): Result::Err(error: e);
+        };
+    }
+
+    // Its velocity as last set, in the program's units a second.
+    public const fn float32 velocityX() { return this.value(at: 9); }
+
+    public const fn float32 velocityY() { return this.value(at: 10); }
+
+    public const fn float32 velocityZ() { return this.value(at: 11); }
+
+    // Sets how fast it goes and which way, in the program's units a second (decision 133), 0 until set and held until set
+    // again, which a voice's `ParameterType::Speed` and its Doppler shift read; it moves nothing, its place being what
+    // `setPosition` says. `Range` for one not finite, and then nothing changes.
+    public fn Result<Unit, AudioError> setVelocity(float32 x, float32 y, float32 z) { return this.set(first: 9, x: x, y: y, z: z); }
+
+    // How much is heard by it, from 0 to 1, as last set.
+    public const fn float32 weight() { return this.state.listeners().at(index: this.which).weight; }
+
+    // Sets how much is heard by it, none at 0 and whole at 1, reached from the next update over its smoothing time. `Range`
+    // outside 0 to 1, and then nothing changes.
+    public fn Result<Unit, AudioError> setWeight(float32 weight) {
+        if (!(weight >= 0 && weight <= 1)) { return Result::Err(error: AudioError::Range); }
+        this.state.listenersMut().weigh(index: this.which, weight: weight);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    // The seconds a move of it glides over: 10 ms unless set otherwise (decision 110).
+    public const fn float32 smoothingTime() { return this.state.listeners().at(index: this.which).glide; }
+
+    // Sets the seconds a move of it glides over, from its next move on, 0 a step: a glide under way keeps its own. `Range`
+    // for one below 0, not finite, or past what the graph counts in frames; and then nothing changes.
+    public fn Result<Unit, AudioError> setSmoothingTime(float32 smoothingTime) {
+        if (!countable(seconds: smoothingTime, rate: this.state.sampleRate())) { return Result::Err(error: AudioError::Range); }
+        this.state.listenersMut().glideOver(index: this.which, seconds: smoothingTime);
+        return Result::Ok(value: Unit::Unit);
+    }
+
+    fn Result<Unit, AudioError> set(isize first, float32 x, float32 y, float32 z) {
+        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
+        this.state.listenersMut().set(index: this.which, first: first, x: x, y: y, z: z);
+        return Result::Ok(value: Unit::Unit);
+    }
+}

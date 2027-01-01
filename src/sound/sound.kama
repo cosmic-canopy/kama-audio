@@ -45,7 +45,7 @@
 import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::MeterNode, audio::MeterOptions,
          audio::DistanceModelType, audio::graph::spreadsInRange, audio::mix::MixerState, audio::mix::SnapshotState,
          audio::mix::Curve, audio::mix::Curves, audio::mix::OwnValues,
-         audio::mix::Sum, audio::mix::Vantage, GameParameter, CurvePoint, audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
+         audio::mix::Sum, audio::mix::Whereabouts, audio::mix::Listeners, GameParameter, CurvePoint, audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
          std::collections::View, std::collections::FixedArray, std::memory::AllocError,
          std::random::Rng,
          std::math::pow, SoundRecord, CurveRecord, SoundAssets };
@@ -251,12 +251,12 @@ type resource SoundState {
     public const fn int64 curvesMoved() { return this.levels.moved() + this.pitches.moved(); }
 
     // What its level's curves come to in dB, and its pitch's in cents, for a voice (`Curves.sumFor`).
-    public const fn Sum levelFor(const ref OwnValues own, const ref OwnValues there, const ref Vantage vantage, int64 frame, float64 rate) {
-        return this.levels.sumFor(own: own, there: there, vantage: vantage, frame: frame, rate: rate);
+    public const fn Sum levelFor(const ref OwnValues own, const ref OwnValues there, const ref Whereabouts here, const ref Listeners by, int64 frame, float64 rate) {
+        return this.levels.sumFor(own: own, there: there, here: here, by: by, frame: frame, rate: rate);
     }
 
-    public const fn Sum pitchFor(const ref OwnValues own, const ref OwnValues there, const ref Vantage vantage, int64 frame, float64 rate) {
-        return this.pitches.sumFor(own: own, there: there, vantage: vantage, frame: frame, rate: rate);
+    public const fn Sum pitchFor(const ref OwnValues own, const ref OwnValues there, const ref Whereabouts here, const ref Listeners by, int64 frame, float64 rate) {
+        return this.pitches.sumFor(own: own, there: there, here: here, by: by, frame: frame, rate: rate);
     }
 
     // Whether one of its curves is by a parameter its mixer works out from where a voice is.
@@ -665,14 +665,14 @@ public fn Result<Unit, AudioError> setConeInnerAngle(float64 coneInnerAngle) {
 
     public const fn bool curvesSense(MixerKey key) { return this.state.curvesSense(); }
 
-    public const fn Sum levelFor(MixerKey key, const ref OwnValues own, const ref OwnValues there, const ref Vantage vantage, int64 frame,
+    public const fn Sum levelFor(MixerKey key, const ref OwnValues own, const ref OwnValues there, const ref Whereabouts here, const ref Listeners by, int64 frame,
                                  float64 rate) {
-        return this.state.levelFor(own: own, there: there, vantage: vantage, frame: frame, rate: rate);
+        return this.state.levelFor(own: own, there: there, here: here, by: by, frame: frame, rate: rate);
     }
 
-    public const fn Sum pitchFor(MixerKey key, const ref OwnValues own, const ref OwnValues there, const ref Vantage vantage, int64 frame,
+    public const fn Sum pitchFor(MixerKey key, const ref OwnValues own, const ref OwnValues there, const ref Whereabouts here, const ref Listeners by, int64 frame,
                                  float64 rate) {
-        return this.state.pitchFor(own: own, there: there, vantage: vantage, frame: frame, rate: rate);
+        return this.state.pitchFor(own: own, there: there, here: here, by: by, frame: frame, rate: rate);
     }
 
     // Whether `other` is a copy of this sound, sharing its state, reached with a key only the package mints: what a

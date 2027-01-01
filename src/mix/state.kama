@@ -16,13 +16,15 @@
 //   (`Occlusion`) and the seconds its moves glide over, drawn from the mixer's
 //   memory and shared by the emitter and each voice playing at it, so a voice holds where its emitter last was once the
 //   emitter is dropped (decision 104).
+// - **It keeps its context's listeners as they were last set** (decision 138, `Listeners`), which a program's handles to them
+//   set and its mixer moves the context's to.
 // - **`inRange`** is the upper tier's one range check of a level, a weight or a time: from 0 to the largest float32;
 //   **`finite`** a position's, any float32 but an infinity or NaN; and **`countable`** a smoothing time's, the graph's
 //   own rule, `frameAt`'s: in range, and under 2^51 frames at the context's rate.
 // - **`MixerKey`** is what `SoundMixer`'s members ask for. This module is internal, so a program can name neither the
 //   key nor the state, as `audio::graph`'s `ContextKey` keeps a context's.
 
-import { audio::AudioMemory, Parameters, OwnValues, std::collections::FixedArray };
+import { audio::AudioMemory, Parameters, OwnValues, Listeners, std::collections::FixedArray };
 
 export { MixerState, MixerKey, EmitterPlace, Occlusion, inRange, finite, countable, MOST_FLOAT, UNWIRED, GONE };
 
@@ -66,6 +68,7 @@ type resource MixerState {
                                  // send added or removed (decision 103, as amended on 2026-12-26)
     Parameters driving;          // its game parameters, and the levels their curves drive (decision 133)
     int64 at = 0;                // the frame its context is at, as its mixer last read it
+    Listeners ears = Listeners.make();   // its context's listeners as last set (decision 138)
     int64 updated = 0;           // its mixer's updates, the one under way not among them until it has sent the mix
 
     // `wired` is the table of the mixer's voice nodes, drawn by the mixer before this, each `UNWIRED`.
@@ -78,7 +81,13 @@ type resource MixerState {
         this.emitterCapacity = emitterCapacity;
         this.rate = sampleRate;
         this.wired = give wired;
+        this.ears = Listeners.make();
     }
+
+    // Its listeners as last set, and the same to be set.
+    public const fn const ref Listeners listeners() { return this.ears; }
+
+    public fn ref Listeners listenersMut() { return this.ears; }
 
     // Where this state is: what tells one mixer from another.
     public unsafe const fn UnsafePtr<const MixerState> where() { return addr(of: this); }
@@ -181,7 +190,7 @@ type value Occlusion {
 }
 
 // Where an emitter was last set, which way it faces, what stands between it and the listener, and the seconds its moves
-// glide over (decisions 104, 110 and 135), shared by the emitter and each voice playing at it.
+// glide over (decisions 104, 110 and 135), and who hears it (decision 138), shared by the emitter and each voice playing at it.
 type resource EmitterPlace {
     float32 px = 0;
     float32 py = 0;
@@ -193,12 +202,16 @@ type resource EmitterPlace {
     float32 vy = 0;
     float32 vz = 0;
     float32 glide = 0;
+    bool head = false;     // whether its place, its facing and its velocity are measured from the listener's head
+    uint8 mask = 255;      // which listeners hear what is placed at it, a bit each
     Occlusion between;     // what stands between it and the listener
     int64 moves = 0;       // how often it was set elsewhere than it was, facing or going otherwise
     OwnValues own;         // its own values of its mixer's game parameters (decision 133)
 
     public ctor make(float32 x, float32 y, float32 z, float32 facesX, float32 facesY, float32 facesZ, float32 smoothingTime,
-                     Occlusion between, AudioMemory memory) {
+                     Occlusion between, bool headRelative, uint8 listenerMask, AudioMemory memory) {
+        this.head = headRelative;
+        this.mask = listenerMask;
         this.own = OwnValues.make(memory: memory);
         this.between = between;
         this.px = x;
@@ -215,6 +228,10 @@ type resource EmitterPlace {
     public const fn float32 y() { return this.py; }
 
     public const fn float32 z() { return this.pz; }
+
+    public const fn bool headRelative() { return this.head; }
+
+    public const fn uint8 listenerMask() { return this.mask; }
 
     public const fn float32 smoothingTime() { return this.glide; }
 

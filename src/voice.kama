@@ -25,6 +25,12 @@
 //   level, `occlusionGain()`, and a cutoff, `occlusionFrequency()`, for what stands between it and the listener. The lower of
 //   the two cutoffs is the filter's. An occlusion glides to what it is set to over `occlusionTime()`, and one a voice starts
 //   with is there from its first frame. By default there is neither. Muffled, its pause and its fade out are after its filter.
+// - **Placed, it is heard by the context's listeners** (decision 138), past Web Audio's one: by those its `listenerMask()`
+//   names, a bit each, every one by default, as loud as by the nearest of them, its air by how far that one is, and panned
+//   to where each hears it, averaged in power, one counting more the nearer it hears it and none out of range. One listener
+//   alone, at a weight of 1, and it is panned as a panner is. `headRelative()`, its place, its facing and its distance are
+//   measured from the head, which is at 0 facing 0, 0, -1 whichever way a listener turns: a radio in a helmet, or what the
+//   player holds.
 // - **`spatialBlend()` blends it from unpanned to placed** (decision 118): a-rate, 0 by default, its nominal range
 //   [0, 1], to which the render clamps it. At 0 the voice is heard as a buffer source into a gain, its channels as its
 //   buffer's, and its place and distance unheard; at 1 as that gain into a panner, stereo; and between, each output
@@ -50,7 +56,8 @@ import { audio::graph::heldGain, audio::graph::modelValue,
          audio::graph::AIR_ABSORPTION, audio::graph::OCCLUSION_GAIN, audio::graph::OCCLUSION_FREQUENCY, audio::graph::OCCLUSION_TIME,
          audio::graph::mufflingInRange, audio::graph::airAbsorptionOf, audio::graph::setAirAbsorptionOf, audio::graph::occlusionGainOf,
          audio::graph::setOcclusionGainOf, audio::graph::occlusionFrequencyOf, audio::graph::setOcclusionFrequencyOf,
-         audio::graph::occlusionTimeOf, audio::graph::setOcclusionTimeOf, AudioNode,
+         audio::graph::occlusionTimeOf, audio::graph::setOcclusionTimeOf, audio::graph::HEAD_RELATIVE, audio::graph::LISTENER_MASK,
+         audio::graph::headRelativeOf, audio::graph::setHeadRelativeOf, audio::graph::listenerMaskOf, audio::graph::setListenerMaskOf, AudioNode,
          BaseAudioContext, AudioError, AudioParam, AudioBuffer, AudioBufferSourceOptions, PannerOptions, PanningModelType,
          DistanceModelType };
 
@@ -69,7 +76,7 @@ fn float64 heldDistanceGain(DistanceModelType model, float64 distance, float64 r
 comptime int32 PLACE = cast<int32>(VOICE_PLACE);
 
 // A voice's options: a buffer source's, but its buffer, which a value cannot hold; its level; its blend; a panner's;
-// its three spreads, off by default; and what muffles it, nothing by default.
+// its three spreads, off by default; what muffles it, nothing by default; and who hears it, every listener.
 type value VoiceOptions {
     public AudioBufferSourceOptions source = AudioBufferSourceOptions.make();
     public float32 gain = 1;
@@ -82,6 +89,8 @@ type value VoiceOptions {
     public float64 occlusionGain = 1;            // from 0 to 1, open
     public float64 occlusionFrequency = 20000;   // its low-pass's cutoff in Hz, open from 20,000
     public float64 occlusionTime = 0.1;          // the seconds a change of either glides over
+    public bool headRelative = false;            // its place measured from the listener's head
+    public uint8 listenerMask = 255;             // which listeners hear it, a bit each
 
     public ctor make() {
         this.source = AudioBufferSourceOptions.make();
@@ -95,6 +104,8 @@ type value VoiceOptions {
         this.occlusionGain = 1;
         this.occlusionFrequency = 20000;
         this.occlusionTime = 0.1;
+        this.headRelative = false;
+        this.listenerMask = 255;
     }
 }
 
@@ -132,6 +143,8 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         if (options.occlusionGain != 1) { more = more + 1; }
         if (options.occlusionFrequency != 20000) { more = more + 1; }
         if (options.occlusionTime != 0.1) { more = more + 1; }
+        if (options.headRelative) { more = more + 1; }
+        if (options.listenerMask != 255) { more = more + 1; }
         Result<NodeHold, AudioError> taken =
             NodeHold.take(context: context, kind: NodeKind::Voice(playbackRate: so.playbackRate, detune: so.detune),
                           more: more);
@@ -168,6 +181,12 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
         }
         if (options.occlusionTime != 0.1) {
             Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: OCCLUSION_TIME, value: options.occlusionTime);
+        }
+        if (options.headRelative) {
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: HEAD_RELATIVE, value: 1);
+        }
+        if (options.listenerMask != 255) {
+            Result<Unit, AudioError> a = keepPlace(h: h, first: PLACE, which: LISTENER_MASK, value: cast<float64>(options.listenerMask));
         }
         return Result::Ok(value: VoiceNode.adopt(hold: give h));
     }
@@ -336,6 +355,25 @@ type resource VoiceNode implements AudioNode, Copyable<This>(bare: give) {
 
     public fn Result<Unit, AudioError> setSideSpread(float64 sideSpread) {
         return setSideSpreadOf(h: this.hold, first: PLACE, sideSpread: sideSpread);
+    }
+
+    // ---- who hears it ------------------------------------------------------------------------------------------------
+
+    // Whether its position, its orientation and its distance are measured from a listener's head, at 0, 0, 0 facing 0, 0, -1
+    // with up 0, 1, 0, whichever way it turns (decision 138): false by default, in the world. Read at the quantum a set
+    // lands in, so one is best set before a start.
+    public const fn bool headRelative() { return headRelativeOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setHeadRelative(bool headRelative) {
+        return setHeadRelativeOf(h: this.hold, first: PLACE, headRelative: headRelative);
+    }
+
+    // Which of the context's listeners hear it placed, a bit each, the first's the lowest (decision 138): 255 by default,
+    // every one, and 0 none.
+    public const fn uint8 listenerMask() { return listenerMaskOf(h: this.hold, first: PLACE); }
+
+    public fn Result<Unit, AudioError> setListenerMask(uint8 listenerMask) {
+        return setListenerMaskOf(h: this.hold, first: PLACE, listenerMask: listenerMask);
     }
 
     // ---- what muffles it ---------------------------------------------------------------------------------------------

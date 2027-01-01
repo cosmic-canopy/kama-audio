@@ -34,7 +34,8 @@ export { ContextState, NodeHold, ContextKey, NodeLink, Command, NodeKind, Curren
          SourceStart, stateFrom,
          FIRST_GENERATION_ID, PANNER_PARAMETERS, PANNING_MODEL, DISTANCE_MODEL, REF_DISTANCE, MAX_DISTANCE, ROLLOFF_FACTOR,
          CONE_INNER, CONE_OUTER, CONE_OUTER_GAIN, VOICE_CONED, NEAR_SPREAD, HEIGHT_SPREAD, SIDE_SPREAD, AIR_ABSORPTION, OCCLUSION_GAIN,
-         OCCLUSION_FREQUENCY, OCCLUSION_TIME, VOICE_MUFFLING, LISTENER_PARAMETERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
+         OCCLUSION_FREQUENCY, OCCLUSION_TIME, HEAD_RELATIVE, LISTENER_MASK, VOICE_MUFFLING, LISTENER_PARAMETERS, LISTENER_WEIGHT,
+         MOST_LISTENERS, listenerInitial, VOICE_PARAMETERS, VOICE_GAIN, VOICE_BLEND, VOICE_PLACE };
 
 // The kind of node a `Made` command makes, with what its make sets: a constant source's offset (decision 39), a buffer
 // source's and a voice's `playbackRate` and `detune`, a stereo panner's `pan`, and a compressor's `makeupGain` at its
@@ -216,11 +217,12 @@ comptime int64 CONE_INNER = 11;
 comptime int64 CONE_OUTER = 12;
 comptime int64 CONE_OUTER_GAIN = 13;
 
-// A voice's seven past a panner's fourteen, each an attribute at its index from where its place begins: how far it narrows by
+// A voice's nine past a panner's fourteen, each an attribute at its index from where its place begins: how far it narrows by
 // nearness, `nearSpread`, and by height, `heightSpread`, each off at 0 (decision 134); how much of the air's own absorption
 // it has, `airAbsorption`, none at 0; and its occlusion's level, 1 open, its cutoff in Hz, open from 20,000, and the seconds
 // a change of either glides over (decision 135, `muffling.kama`); how far it narrows wherever it is, `sideSpread`, off at 0
-// (decision 136); and how many attributes it has.
+// (decision 136); whether its place is measured from the listener's head, `headRelative`, 1, or in the world, 0, and which
+// listeners hear it, `listenerMask`, a bit each, all at 255 (decision 138); and how many attributes it has.
 comptime int64 NEAR_SPREAD = 14;
 comptime int64 HEIGHT_SPREAD = 15;
 comptime int64 AIR_ABSORPTION = 16;
@@ -228,12 +230,14 @@ comptime int64 OCCLUSION_GAIN = 17;
 comptime int64 OCCLUSION_FREQUENCY = 18;
 comptime int64 OCCLUSION_TIME = 19;
 comptime int64 SIDE_SPREAD = 20;
-comptime int64 VOICE_ATTRIBUTES = 15;
+comptime int64 HEAD_RELATIVE = 21;
+comptime int64 LISTENER_MASK = 22;
+comptime int64 VOICE_ATTRIBUTES = 17;
 
 // Where a voice's state, past its attributes, keeps its cone's gain as it was last heard, by which it never steps
 // (`Engine.pan`): -1 before its playback's first placed frame; and past it its muffling's state (`muffling.kama`).
-comptime int64 VOICE_CONED = 15;
-comptime int64 VOICE_MUFFLING = 16;
+comptime int64 VOICE_CONED = 17;
+comptime int64 VOICE_MUFFLING = 18;
 
 @noheap fn float32 pannerInitial(int64 index) {
     if (index == 3) { return 1; }               // orientationX
@@ -263,17 +267,22 @@ comptime int64 VOICE_PLACE = 4;
     if (which == OCCLUSION_GAIN) { return 1; }
     if (which == OCCLUSION_FREQUENCY) { return 20000; }
     if (which == OCCLUSION_TIME) { return 0.1; }
+    if (which == LISTENER_MASK) { return 255; }
     return pannerInitial(index: which);
 }
 
-// The listener's parameters (decision 105), the context's own: `positionX` to `positionZ`, `forwardX` to `forwardZ`
-// and `upX` to `upZ`, at 0, 0, 0, facing 0, 0, -1 with up 0, 1, 0.
-comptime int64 LISTENER_PARAMETERS = 9;
+// A listener's parameters (decision 105), the context's own: `positionX` to `positionZ`, `forwardX` to `forwardZ`
+// and `upX` to `upZ`, at 0, 0, 0, facing 0, 0, -1 with up 0, 1, 0; then its `weight`, how much is heard by it, 1 for the
+// context's first and 0 for each other (decision 138). And the most listeners a context has, FMOD's eight, a bit each in a
+// voice's `listenerMask`.
+comptime int64 LISTENER_PARAMETERS = 10;
+comptime int64 LISTENER_WEIGHT = 9;
+comptime int64 MOST_LISTENERS = 8;
 
-@noheap fn float32 listenerInitial(int64 index) {
+@noheap fn float32 listenerInitial(int64 listener, int64 index) {
     if (index == 5) { return -1; }   // forwardZ
     if (index == 7) { return 1; }    // upY
-    return 0;
+    return index == LISTENER_WEIGHT && listener == 0 ? 1 : 0;
 }
 
 // An id's generation 1 (decision 34): the high 32 bits of an id, over its slot's low 32.
@@ -719,12 +728,13 @@ type resource ContextState {
         }
         this.busyHead = -1;
         this.settledCount = 0;
-        // The listener's parameters, the context's own (decision 105), at their defaults from the make.
-        int64 owner = this.chains.listener();
+        // The listeners' parameters, the context's own (decision 105), at their defaults from the make.
         int64 i = 0;
-        while (i < LISTENER_PARAMETERS) {
-            int64 p = this.chains.parameterOf(owner: owner, index: i);
-            this.currents[p].value = cast<float64>(listenerInitial(index: i));
+        while (i < this.chains.listeners() * LISTENER_PARAMETERS) {
+            int64 listener = i / LISTENER_PARAMETERS;
+            int64 which = i % LISTENER_PARAMETERS;
+            int64 p = this.chains.listenerParameter(listener: listener, index: which);
+            this.currents[p].value = cast<float64>(listenerInitial(listener: listener, index: which));
             this.currents[p].setAt = -1;
             i = i + 1;
         }
@@ -899,9 +909,13 @@ type resource ContextState {
     // context's.
     public const fn int64 destination() { return this.destinationId; }
 
-    // The listener's id (decision 105): the owner past the destination's, its parameters the context's own, which no
-    // row of the table holds.
-    public const fn int64 listenerId() { return FIRST_GENERATION_ID + this.chains.listener(); }
+    // How many listeners it has, and the id of listener `index` (decision 105): the owners past the destination's, their
+    // parameters the context's own, which no row of the table holds; and whether `id` is one's.
+    public const fn int64 listenerCount() { return this.chains.listeners(); }
+
+    public const fn int64 listenerId(int64 index) { return FIRST_GENERATION_ID + this.chains.listener(index: index); }
+
+    public const fn bool isListener(int64 id) { return this.chains.isListener(owner: slotOf(id: id)); }
 
     public const fn int32 channels() { return this.channelCount; }
 
@@ -2331,8 +2345,8 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
                                                                    isize connectionCapacity, int32 channels,
                                                                    int32 channelCapacity,
                                                                    isize eventCapacity, isize bufferCapacity,
-                                                                   isize parameterCapacity, float32 sampleRate,
-                                                                   Optional<PagePort> port) {
+                                                                   isize parameterCapacity, isize listenerCapacity,
+                                                                   float32 sampleRate, Optional<PagePort> port) {
     // The destination takes the slot past the table's rows, which must fit an id's 32 bits: 2^32 rows or more leave it
     // none, and are refused before the allocator is asked, so the slots below cannot overflow either.
     if (cast<int64>(nodeCapacity) >= FIRST_GENERATION_ID) { return Result::Err(error: AudioError::OutOfMemory); }
@@ -2375,8 +2389,8 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
     isize slots = nodeCapacity + 1;
     int64 destination = FIRST_GENERATION_ID + cast<int64>(nodeCapacity);
     // The snapshot's rows and the parameters (decision 105): an owner's own two, every node slot's, the destination's
-    // and the listener's past it, then the pool's chunks and the listener's.
-    Optional<isize> counted = rowsFor(nodeCapacity: nodeCapacity, parameterCapacity: parameterCapacity);
+    // and the listeners' past it, then the pool's chunks and the listeners'.
+    Optional<isize> counted = rowsFor(nodeCapacity: nodeCapacity, parameterCapacity: parameterCapacity, listeners: listenerCapacity);
     isize rows = match (counted) { case Some(value: r): r; case None: { return Result::Err(error: AudioError::OutOfMemory); } };
     // A parameter names its first waiting call, an event of the pool, in 32 bits (`Current`).
     if (cast<int64>(eventCapacity) > 2147483647) { return Result::Err(error: AudioError::OutOfMemory); }
@@ -2394,7 +2408,8 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case None: inPlaceFrom(memory: memory, commands: give commands, events: give events, slots: slots,
                                connectionCapacity: connectionCapacity, channels: channels, channelCapacity: channelCapacity,
                                destination: destination, eventCapacity: eventCapacity, bufferCapacity: bufferCapacity,
-                               parameterCapacity: parameterCapacity, rows: rows, sampleRate: sampleRate);
+                               parameterCapacity: parameterCapacity, listenerCapacity: listenerCapacity, rows: rows,
+                               sampleRate: sampleRate);
     };
     Link link = match (give ended) {
         case Ok(value: l): give l;
@@ -2475,7 +2490,8 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
         case Ok(value: v): give v;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
     };
-    Result<Chains, CapacityError> chained = Chains.withCapacity(memory: memory, owners: slots + 1, pool: parameterCapacity / 2, listed: true);
+    Result<Chains, CapacityError> chained = Chains.withCapacity(memory: memory, owners: slots + listenerCapacity, listeners: listenerCapacity,
+                                                                       pool: parameterCapacity / 2, listed: true);
     Chains chains = match (give chained) {
         case Ok(value: c): give c;
         case Err(error: e): { return Result::Err(error: AudioError::OutOfMemory); }
@@ -2501,13 +2517,15 @@ fn Result<Shared<ContextState, AudioMemory>, AudioError> stateFrom(AudioMemory m
 fn Result<Link, AudioError> inPlaceFrom(AudioMemory memory, Ring<Command, AudioMemory> commands,
                                         Ring<Event, AudioMemory> events, isize slots, isize connectionCapacity,
                                         int32 channels, int32 channelCapacity, int64 destination, isize eventCapacity,
-                                        isize bufferCapacity, isize parameterCapacity, isize rows, float32 sampleRate) {
+                                        isize bufferCapacity, isize parameterCapacity, isize listenerCapacity, isize rows,
+                                        float32 sampleRate) {
     // A node carries at most the declared channels, and at least the destination's (decision 38).
     int32 capacity = channelCapacity > channels ? channelCapacity : channels;
     Result<Engine, AudioError> audio = engineFrom(memory: memory, slots: slots, connectionCapacity: connectionCapacity,
                                                   channels: channels, capacity: capacity, destination: destination,
                                                   events: eventCapacity, buffers: bufferCapacity,
-                                                  parameterCapacity: parameterCapacity, sampleRate: sampleRate);
+                                                  parameterCapacity: parameterCapacity, listenerCapacity: listenerCapacity,
+                                                  sampleRate: sampleRate);
     // The engine is bound before the `try new`, never built in its argument list: a box with no room drops what it was
     // given from a local, and leaks a temporary built there (KAMA_GAPS.md KAUD-10).
     Engine engine = match (give audio) {
@@ -2635,10 +2653,10 @@ type resource NodeHold implements Copyable<This>(bare: give) {
         return Result::Ok(value: NodeHold.adopt(state: give state, row: id));
     }
 
-    // The listener's (decision 105): the context's own parameters, which no row of the table holds, so a copy or a drop
+    // Listener `index`'s (decision 105): the context's own parameters, which no row of the table holds, so a copy or a drop
     // counts nothing.
-    public ctor listener(Shared<ContextState, AudioMemory> state) {
-        int64 id = state.listenerId();
+    public ctor listener(Shared<ContextState, AudioMemory> state, int64 index) {
+        int64 id = state.listenerId(index: index);
         this.state = give state;
         this.row = id;
     }
@@ -2674,9 +2692,9 @@ type resource NodeHold implements Copyable<This>(bare: give) {
     public static fn int32 indexOf(ref AudioParam param) { return param.indexFor(key: ContextKey.mint()); }
 
     // The node `id` names in this one's context, counted again (decision 133): none once the program's last handle of
-    // it is gone, whose row may be another's by now. The listener, which no handle counts, is always there.
+    // it is gone, whose row may be another's by now. A listener, which no handle counts, is always there.
     public fn Optional<NodeHold> again(int64 id) {
-        if (id != this.state.listenerId() && !this.state.countUp(id: id)) { return Optional::None; }
+        if (!this.state.isListener(id: id) && !this.state.countUp(id: id)) { return Optional::None; }
         return Optional::Some(value: NodeHold.adopt(state: copy this.state, row: id));
     }
 

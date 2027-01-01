@@ -1,0 +1,332 @@
+// audio::mix, internal: a mixer's listeners as it was last told them, and a voice among them (AUD-30's second part, step 7g;
+// AGENTS.audio.md decision 138).
+//
+// - **`Listeners`** is its context's, at most eight, each a `ListenerPlace`: where it is, which way it faces and holds up, how
+//   fast it goes, how much is heard by it, and the seconds its moves glide over; and when each was last set otherwise, by
+//   which a voice knows to read again what it reads from those that hear it. It is in the mixer's state, where a program's
+//   handles set it (`audio::sound::Listener`).
+// - **A weight is followed as it is heard,** since it may take seconds from one camera to another: what a voice reads, it reads
+//   by each listener's weight where its glide is now, and how loud it counts, by that or what it was set to, whichever is
+//   more, so none goes virtual before the listener it is heard by has gone, nor waits for one that is coming.
+// - **`Whereabouts`** is where a voice is, which way it faces and how fast it goes, in the world or measured from the head,
+//   and which listeners hear it. One played nowhere is on the head, at it, going with it and facing no way.
+// - **What is read from there is by the nearest listener,** as its voice node is as loud as for the nearest
+//   (`audio::graph::sharesOf`): a distance, an angle, a speed or a shift is the nearest's, and where the nearest weighs less
+//   than 1, the next has what it leaves, each by its share; an angle that goes round by the short way from the nearest's. By
+//   one listener alone, or the only one it is heard by, it is that one's own.
+// - **On the head, a voice's own place and velocity are from it,** so its distance, its angles, its speed and its shift are
+//   the same wherever the listener goes; how fast it goes in the world, `SpeedAbsolute`, is the listener's velocity and its
+//   own turned as the head is, and which way the listener faces is the listener's.
+
+import { audio::graph::Vec3, audio::graph::Ear, audio::graph::sharesOf, audio::graph::coneGain, audio::graph::distanceTo, Sense, Vantage };
+
+export { Listeners, ListenerPlace, Whereabouts };
+
+// A listener as last set: its position, forward and up, Web Audio's nine, then its velocity, which moves nothing; how much is
+// heard by it; and the seconds its moves glide over. Then how much is heard by it now, its weight's glide, and the `Listeners`'
+// counts of when it last moved and when its weight did.
+type value ListenerPlace {
+    public InlineArray<float32>#(12) values = [0; (12)];
+    public float32 weight = 0;
+    public float32 glide = 0.01;
+    public float32 heard = 0;
+    public float32 from = 0;      // its weight's glide: from here, to here, from this frame, over this many
+    public float32 to = 0;
+    public int64 began = 0;
+    public int64 over = 0;
+    public int64 movedAt = 0;
+    public int64 weighedAt = 0;
+
+    public ctor make() { }
+}
+
+type value Listeners {
+    InlineArray<ListenerPlace>#(8) all = [ListenerPlace.make(); (8)];
+    int32 held = 0;
+    int64 moves = 0;      // how often one of them was moved, turned, weighed or going another way
+    bool fades = false;   // whether a weight is on its way
+
+    public ctor make() { this.all = [ListenerPlace.make(); (8)]; }
+
+    // One more, as its context has it: its nine and its weight.
+    public fn void add(const ref InlineArray<float32>#(10) from) {
+        ListenerPlace p = ListenerPlace.make();
+        isize i = 0;
+        while (i < 9) {
+            p.values[i] = from[i];
+            i = i + 1;
+        }
+        p.weight = from[9];
+        p.heard = from[9];
+        p.to = from[9];
+        this.all[cast<isize>(this.held)] = p;
+        this.held = this.held + 1;
+    }
+
+    public const fn int32 count() { return this.held; }
+
+    // When what one heard by `mask` reads from them last changed: one of those that hear it moved, turned or going another way,
+    // or a weight of any it names.
+    public const fn int64 moved(int64 mask) {
+        int64 last = 0;
+        int32 i = 0;
+        while (i < this.held) {
+            isize k = cast<isize>(i);
+            if (((mask >> cast<int64>(i)) & 1) == 1) {
+                if (this.all[k].weighedAt > last) { last = this.all[k].weighedAt; }
+                if (this.all[k].movedAt > last && (this.all[k].heard > 0 || this.held == 1)) { last = this.all[k].movedAt; }
+            }
+            i = i + 1;
+        }
+        return last;
+    }
+
+    public const fn const ref ListenerPlace at(int32 index) { return this.all[cast<isize>(index)]; }
+
+    // Listener `index`'s values from `first` on set to `x`, `y` and `z`.
+    public fn void set(int32 index, isize first, float32 x, float32 y, float32 z) {
+        isize i = cast<isize>(index);
+        if (x != this.all[i].values[first] || y != this.all[i].values[first + 1] || z != this.all[i].values[first + 2]) {
+            this.moves = this.moves + 1;
+            this.all[i].movedAt = this.moves;
+        }
+        this.all[i].values[first] = x;
+        this.all[i].values[first + 1] = y;
+        this.all[i].values[first + 2] = z;
+    }
+
+    // Listener `index` set to weigh `weight`: heard so at once where its moves take no time, else as its glide gets there
+    // (`sent`, `reach`).
+    public fn void weigh(int32 index, float32 weight) {
+        isize i = cast<isize>(index);
+        this.all[i].weight = weight;
+        if (this.all[i].glide == 0) { this.hear(index: index, heard: weight); }
+    }
+
+    fn void hear(int32 index, float32 heard) {
+        isize i = cast<isize>(index);
+        if (heard == this.all[i].heard) { return; }
+        this.all[i].heard = heard;
+        this.moves = this.moves + 1;
+        this.all[i].weighedAt = this.moves;
+    }
+
+    // Listener `index`'s weight sent from `frame`, to be reached over `frames`.
+    public fn void sent(int32 index, int64 frame, int64 frames) {
+        isize i = cast<isize>(index);
+        this.all[i].from = this.all[i].heard;
+        this.all[i].to = this.all[i].weight;
+        this.all[i].began = frame;
+        this.all[i].over = frames;
+        this.fades = true;
+    }
+
+    public const fn bool isFading() { return this.fades; }
+
+    // Each weight on its way where it is at `frame`.
+    public fn void reach(int64 frame) {
+        this.fades = false;
+        int32 k = 0;
+        while (k < this.held) {
+            isize i = cast<isize>(k);
+            int64 run = frame - this.all[i].began;
+            float32 heard = this.all[i].to;
+            if (run < this.all[i].over) {
+                float64 part = cast<float64>(run) / cast<float64>(this.all[i].over);
+                heard = cast<float32>(cast<float64>(this.all[i].from) + (cast<float64>(this.all[i].to) - cast<float64>(this.all[i].from)) * part);
+                this.fades = true;
+            }
+            this.hear(index: k, heard: heard);
+            k = k + 1;
+        }
+    }
+
+    public fn void glideOver(int32 index, float32 seconds) { this.all[cast<isize>(index)].glide = seconds; }
+
+    // Whether listener `index` is one of `mask` and anything is heard by it.
+    public const fn bool hears(int64 mask, int32 index) { return ((mask >> cast<int64>(index)) & 1) == 1 && this.all[cast<isize>(index)].heard > 0; }
+
+    // What listener `index` weighs to one heard by `mask`: as it is heard now, or `most`, that or what it was set to,
+    // whichever is more.
+    public const fn float64 weighs(int64 mask, int32 index, bool most) {
+        isize i = cast<isize>(index);
+        if (((mask >> cast<int64>(index)) & 1) == 0) { return 0; }
+        float32 w = most && this.all[i].weight > this.all[i].heard ? this.all[i].weight : this.all[i].heard;
+        return cast<float64>(w);
+    }
+
+    // The listener what one heard by `mask` reads from alone: the only one that hears it; with none, the first `mask` names, or
+    // the first; and -1 with several.
+    public const fn int32 alone(int64 mask) {
+        if (this.held == 1) { return 0; }
+        int32 only = -1;
+        int32 named = -1;
+        int32 i = 0;
+        while (i < this.held) {
+            if (this.hears(mask: mask, index: i)) {
+                if (only >= 0) { return -1; }
+                only = i;
+            }
+            if (named < 0 && ((mask >> cast<int64>(i)) & 1) == 1) { named = i; }
+            i = i + 1;
+        }
+        return only >= 0 ? only : (named >= 0 ? named : 0);
+    }
+}
+
+// Whether `sense` is an angle that goes round, from -180 to 180 degrees.
+fn bool goesRound(Sense sense) {
+    return match (sense) {
+        case None: false;
+        case Distance: false;
+        case Direction: true;
+        case Elevation: false;
+        case Speed: false;
+        case SpeedAbsolute: false;
+        case ConeAngle: false;
+        case Orientation: true;
+        case ListenerOrientation: true;
+    };
+}
+
+// `degrees`, within 360 of it, from -180 to 180.
+fn float64 round(float64 degrees) { return degrees > 180 ? degrees - 360 : (degrees < -180 ? degrees + 360 : degrees); }
+
+fn Vec3 wide(float32 x, float32 y, float32 z) { return Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z)); }
+
+type value Whereabouts {
+    Vec3 at;
+    Vec3 faces;
+    Vec3 goes;
+    bool head = true;      // measured from the listener's head
+    public int64 mask = 255;      // which listeners hear it, a bit each
+
+    // Played nowhere: on the head, at it, going with it, facing no way, heard by every listener.
+    public ctor make() {
+        Vec3 none = Vec3.of(x: 0, y: 0, z: 0);
+        this.at = none;
+        this.faces = none;
+        this.goes = none;
+        this.head = true;
+        this.mask = 255;
+    }
+
+    // At `x`, `y`, `z`, standing still, on the `head` or in the world, heard by the listeners of `mask`.
+    public fn void place(float32 x, float32 y, float32 z, bool head, uint8 mask) {
+        this.at = wide(x: x, y: y, z: z);
+        this.head = head;
+        this.mask = cast<int64>(mask);
+    }
+
+    public fn void face(float32 x, float32 y, float32 z) { this.faces = wide(x: x, y: y, z: z); }
+
+    public fn void go(float32 x, float32 y, float32 z) { this.goes = wide(x: x, y: y, z: z); }
+
+    // It from listener `index`, or, on the head, from the head.
+    const fn Vantage from(const ref Listeners by, int32 index) {
+        Vantage v = this.head ? Vantage.ofHead() : Vantage.of(listener: by.at(index: index).values);
+        v.place(at: this.at, faces: this.faces, goes: this.goes);
+        return v;
+    }
+
+    // How far it is from listener `index`, or from the head.
+    public const fn float64 farFrom(const ref Listeners by, int32 index) {
+        if (this.head) { return distanceTo(source: this.at, listener: Vec3.of(x: 0, y: 0, z: 0)); }
+        float32 x = by.at(index: index).values[0];
+        float32 y = by.at(index: index).values[1];
+        float32 z = by.at(index: index).values[2];
+        return distanceTo(source: this.at, listener: wide(x: x, y: y, z: z));
+    }
+
+    // The share each of `by` has of how it is heard, and how far it is from each (`sharesOf`): none of one that does not hear
+    // it. By their weights now, or the `most` of each (`Listeners.weighs`). The nearest that has any, or -1.
+    public const fn int32 heardBy(const ref Listeners by, bool most, ref InlineArray<float64>#(8) shares, ref InlineArray<float64>#(8) far) {
+        InlineArray<float64>#(8) weights = [0.0; (8)];
+        int32 i = 0;
+        while (i < by.count()) {
+            isize k = cast<isize>(i);
+            weights[k] = by.weighs(mask: this.mask, index: i, most: most);
+            far[k] = this.farFrom(by: by, index: i);
+            i = i + 1;
+        }
+        sharesOf(far: far, weights: weights, into: shares);
+        int32 nearest = -1;
+        i = 0;
+        while (i < by.count()) {
+            isize k = cast<isize>(i);
+            if (shares[k] > 0 && (nearest < 0 || far[k] < far[cast<isize>(nearest)])) { nearest = i; }
+            i = i + 1;
+        }
+        return nearest;
+    }
+
+    // What its sound's cone leaves of its level to listener `index`, its three `inner`, `outer` and `outerGain` (decision 135).
+    public const fn float64 conedTo(const ref Listeners by, int32 index, float64 inner, float64 outer, float64 outerGain) {
+        Vec3 ear = Vec3.of(x: 0, y: 0, z: 0);
+        if (!this.head) {
+            float32 x = by.at(index: index).values[0];
+            float32 y = by.at(index: index).values[1];
+            float32 z = by.at(index: index).values[2];
+            ear = wide(x: x, y: y, z: z);
+        }
+        return coneGain(source: this.at, faces: this.faces, listener: ear, inner: inner, outer: outer, outerGain: outerGain);
+    }
+
+    // What `sense` reads from listener `index`.
+    const fn float64 readFrom(const ref Listeners by, int32 index, Sense sense) {
+        if (this.head && (sense == Sense::SpeedAbsolute || sense == Sense::ListenerOrientation)) {
+            Vantage v = Vantage.of(listener: by.at(index: index).values);
+            v.ride(goes: this.goes);
+            return v.read(sense: sense);
+        }
+        return this.from(by: by, index: index).read(sense: sense);
+    }
+
+    // What `sense` reads from here, among `by`.
+    public const fn float64 read(const ref Listeners by, Sense sense) {
+        int32 one = by.alone(mask: this.mask);
+        if (one >= 0) { return this.readFrom(by: by, index: one, sense: sense); }
+        InlineArray<float64>#(8) shares = [0.0; (8)];
+        InlineArray<float64>#(8) far = [0.0; (8)];
+        int32 nearest = this.heardBy(by: by, most: false, shares: shares, far: far);
+        float64 first = this.readFrom(by: by, index: nearest, sense: sense);
+        bool round360 = goesRound(sense: sense);
+        float64 total = 0;
+        float64 off = 0;
+        int32 i = 0;
+        while (i < by.count()) {
+            float64 share = shares[cast<isize>(i)];
+            if (share > 0) {
+                total = total + share;
+                if (i != nearest) {
+                    float64 d = this.readFrom(by: by, index: i, sense: sense) - first;
+                    off = off + share * (round360 ? round(degrees: d) : d);
+                }
+            }
+            i = i + 1;
+        }
+        float64 value = first + off / total;
+        return round360 ? round(degrees: value) : value;
+    }
+
+    // How many cents its pitch is shifted as it is heard among `by`, `ahead` seconds on (`Vantage.shift`).
+    public const fn float64 shift(const ref Listeners by, float64 factor, float64 ahead) {
+        int32 one = by.alone(mask: this.mask);
+        if (one >= 0) { return this.from(by: by, index: one).shift(by: factor, ahead: ahead); }
+        InlineArray<float64>#(8) shares = [0.0; (8)];
+        InlineArray<float64>#(8) far = [0.0; (8)];
+        int32 nearest = this.heardBy(by: by, most: false, shares: shares, far: far);
+        float64 total = 0;
+        float64 sum = 0;
+        int32 i = 0;
+        while (i < by.count()) {
+            float64 share = shares[cast<isize>(i)];
+            if (share > 0) {
+                total = total + share;
+                sum = sum + share * this.from(by: by, index: i).shift(by: factor, ahead: ahead);
+            }
+            i = i + 1;
+        }
+        return sum / total;
+    }
+}

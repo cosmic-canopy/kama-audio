@@ -10,7 +10,7 @@
 import { core::println, Tally, ringTests, backlogTests, slotsTests, slotArrayTests, nodesTests, commandsTests,
          audioSideTests, connectTests, disconnectTests, renderTests, suspendTests, holdTests, destinationTests, orderTests, constantTests, stopTests,
          paramTests, automationTests, bufferTests, bufferSourceTests, decodeTests, mixTests, goldenTests, loopTests, curveTests,
-         rateTests, pannerTests, spatialTests, stereoPannerTests, biquadTests, compressorTests, keyTests, meterTests, voiceNodeTests, nearTests, heldTests, coneTests, facingTests, mufflingTests, occlusionTests, mixerTests, soundTests, voiceTests, soundLoopTests, virtualTests, cooldownTests, soundDataTests, variationTests, stealTests, voicePauseTests, busTests, busEffectsTests, busMeterTests, sendsTests, busKeysTests, snapshotsTests, gameParamsTests, voiceParamsTests, builtinParamsTests, speedParamsTests, dopplerTests, burstsTests, bentCurvesTests, paramCurvesTests, parameterDataTests, mixerDropTests, emitterTests, retunedTests, poolTests, startedTests, playheadTests, pauseTests, restartTests, landingTests, restTests, walkTests, lookupTests, mixerRestTests, engineStatsTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
+         rateTests, pannerTests, spatialTests, stereoPannerTests, biquadTests, compressorTests, keyTests, meterTests, voiceNodeTests, nearTests, heldTests, coneTests, listenersTests, facingTests, mufflingTests, occlusionTests, mixerTests, soundTests, voiceTests, soundLoopTests, virtualTests, cooldownTests, soundDataTests, variationTests, stealTests, voicePauseTests, busTests, busEffectsTests, busMeterTests, sendsTests, busKeysTests, snapshotsTests, gameParamsTests, voiceParamsTests, builtinParamsTests, speedParamsTests, dopplerTests, splitTests, burstsTests, bentCurvesTests, paramCurvesTests, parameterDataTests, mixerDropTests, emitterTests, retunedTests, poolTests, startedTests, playheadTests, pauseTests, restartTests, landingTests, restTests, walkTests, lookupTests, mixerRestTests, engineStatsTests, deviceTests, tripleTests, realtimeTests, byMessageTests, clockTests, miniaudioTests, realOutputTests, webDeviceRun,
          webGestureRun, webPageRun, core::env::envOr, core::env::args, core::env::Args };
 
 // The browser's kind after `which` (`web-device` or `web-gesture`) among the program's arguments, or none when it was
@@ -148,6 +148,7 @@ fn uint8 main() {
     nearTests(t: t);
     heldTests(t: t);
     coneTests(t: t);
+    listenersTests(t: t);
     mixerTests(t: t);
     soundTests(t: t);
     voiceTests(t: t);
@@ -170,6 +171,7 @@ fn uint8 main() {
     speedParamsTests(t: t);
     burstsTests(t: t);
     dopplerTests(t: t);
+    splitTests(t: t);
     facingTests(t: t);
     mufflingTests(t: t);
     occlusionTests(t: t);

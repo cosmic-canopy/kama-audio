@@ -38,7 +38,8 @@
 // - **Its `update()` moves what moved, first** (decisions 10 and 110): the context's listener, to where
 //   `setListenerPosition` and `setListenerOrientation` last set it, and each voice at an emitter to where the emitter
 //   was last set, each coordinate that moved gliding over its smoothing time, the listener's 10 ms by default and an
-//   emitter's its own, so they land in one flush. A move the graph refuses, with the backlog full, is tried again at
+//   emitter's its own, so they land in one flush. Each other listener of the context's is moved the same way, by its own
+//   handle (`listenerAt(index:)`, decision 138), and each one's weight. A move the graph refuses, with the backlog full, is tried again at
 //   the next update. Its record of the listener starts where the context's listener is at its make.
 // - **It keeps more voices than it plays** (decisions 116 and 126): `virtualCapacity`, of which at most `voiceCapacity`
 //   are real, rendered on a voice node, and the rest virtual, a row and a clock alone, costing no render. Each update
@@ -88,15 +89,15 @@
 import { audio::BaseAudioContext, audio::Landing, audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam,
          audio::AudioBuffer, audio::VoiceNode, audio::VoiceOptions, audio::DistanceModelType, audio::MeterNode,
          audio::MeterOptions,
-         audio::AudioListener, audio::heldDistanceGain, audio::graph::Vec3, audio::graph::coneGain, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Occlusion, audio::mix::Vantage, audio::mix::SPEED_OF_SOUND,
+         audio::AudioListener, audio::heldDistanceGain, audio::graph::MOST_LISTENERS, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::EmitterPlace, audio::mix::Occlusion, audio::mix::Listeners, audio::mix::Whereabouts, audio::mix::Sense, audio::mix::SPEED_OF_SOUND,
          audio::mix::UNWIRED, audio::mix::GONE, audio::mix::MOST_FLOAT, audio::mix::gainIn, audio::mix::roomForOne, audio::mix::GLIDE, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Curve, audio::mix::ParameterState, audio::mix::SnapshotState, audio::mix::Snapshots,
          audio::mix::DrivenParams,
          audio::mix::finite, audio::mix::countable, audio::mix::inRange, audio::rt::SlotTable, audio::rt::CapacityError,
          audio::rt::slotOf, audio::graph::NodeHold, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
-         Bus, BusOptions, Emitter, GameParameter, CurvePoint, std::collections::View,
+         Bus, BusOptions, Emitter, Listener, GameParameter, CurvePoint, std::collections::View,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::collections::DynamicArray, std::memory::replace, std::math::pow, std::math::log10,
-         std::math::sqrt, std::math::floor, std::math::fmod, std::random::Rng };
+         std::math::floor, std::math::fmod, std::random::Rng };
 
 export { Mixer, MixerOptions, Refusal, Voice, gainOf, decibelsOf };
 
@@ -279,6 +280,8 @@ type value Setting {
     public float32 facesX = 0;     // which way it faces: 0, 0, 0, no way, at no emitter
     public float32 facesY = 0;
     public float32 facesZ = 0;
+    public bool head = false;      // whether where it is is from the listener's head, and which listeners hear it
+    public uint8 mask = 255;
     public DistanceModelType model = DistanceModelType::Inverse;
     public float64 refDistance = 1;
     public float64 maxDistance = 10000;
@@ -413,7 +416,7 @@ type resource Seat {
     // Sets it to a play (decisions 118, 119 and 126): `buffer`, and of `ask` its level, its pitch, its loop and its
     // 2D-to-3D level, 1 placed and 0 not, each set where it differs from what the node was last set to, a loop kept on
     // the program's side until the start sends it; and placed, its distance
-    // settings and its spreads where they differ, and its place, each coordinate a change from now with no glide (decision 108), which
+    // settings, its spreads and who hears it where they differ, and its place, each coordinate a change from now with no glide (decision 108), which
     // cuts whatever its last voice's emitter left it doing, so the voice is heard there from its first frame. With a
     // `fadeIn` above 0, a voice coming back (decision 126), its level is set to 0 and ramped from now to its own over
     // `fadeIn` seconds, landing with its start. The graph's refusal, with no room for a command or an event: what was
@@ -458,6 +461,8 @@ type resource Seat {
         }
         if (!ask.placed) { return answered(why: why); }
         if (why.isNone()) { why = failed(r: this.placeBy(ask: ask)); }
+        if (why.isNone() && ask.head != this.node.headRelative()) { why = failed(r: this.node.setHeadRelative(headRelative: ask.head)); }
+        if (why.isNone() && ask.mask != this.node.listenerMask()) { why = failed(r: this.node.setListenerMask(listenerMask: ask.mask)); }
         if (why.isNone()) {
             AudioParam px = this.node.positionX();
             why = failed(r: px.linearRampToValue(value: ask.x, duration: 0));
@@ -672,6 +677,7 @@ type resource VoiceRow {
         set.x = spot.x;
         set.y = spot.y;
         set.z = spot.z;
+        match (at) { case Some(value: p): { set.head = p.headRelative(); set.mask = p.listenerMask(); } case None: {} };
         set.placeBy(sound: sound);
         set.bus = bus.serialFor(key: MixerKey.mint());
         this.ask = set;
@@ -737,13 +743,15 @@ type resource VoiceRow {
     // An update, or its play, at `frame` of a context of `rate` Hz reads its sound's curves (decision 133), where one
     // was set or a value one of them reads moved, its own, its emitter's or the mixer's, or where it is, which one the
     // mixer works out reads: the level and the pitch its node is set to are its own with what they come to, and its
-    // clock moves on from there at that pitch. `own` is its own values, or none, and `ear` the listener as last set. Then
+    // clock moves on from there at that pitch. `own` is its own values, or none, and `by` the listeners as last set. Then
     // it is shifted by how the two go (decision 137, `bend`). Whether it was worked again.
-    public fn bool drive(const ref OwnValues own, const ref Vantage ear, int64 frame, float64 rate, Pace pace) {
-        bool read = this.readCurves(own: own, ear: ear, frame: frame, rate: rate);
-        bool bent = this.bend(ear: ear, frame: frame, rate: rate, pace: pace);
+    public fn bool drive(const ref OwnValues own, const ref Listeners by, int64 frame, float64 rate, Pace pace) {
+        float32 was = this.curved;
+        bool read = this.readCurves(own: own, by: by, frame: frame, rate: rate);
+        bool bent = this.bend(by: by, frame: frame, rate: rate, pace: pace);
         if (!read && !bent) { return false; }
-        this.aims = this.bends;
+        // Curves read again that leave its pitch where it was leave its aim on its way.
+        if (bent || this.curved != was) { this.aims = this.bends; }
         float32 cents = detuneAt(drawn: this.curved, cents: cast<float64>(this.shiftNow));
         if (cents == this.ask.detune) { return true; }
         this.ask.detune = cents;
@@ -757,7 +765,7 @@ type resource VoiceRow {
     // listener are and how they go, and by where both will be at the next update and at the one after, each going on as it
     // goes, which its node's pitch is aimed at. Worked again where either was set otherwise; and once more where neither was
     // and its aim is spent, by where the two are, so one that stops being moved comes to rest there. Whether it was.
-    fn bool bend(const ref Vantage ear, int64 frame, float64 rate, Pace pace) {
+    fn bool bend(const ref Listeners by, int64 frame, float64 rate, Pace pace) {
         if (!this.ask.placed || this.ask.dopplerFactor == 0) {
             if (this.shiftNow == 0 && this.shiftNext == 0 && this.shiftAfter == 0) { return false; }
             this.shiftNow = 0;
@@ -766,14 +774,15 @@ type resource VoiceRow {
             this.bentAt = -1;
             return true;
         }
-        int64 sets = ear.moves + this.sound.placingsSet(key: MixerKey.mint()) + match (this.at) { case Some(value: p): p.moved(); case None: 0; };
+        // On the head, a listener's moves shift it by nothing.
+        int64 sets = (this.ask.head ? 0 : by.moved(mask: cast<int64>(this.ask.mask))) + this.sound.placingsSet(key: MixerKey.mint()) + match (this.at) { case Some(value: p): p.moved(); case None: 0; };
         bool same = sets == this.bentAt;
         if (same && frame < this.aimedTo) { return false; }
-        Vantage here = this.from(ear: ear);
-        float64 by = this.ask.dopplerFactor * pace.by;
-        this.shiftNow = cast<float32>(here.shift(by: by, ahead: same ? 0 : pace.lead));
-        this.shiftNext = same ? this.shiftNow : cast<float32>(here.shift(by: by, ahead: pace.lead + pace.over));
-        this.shiftAfter = same ? this.shiftNow : cast<float32>(here.shift(by: by, ahead: pace.lead + pace.over * 2));
+        Whereabouts here = this.where();
+        float64 factor = this.ask.dopplerFactor * pace.by;
+        this.shiftNow = cast<float32>(here.shift(by: by, factor: factor, ahead: same ? 0 : pace.lead));
+        this.shiftNext = same ? this.shiftNow : cast<float32>(here.shift(by: by, factor: factor, ahead: pace.lead + pace.over));
+        this.shiftAfter = same ? this.shiftNow : cast<float32>(here.shift(by: by, factor: factor, ahead: pace.lead + pace.over * 2));
         this.aimedTo = same ? 9223372036854775807 : frame + cast<int64>(pace.over * 2 * rate);
         this.bentAt = sets;
         this.bends = true;
@@ -781,10 +790,10 @@ type resource VoiceRow {
     }
 
     // Its shift worked afresh, for the voice node it was just started on: whether it is one its node's pitch is aimed by.
-    public fn bool aimAfresh(const ref Vantage ear, int64 frame, float64 rate, Pace pace) {
+    public fn bool aimAfresh(const ref Listeners by, int64 frame, float64 rate, Pace pace) {
         if (!this.bends) { return false; }
         this.bentAt = -1;
-        bool bent = this.bend(ear: ear, frame: frame, rate: rate, pace: pace);
+        bool bent = this.bend(by: by, frame: frame, rate: rate, pace: pace);
         this.aims = true;
         return true;
     }
@@ -806,26 +815,26 @@ type resource VoiceRow {
     }
 
     // Its level and its pitch as its sound's curves have them, read as `drive` says: whether they were.
-    fn bool readCurves(const ref OwnValues own, const ref Vantage ear, int64 frame, float64 rate) {
+    fn bool readCurves(const ref OwnValues own, const ref Listeners by, int64 frame, float64 rate) {
         int64 sets = this.sound.curvesSet(key: MixerKey.mint());
         if (sets == 0) { return false; }
         int64 moves = this.sound.curvesMoved(key: MixerKey.mint()) + own.changed()
             + match (this.at) { case Some(value: p): p.values().changed(); case None: 0; };
         if (this.sound.curvesSense(key: MixerKey.mint())) {
             int64 went = match (this.at) { case Some(value: p): p.moved(); case None: 0; };
-            moves = moves + ear.moves + went;
+            moves = moves + by.moved(mask: cast<int64>(this.ask.mask)) + went;
         }
         if (sets == this.curvesAt && moves == this.movesAt && !this.moving) { return false; }
-        Vantage here = this.from(ear: ear);
+        Whereabouts here = this.where();
         this.curvesAt = sets;
         this.movesAt = moves;
         Sum level = match (this.at) {
-            case Some(value: p): this.sound.levelFor(key: MixerKey.mint(), own: own, there: p.values(), vantage: here, frame: frame, rate: rate);
-            case None: this.sound.levelFor(key: MixerKey.mint(), own: own, there: own, vantage: here, frame: frame, rate: rate);
+            case Some(value: p): this.sound.levelFor(key: MixerKey.mint(), own: own, there: p.values(), here: here, by: by, frame: frame, rate: rate);
+            case None: this.sound.levelFor(key: MixerKey.mint(), own: own, there: own, here: here, by: by, frame: frame, rate: rate);
         };
         Sum pitch = match (this.at) {
-            case Some(value: p): this.sound.pitchFor(key: MixerKey.mint(), own: own, there: p.values(), vantage: here, frame: frame, rate: rate);
-            case None: this.sound.pitchFor(key: MixerKey.mint(), own: own, there: own, vantage: here, frame: frame, rate: rate);
+            case Some(value: p): this.sound.pitchFor(key: MixerKey.mint(), own: own, there: p.values(), here: here, by: by, frame: frame, rate: rate);
+            case None: this.sound.pitchFor(key: MixerKey.mint(), own: own, there: own, here: here, by: by, frame: frame, rate: rate);
         };
         this.moving = level.moves || pitch.moves;
         this.ask.level = levelAt(own: this.heard, decibels: level.value);
@@ -833,13 +842,17 @@ type resource VoiceRow {
         return true;
     }
 
-    // Where it is from the listener of `ear`, which way it faces and how fast it goes: its emitter's as last set, else
-    // still at the position it was played at, else the listener's.
-    public const fn Vantage from(const ref Vantage ear) {
-        Vantage here = ear;
+    // Where it is, which way it faces and how fast it goes, on the head or in the world, and who hears it: its emitter's as
+    // last set, else still at the position it was played at, else nowhere, at the listener.
+    public const fn Whereabouts where() {
+        Whereabouts here = Whereabouts.make();
         match (this.at) {
-            case Some(value: p): { here.place(x: p.x(), y: p.y(), z: p.z()); here.face(x: p.facesX(), y: p.facesY(), z: p.facesZ()); here.go(x: p.goesX(), y: p.goesY(), z: p.goesZ()); }
-            case None: { if (this.somewhere) { here.place(x: this.ask.x, y: this.ask.y, z: this.ask.z); } }
+            case Some(value: p): {
+                here.place(x: p.x(), y: p.y(), z: p.z(), head: p.headRelative(), mask: p.listenerMask());
+                here.face(x: p.facesX(), y: p.facesY(), z: p.facesZ());
+                here.go(x: p.goesX(), y: p.goesY(), z: p.goesZ());
+            }
+            case None: { if (this.somewhere) { here.place(x: this.ask.x, y: this.ask.y, z: this.ask.z, head: false, mask: 255); } }
         };
         return here;
     }
@@ -1155,41 +1168,49 @@ type resource VoiceRow {
 
     public const fn int64 played() { return this.order; }
 
-    // How far it is from the listener at `lx`, `ly`, `lz` (decision 110): from where its emitter was last set, or from
-    // its fixed place; 0 unplaced, heard at the listener.
-    public const fn float64 distanceFrom(float32 lx, float32 ly, float32 lz) {
+    // How far it is from the nearest of `by` that hears it (decisions 110 and 138), by where its emitter was last set or its
+    // fixed place; 0 unplaced, heard at the listener.
+    public const fn float64 distanceFrom(const ref Listeners by) {
         if (!this.ask.placed) { return 0; }
-        return match (this.at) {
-            case Some(value: p): distanceOf(x: p.x(), y: p.y(), z: p.z(), lx: lx, ly: ly, lz: lz);
-            case None: distanceOf(x: this.atX, y: this.atY, z: this.atZ, lx: lx, ly: ly, lz: lz);
-        };
+        Whereabouts here = this.where();
+        int32 one = by.alone(mask: here.mask);
+        return one >= 0 ? here.farFrom(by: by, index: one) : here.read(by: by, sense: Sense::Distance);
     }
 
-    // How loud it is heard with the listener at `lx`, `ly`, `lz` (decision 103): its level times its bus's weight,
+    // How loud it is heard by `by` (decision 103): its level times its bus's weight,
     // the sum of every path from it to the destination, its parents' and its sends' (as amended on 2026-12-26), as last
-    // set, and placed, times the gain its sound's distance settings give at its distance (decision 110), its cone's
-    // by where it faces and the level through what stands between (decision 135), read at each
-    // call so a change since its play counts; paused, 0 (decision 113).
-    public fn float32 loudness(float32 lx, float32 ly, float32 lz) {
+    // set, and placed, times the level through what stands between (decision 135), then for each listener, by its share
+    // (`Whereabouts.heardBy`), the gain its sound's distance settings give at its distance (decision 110) and its cone's by
+    // where it faces, read at each call so a change since its play counts; paused, 0 (decision 113).
+    public fn float32 loudness(const ref Listeners by) {
         if (this.paused) { return 0; }
         float32 own = this.ask.level * this.out.heard(key: MixerKey.mint());
         if (!this.ask.placed) { return own; }
-        Occlusion by = this.between();
-        float32 left = this.facing(lx: lx, ly: ly, lz: lz) * cast<float32>(by.gain);
-        return heardAtDistance(sound: this.sound, heard: own * left, distance: this.distanceFrom(lx: lx, ly: ly, lz: lz));
+        Occlusion between = this.between();
+        Whereabouts here = this.where();
+        if (by.count() == 1) {
+            float64 weight = by.weighs(mask: here.mask, index: 0, most: true);
+            return cast<float32>(weight * this.heardTo(here: here, by: by, index: 0, heard: own, through: between.gain, distance: here.farFrom(by: by, index: 0)));
+        }
+        InlineArray<float64>#(8) shares = [0.0; (8)];
+        InlineArray<float64>#(8) far = [0.0; (8)];
+        int32 first = here.heardBy(by: by, most: true, shares: shares, far: far);
+        float64 sum = 0;
+        int32 i = 0;
+        while (i < by.count()) {
+            float64 share = shares[cast<isize>(i)];
+            if (share > 0) { sum = sum + share * this.heardTo(here: here, by: by, index: i, heard: own, through: between.gain, distance: far[cast<isize>(i)]); }
+            i = i + 1;
+        }
+        return cast<float32>(sum);
     }
 
-    // What its sound's cone leaves of its level to the listener at `lx`, `ly`, `lz` (decision 135): 1 with none, or at
-    // no emitter, facing no way.
-    const fn float32 facing(float32 lx, float32 ly, float32 lz) {
+    // How loud listener `index` of `by` hears it, `distance` from it: `heard`, `through` what stands between.
+    const fn float64 heardTo(const ref Whereabouts here, const ref Listeners by, int32 index, float32 heard, float64 through, float64 distance) {
         float64 inner = this.sound.coneInnerAngle();
-        if (inner == 360) { return 1; }
-        return match (this.at) {
-            case Some(value: p): cast<float32>(coneGain(source: vecOf(x: p.x(), y: p.y(), z: p.z()), faces: vecOf(x: p.facesX(), y: p.facesY(), z: p.facesZ()),
-                                                        listener: vecOf(x: lx, y: ly, z: lz), inner: inner, outer: this.sound.coneOuterAngle(),
-                                                        outerGain: this.sound.coneOuterGain()));
-            case None: 1;
-        };
+        float32 coned = inner == 360 ? 1 : cast<float32>(here.conedTo(by: by, index: index, inner: inner, outer: this.sound.coneOuterAngle(),
+                                                                      outerGain: this.sound.coneOuterGain()));
+        return cast<float64>(heardAtDistance(sound: this.sound, heard: heard * (coned * cast<float32>(through)), distance: distance));
     }
 
     public const fn int32 priority() { return this.sound.priority(); }
@@ -1266,16 +1287,6 @@ type resource VoiceRow {
         this.heldFrame = frame;
         return held;
     }
-}
-
-fn Vec3 vecOf(float32 x, float32 y, float32 z) { return Vec3.of(x: cast<float64>(x), y: cast<float64>(y), z: cast<float64>(z)); }
-
-// The distance from `x`, `y`, `z` to the listener at `lx`, `ly`, `lz`, worked in float64.
-fn float64 distanceOf(float32 x, float32 y, float32 z, float32 lx, float32 ly, float32 lz) {
-    float64 dx = cast<float64>(x) - cast<float64>(lx);
-    float64 dy = cast<float64>(y) - cast<float64>(ly);
-    float64 dz = cast<float64>(z) - cast<float64>(lz);
-    return sqrt(x: dx * dx + dy * dy + dz * dz);
 }
 
 // A level `heard` placed `distance` from the listener, as `sound`'s voice is heard there: times the gain its distance
@@ -1439,14 +1450,10 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     OwnValues noValues;
     Snapshots snapshots;                               // its snapshots, each until dropped and faded out (decision 133)
     DrivenParams driven;                               // the nodes' parameters its game parameters' curves set (decision 133)
-    InlineArray<float32>#(12) heardFrom = [0; (12)];   // the listener as last set: position, forward and up (decision 110),
-                                                       // and its velocity, which moves nothing (decision 133)
-    int64 heardMoves = 0;                              // how often it was set elsewhere, turned or going another way
     Pace pace = Pace.make();                           // how far ahead its voices' pitches are aimed (decision 137), and by what
     float64 pacedAt = -1;                              // when its last update came, in seconds on the context's clock had it
                                                        // run evenly, -1 before its first
-    InlineArray<float32>#(9) sentTo = [0; (9)];        // the listener as last moved
-    float32 listenerGlide = 0.01;                      // the seconds a move of the listener glides over
+    InlineArray<float32>#(80) sentTo = [0; (80)];      // the listeners as last moved, the nine and the weight of each in turn
     int64 workedCount = 0;                             // the voices, freed rows, voice nodes, game parameters, the levels they
                                                        // drive and the curves read there that the last update visited,
                                                        // and its working of the mix, if it did (AUD-53)
@@ -1572,42 +1579,59 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         this.noValues = OwnValues.make(memory: options.memory);
         this.snapshots = Snapshots.make(memory: options.memory);
         this.driven = DrivenParams.make(memory: options.memory);
-        // Its record of the listener starts where the context's is.
-        isize i = 0;
-        while (i < 9) {
-            AudioParam p = this.listenerParam(index: i);
-            float32 v = p.value();
-            this.heardFrom[i] = v;
-            this.sentTo[i] = v;
-            i = i + 1;
+        // Its record of each listener starts where the context's is.
+        int32 which = 0;
+        while (which < cast<int32>(MOST_LISTENERS)) {
+            Optional<AudioListener> got = this.held.listenerAt(index: which);
+            match (give got) {
+                case Some(value: l): {
+                    InlineArray<float32>#(10) from = [0; (10)];
+                    isize i = 0;
+                    while (i < 10) {
+                        AudioParam p = listenerParam(l: l, index: i);
+                        from[i] = p.value();
+                        this.sentTo[cast<isize>(which) * 10 + i] = from[i];
+                        i = i + 1;
+                    }
+                    this.sounds.listenersMut().add(from: from);
+                }
+                case None: {}
+            };
+            which = which + 1;
         }
     }
 
-    // The listener's parameter at `index` of its nine: its position, forward and up, each x, y and z.
-    private fn AudioParam listenerParam(isize index) {
-        AudioListener l = this.held.listener();
-        if (index == 0) { return l.positionX(); }
-        if (index == 1) { return l.positionY(); }
-        if (index == 2) { return l.positionZ(); }
-        if (index == 3) { return l.forwardX(); }
-        if (index == 4) { return l.forwardY(); }
-        if (index == 5) { return l.forwardZ(); }
-        if (index == 6) { return l.upX(); }
-        if (index == 7) { return l.upY(); }
-        return l.upZ();
-    }
-
-    // The listener moved to where it was last set (decision 110), each value that moved gliding over its smoothing time;
-    // one the graph refuses is tried again at the next update.
-    private fn void moveListener() {
-        isize i = 0;
-        while (i < 9) {
-            if (this.heardFrom[i] != this.sentTo[i]) {
-                float32 to = this.heardFrom[i];
-                if (moved(param: this.listenerParam(index: i), to: to, glide: this.listenerGlide)) { this.sentTo[i] = to; }
+    // Each listener moved to where it was last set (decision 110), each value that moved, its weight among them (decision
+    // 138), gliding over its smoothing time; one the graph refuses is tried again at the next update.
+    private fn void moveListeners() {
+        int32 k = 0;
+        while (k < this.sounds.listeners().count()) {
+            isize i = 0;
+            while (i < 10) {
+                float32 to = i < 9 ? this.sounds.listeners().at(index: k).values[i] : this.sounds.listeners().at(index: k).weight;
+                if (to != this.sentTo[cast<isize>(k) * 10 + i]) { this.moveListener(listener: k, index: i, to: to); }
+                i = i + 1;
             }
-            i = i + 1;
+            k = k + 1;
         }
+        if (this.sounds.listeners().isFading()) { this.sounds.listenersMut().reach(frame: this.frameNow()); }
+    }
+
+    private fn void moveListener(int32 listener, isize index, float32 to) {
+        Optional<AudioListener> got = this.held.listenerAt(index: listener);
+        float32 glide = this.sounds.listeners().at(index: listener).glide;
+        match (give got) {
+            case Some(value: l): {
+                if (moved(param: listenerParam(l: l, index: index), to: to, glide: glide)) {
+                    this.sentTo[cast<isize>(listener) * 10 + index] = to;
+                    if (index == 9) {
+                        float64 frames = cast<float64>(glide) * cast<float64>(this.held.sampleRate());
+                        this.sounds.listenersMut().sent(index: listener, frame: this.frameNow(), frames: cast<int64>(floor(x: frames + 0.5)));
+                    }
+                }
+            }
+            case None: {}
+        };
     }
 
     // Each voice at an emitter moved to where the emitter was last set; each heard at a place given its sound's placing settings
@@ -1660,7 +1684,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     public fn void update() {
         this.workedCount = 0;
         this.keepPace();
-        this.moveListener();
+        this.moveListeners();
         this.followEmitters();
         this.driveLevels();
         this.rank();
@@ -1747,17 +1771,6 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         if (louder) { this.sounds.mixChanged(); }
     }
 
-    // The listener as last set, as a voice's place is read from it (decision 133).
-    private const fn Vantage ear() { return Vantage.of(listener: this.heardFrom, moves: this.heardMoves); }
-
-    // The listener's values from `first` on set to `x`, `y` and `z`, a move where one differs.
-    private fn void hear(isize first, float32 x, float32 y, float32 z) {
-        if (x != this.heardFrom[first] || y != this.heardFrom[first + 1] || z != this.heardFrom[first + 2]) { this.heardMoves = this.heardMoves + 1; }
-        this.heardFrom[first] = x;
-        this.heardFrom[first + 1] = y;
-        this.heardFrom[first + 2] = z;
-    }
-
     // The context's frame, as its last update read it: its `currentTime` in frames.
     private const fn int64 frameNow() {
         float64 t = this.held.currentTime();
@@ -1774,11 +1787,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // next update.
     private fn void rank() {
         int64 now = this.frameNow();
-        float32 lx = this.heardFrom[0];
-        float32 ly = this.heardFrom[1];
-        float32 lz = this.heardFrom[2];
         float64 rate = cast<float64>(this.held.sampleRate());
-        Vantage ear = this.ear();
         this.rankCount = 0;
         this.waitCount = 0;
         isize kept = 0;
@@ -1791,10 +1800,10 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
             match (this.voices[slot]) {
                 case Some(value: v): {
                     isize at = v.valuesPlace();
-                    read = at < 0 ? v.drive(own: this.noValues, ear: ear, frame: now, rate: rate, pace: this.pace)
-                                  : v.drive(own: this.ownValues[at].values(), ear: ear, frame: now, rate: rate, pace: this.pace);
+                    read = at < 0 ? v.drive(own: this.noValues, by: this.sounds.listeners(), frame: now, rate: rate, pace: this.pace)
+                                  : v.drive(own: this.ownValues[at].values(), by: this.sounds.listeners(), frame: now, rate: rate, pace: this.pace);
                     bool real = v.real();
-                    float32 h = v.loudness(lx: lx, ly: ly, lz: lz);
+                    float32 h = v.loudness(by: this.sounds.listeners());
                     float32 figure = real ? h * REAL_MARGIN : h;
                     v.weigh(figure: figure);
                     if (v.isPaused()) {
@@ -2222,9 +2231,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                     };
                     this.busy.join(item: seat);
                     // Started at the pitch it is shifted to where it is, it goes on from there as it and the listener go.
-                    Vantage ear = this.ear();
                     float64 rate = cast<float64>(this.held.sampleRate());
-                    bool bent = match (this.voices[slot]) { case Some(value: v): v.aimAfresh(ear: ear, frame: now, rate: rate, pace: this.pace); case None: false; };
+                    bool bent = match (this.voices[slot]) { case Some(value: v): v.aimAfresh(by: this.sounds.listeners(), frame: now, rate: rate, pace: this.pace); case None: false; };
                     if (bent) { this.aimSeat(slot: slot); }
                 }
             }
@@ -2269,9 +2277,6 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         isize limit = sound.voiceLimit();
         bool full = this.slots.length() >= this.slots.capacity();
         if (limit == 0 && !full) { return 0; }
-        float32 lx = this.heardFrom[0];
-        float32 ly = this.heardFrom[1];
-        float32 lz = this.heardFrom[2];
         isize own = 0;
         int64 least = 0;
         int32 lp = 0;
@@ -2290,7 +2295,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         while (i < this.live.count()) {
             match (this.voices[this.live.at(index: i)]) {
                 case Some(value: v): {
-                    float32 vh = v.loudness(lx: lx, ly: ly, lz: lz);
+                    float32 vh = v.loudness(by: this.sounds.listeners());
                     if (least == 0 || lessImportant(priority: v.priority(), heard: vh, order: v.played(),
                                                     otherPriority: lp, otherHeard: lh, otherOrder: lo)) {
                         least = v.id();
@@ -2311,7 +2316,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
                             ownOldest = v.id();
                             firstOrder = v.played();
                         }
-                        float64 vd = v.distanceFrom(lx: lx, ly: ly, lz: lz);
+                        float64 vd = v.distanceFrom(by: this.sounds.listeners());
                         if (ownFarthest == 0 || vd > farthest || (vd == farthest && v.played() < farOrder)) {
                             ownFarthest = v.id();
                             farthest = vd;
@@ -2469,9 +2474,9 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         VoiceRow row = VoiceRow.make(bus: bus, sound: sound, buffer: give buffer, order: order, detune: cast<float32>(cents),
                                      level: level, spot: spot, at: give at, frame: now,
                                      contextRate: this.held.sampleRate());
-        bool read = row.drive(own: this.noValues, ear: this.ear(), frame: now, rate: cast<float64>(this.held.sampleRate()), pace: this.pace);
-        float32 heardAt = row.loudness(lx: this.heardFrom[0], ly: this.heardFrom[1], lz: this.heardFrom[2]);
-        float64 distance = row.distanceFrom(lx: this.heardFrom[0], ly: this.heardFrom[1], lz: this.heardFrom[2]);
+        bool read = row.drive(own: this.noValues, by: this.sounds.listeners(), frame: now, rate: cast<float64>(this.held.sampleRate()), pace: this.pace);
+        float32 heardAt = row.loudness(by: this.sounds.listeners());
+        float64 distance = row.distanceFrom(by: this.sounds.listeners());
         int64 victim = this.victimFor(sound: sound, priority: sound.priority(), heard: heardAt, distance: distance,
                                       order: order);
         if (victim < 0) { return Result::Err(error: AudioError::TooManyVoices); }
@@ -2601,9 +2606,8 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         Shared<ParameterState, AudioMemory> read = match (give r) { case Ok(value: x): give x; case Err(error: e): { return Optional::None; } };
         isize slot = cast<isize>(slotOf(id: voice.id));
         if (read.builtIn()) {
-            Vantage ear = this.ear();
             return match (this.voices[slot]) {
-                case Some(value: v): Optional::Some(value: cast<float32>(v.from(ear: ear).read(sense: read.sensed())));
+                case Some(value: v): Optional::Some(value: cast<float32>(v.where().read(by: this.sounds.listeners(), sense: read.sensed())));
                 case None: Optional::None;
             };
         }
@@ -2680,73 +2684,77 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
         return this.snapshots.keep(state: give state);
     }
 
-    // Sets where the listener is (decision 110), Web Audio's `positionX` to `positionZ`: the next update moves the
-    // context's listener there, gliding over the listener's smoothing time, and a steal weighs each voice's distance from
-    // it as set. `Range` for one not finite, and then nothing changes.
-    public fn Result<Unit, AudioError> setListenerPosition(float32 x, float32 y, float32 z) {
-        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
-        this.hear(first: 0, x: x, y: y, z: z);
-        return Result::Ok(value: Unit::Unit);
+    // ---- its listeners ------------------------------------------------------------------------------------------------
+
+    // Listener `index` of its context's, from 0 (decision 138): none past them.
+    public fn Optional<Listener> listenerAt(int32 index) {
+        if (index < 0 || index >= this.sounds.listeners().count()) { return Optional::None; }
+        return Optional::Some(value: this.listenerOf(index: index));
     }
 
-    // Sets the way the listener faces and the way it holds up (decision 110), Web Audio's `forwardX` to `upZ`, moved by
-    // the next update as its position is. `Range` for one not finite, and then nothing changes.
+    private fn Listener listenerOf(int32 index) { return Listener.of(key: MixerKey.mint(), state: copy this.sounds, index: index); }
+
+    // The first listener's own, for a program with one (`Listener`'s members, each as its there): where it is, which way it
+    // faces and holds up, how fast it goes, and the seconds its moves glide over.
+    public fn Result<Unit, AudioError> setListenerPosition(float32 x, float32 y, float32 z) {
+        return this.listenerOf(index: 0).setPosition(x: x, y: y, z: z);
+    }
+
     public fn Result<Unit, AudioError> setListenerOrientation(float32 forwardX, float32 forwardY, float32 forwardZ, float32 upX,
                                                              float32 upY, float32 upZ) {
-        if (!finite(value: forwardX) || !finite(value: forwardY) || !finite(value: forwardZ) || !finite(value: upX)
-            || !finite(value: upY) || !finite(value: upZ)) {
-            return Result::Err(error: AudioError::Range);
-        }
-        this.hear(first: 3, x: forwardX, y: forwardY, z: forwardZ);
-        this.hear(first: 6, x: upX, y: upY, z: upZ);
-        return Result::Ok(value: Unit::Unit);
+        return this.listenerOf(index: 0).setOrientation(forwardX: forwardX, forwardY: forwardY, forwardZ: forwardZ, upX: upX, upY: upY, upZ: upZ);
     }
 
-    // Sets how fast the listener goes and which way, in the program's units a second (decision 133), 0 until set and
-    // held until set again, which a voice's `ParameterType::Speed` reads; it moves nothing, its place being what
-    // `setListenerPosition` says. `Range` for one not finite, and then nothing changes.
     public fn Result<Unit, AudioError> setListenerVelocity(float32 x, float32 y, float32 z) {
-        if (!finite(value: x) || !finite(value: y) || !finite(value: z)) { return Result::Err(error: AudioError::Range); }
-        this.hear(first: 9, x: x, y: y, z: z);
-        return Result::Ok(value: Unit::Unit);
+        return this.listenerOf(index: 0).setVelocity(x: x, y: y, z: z);
     }
 
-    // The listener's velocity as last set.
-    public const fn float32 listenerVelocityX() { return this.heardFrom[9]; }
-
-    public const fn float32 listenerVelocityY() { return this.heardFrom[10]; }
-
-    public const fn float32 listenerVelocityZ() { return this.heardFrom[11]; }
-
-    // The listener as last set, or as the context's was at the mixer's make.
-    public const fn float32 listenerPositionX() { return this.heardFrom[0]; }
-
-    public const fn float32 listenerPositionY() { return this.heardFrom[1]; }
-
-    public const fn float32 listenerPositionZ() { return this.heardFrom[2]; }
-
-    public const fn float32 listenerForwardX() { return this.heardFrom[3]; }
-
-    public const fn float32 listenerForwardY() { return this.heardFrom[4]; }
-
-    public const fn float32 listenerForwardZ() { return this.heardFrom[5]; }
-
-    public const fn float32 listenerUpX() { return this.heardFrom[6]; }
-
-    public const fn float32 listenerUpY() { return this.heardFrom[7]; }
-
-    public const fn float32 listenerUpZ() { return this.heardFrom[8]; }
-
-    // The seconds a move of the listener glides over: 10 ms unless set otherwise (decision 110).
-    public const fn float32 listenerSmoothingTime() { return this.listenerGlide; }
-
-    // Sets the seconds a move of the listener glides over, from its next move on, 0 a step: a glide under way keeps its
-    // own. `Range` for one below 0, not finite, or past what the graph counts in frames; and then nothing changes.
     public fn Result<Unit, AudioError> setListenerSmoothingTime(float32 smoothingTime) {
-        if (!countable(seconds: smoothingTime, rate: this.held.sampleRate())) { return Result::Err(error: AudioError::Range); }
-        this.listenerGlide = smoothingTime;
-        return Result::Ok(value: Unit::Unit);
+        return this.listenerOf(index: 0).setSmoothingTime(smoothingTime: smoothingTime);
     }
+
+    private const fn float32 listenerValue(isize at) { return this.sounds.listeners().at(index: 0).values[at]; }
+
+    public const fn float32 listenerVelocityX() { return this.listenerValue(at: 9); }
+
+    public const fn float32 listenerVelocityY() { return this.listenerValue(at: 10); }
+
+    public const fn float32 listenerVelocityZ() { return this.listenerValue(at: 11); }
+
+    // As last set, or as the context's was at the mixer's make.
+    public const fn float32 listenerPositionX() { return this.listenerValue(at: 0); }
+
+    public const fn float32 listenerPositionY() { return this.listenerValue(at: 1); }
+
+    public const fn float32 listenerPositionZ() { return this.listenerValue(at: 2); }
+
+    public const fn float32 listenerForwardX() { return this.listenerValue(at: 3); }
+
+    public const fn float32 listenerForwardY() { return this.listenerValue(at: 4); }
+
+    public const fn float32 listenerForwardZ() { return this.listenerValue(at: 5); }
+
+    public const fn float32 listenerUpX() { return this.listenerValue(at: 6); }
+
+    public const fn float32 listenerUpY() { return this.listenerValue(at: 7); }
+
+    public const fn float32 listenerUpZ() { return this.listenerValue(at: 8); }
+
+    public const fn float32 listenerSmoothingTime() { return this.sounds.listeners().at(index: 0).glide; }
+}
+
+// The context's parameter at `index` of a listener's ten: its position, forward and up, each x, y and z, and its weight.
+fn AudioParam listenerParam(ref AudioListener l, isize index) {
+    if (index == 0) { return l.positionX(); }
+    if (index == 1) { return l.positionY(); }
+    if (index == 2) { return l.positionZ(); }
+    if (index == 3) { return l.forwardX(); }
+    if (index == 4) { return l.forwardY(); }
+    if (index == 5) { return l.forwardZ(); }
+    if (index == 6) { return l.upX(); }
+    if (index == 7) { return l.upY(); }
+    if (index == 8) { return l.upZ(); }
+    return l.weight();
 }
 
 // The linear gain of a level in dB: 10^(dB/20), so 0 dB is 1 and minus infinity 0.

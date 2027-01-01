@@ -17,7 +17,7 @@
 // - **Its drop closes the device first,** so no callback runs while what the feed names goes.
 
 import { audio::graph::ContextState, audio::graph::ContextKey, audio::graph::FarOptions, PagePort, audio::graph::Feed, audio::graph::renderFeed,
-         audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::QUANTUM,
+         audio::graph::Snapshot, audio::graph::stateFrom, audio::graph::MOST_CHANNELS, audio::graph::MOST_LISTENERS, audio::graph::QUANTUM,
          audio::graph::EvenClock, audio::dsp::RateConverter, audio::dsp::RateError, AudioMemory, AudioError, AudioEngineStats, BaseAudioContext, Landing, AudioDestinationNode, AudioListener, AudioDevice,
          DeviceRender, DeviceRequest, LatencyHint, DeviceFormat, DeviceError, DeviceState, DeviceTimestamp,
          DeviceUnderruns, DeviceEvent,
@@ -40,6 +40,7 @@ type value AudioContextOptions {
     public isize eventCapacity = 4096;       // the automation events every parameter holds at once (decision 40)
     public isize bufferCapacity = 1024;      // the buffers its sources play and the curves its parameters hold (decisions 44 and 51)
     public isize parameterCapacity = 800;    // the parameters past a node's own two its nodes hold at once, two a chunk: a default mixer's 640 and 160 besides (decisions 105 and 135)
+    public isize listenerCapacity = 1;       // the listeners it is heard by at once, each a player's or a camera's: from 1 to 8 (decision 138)
     public LatencyHint latencyHint = LatencyHint::Interactive;   // Web Audio's, handed to the device (decision 67)
     public isize deviceEventCapacity = 8;    // the device's events an update reads, and its device keeps between two (decision 101)
     // On the page route, the bytes of a buffer's samples the far side copies in a quantum, at least one sample's
@@ -199,7 +200,8 @@ type resource AudioContext implements BaseAudioContext {
             || options.ringCapacity < 1 || options.backlogCapacity < 1 || options.connectionCapacity < 1
             || options.channelCapacity < 1 || options.channelCapacity > MOST_CHANNELS || options.eventCapacity < 1
             || options.bufferCapacity < 1 || options.copyBudget < 4 || !hintSupported(hint: options.latencyHint)
-            || options.deviceEventCapacity < 1 || options.parameterCapacity < 0 || options.parameterCapacity % 2 != 0) {
+            || options.deviceEventCapacity < 1 || options.parameterCapacity < 0 || options.parameterCapacity % 2 != 0
+            || options.listenerCapacity < 1 || options.listenerCapacity > cast<isize>(MOST_LISTENERS)) {
             return Result::Err(error: AudioError::NotSupported);
         }
         Optional<Owned<Feed, AudioMemory>> fed = try new(allocator: options.memory) Feed.make();
@@ -241,7 +243,8 @@ type resource AudioContext implements BaseAudioContext {
                       backlogCapacity: options.backlogCapacity, connectionCapacity: options.connectionCapacity,
                       channels: options.numberOfChannels, channelCapacity: options.channelCapacity,
                       eventCapacity: options.eventCapacity, bufferCapacity: options.bufferCapacity,
-                      parameterCapacity: options.parameterCapacity, sampleRate: rate, port: port);
+                      parameterCapacity: options.parameterCapacity, listenerCapacity: options.listenerCapacity,
+                      sampleRate: rate, port: port);
         Shared<ContextState, AudioMemory> state = match (give drawn) {
             case Ok(value: s): give s;
             case Err(error: e): { device.close(); return Result::Err(error: e); }
@@ -256,6 +259,7 @@ type resource AudioContext implements BaseAudioContext {
         far.eventCapacity = cast<int64>(options.eventCapacity);
         far.bufferCapacity = cast<int64>(options.bufferCapacity);
         far.parameterCapacity = cast<int64>(options.parameterCapacity);
+        far.listenerCapacity = cast<int64>(options.listenerCapacity);
         far.copyBudget = options.copyBudget;
         state.openFar(options: far);
         // The converter, when the device gave another rate: boxed in a block of the program's memory, which the feed
@@ -448,8 +452,14 @@ type resource AudioContext implements BaseAudioContext {
     // Web Audio's `destination`: the node whose input the context renders, made with the context.
     public fn AudioDestinationNode destination() { return AudioDestinationNode.of(state: copy this.graph); }
 
-    // Web Audio's `listener`: the context's own, the same nine parameters from every call (decision 105).
-    public fn AudioListener listener() { return AudioListener.of(state: copy this.graph); }
+    // Web Audio's `listener`: the context's first, the same parameters from every call (decision 105).
+    public fn AudioListener listener() { return AudioListener.of(state: copy this.graph, index: 0); }
+
+    // Listener `index`, from 0 to below `listenerCapacity` (decision 138), the first Web Audio's; none past them.
+    public fn Optional<AudioListener> listenerAt(int32 index) {
+        if (index < 0 || cast<int64>(index) >= this.graph.listenerCount()) { return Optional::None; }
+        return Optional::Some(value: AudioListener.of(state: copy this.graph, index: index));
+    }
 
     public fn Shared<ContextState, AudioMemory> stateFor(ContextKey key) { return copy this.graph; }
 

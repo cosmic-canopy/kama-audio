@@ -6,7 +6,7 @@ file @compileFor(!AUDIO_WORKLET_INSTANCE);
 
 import {
     core::println, audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::RenderRequest,
-    audio::sound::Mixer, audio::sound::Refusal, Bench, BenchSounds, Act, Script, mixerOptions,
+    audio::sound::Mixer, audio::sound::Refusal, Bench, BenchSounds, Act, Script, mixerOptions, LISTENERS,
 };
 
 export { offline };
@@ -38,6 +38,7 @@ unsafe fn uint8 paced(const ref string run, int64 draw, int64 stall) {
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: LENGTH, sampleRate: 48000);
     o.numberOfChannels = 2;
     o.framesPerUpdate = PER_UPDATE;
+    o.listenerCapacity = LISTENERS;
     Result<OfflineAudioContext, AudioError> made = OfflineAudioContext.make(options: o);
     OfflineAudioContext context = match (give made) { case Ok(value: c): give c; case Err(error: e): { return failedAs(run: run, why: "the context was refused: " + e.message()); } };
     Result<Mixer<OfflineAudioContext>, Refusal<OfflineAudioContext>> rm = Mixer.make(context: give context, options: mixerOptions());

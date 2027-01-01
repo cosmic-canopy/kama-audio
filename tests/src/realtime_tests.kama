@@ -526,6 +526,21 @@ unsafe fn string refusals() {
         if (s != DeviceState::Unopened) { isize k = pools[i]; string sn = stateNamed(s: s); return "a pool of ${k} left the device ${sn}"; }
         i = i + 1;
     }
+    // No listener, or more than eight (decision 138), as an offline context's.
+    InlineArray<isize>#(3) listeners = [-1, 0, 9];
+    i = 0;
+    while (i < 3) {
+        Optional<ManualDevice> md = manualOf(rate: 48000, keeps: false, interleaved: true);
+        ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
+        AudioContextOptions o = optionsAt(rate: 0, memory: AudioMemory.global());
+        o.listenerCapacity = listeners[i];
+        Result<AudioContext, AudioError> made = contextOn(device: device, options: o);
+        string n = match (made) { case Ok(value: c): "taken"; case Err(error: e): named(e: e); };
+        if (n != "NotSupported") { isize k = listeners[i]; return "${k} listeners were ${n}, not NotSupported"; }
+        DeviceState s = device.state();
+        if (s != DeviceState::Unopened) { isize k = listeners[i]; string sn = stateNamed(s: s); return "${k} listeners left the device ${sn}"; }
+        i = i + 1;
+    }
     InlineArray<int32>#(2) channels = [0, 33];
     i = 0;
     while (i < 2) {
@@ -560,9 +575,9 @@ unsafe fn string noRoom(bool converting) {
     UnsafePtr<int64> c = addr(of: cells[0]);
     // Two more since decision 120, the owners by last change and each chunk's owner; two more since AUD-53, the counts of
     // inputs on each side; one more since decision 123, the buffers' index; one more since decision 128, the nodes'
-    // states the program side holds.
-    int64 parts = converting ? 49 : 45;
-    InlineArray<bool>#(50) refusedAfter = [false; (50)];
+    // states the program side holds; one more since decision 138, where the listeners are.
+    int64 parts = converting ? 50 : 46;
+    InlineArray<bool>#(51) refusedAfter = [false; (51)];
     int64 budget = 0;
     while (budget <= 400000) {
         cells[0] = 0;

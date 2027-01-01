@@ -12,8 +12,8 @@
 
 import {
     core::println, std::collections::DynamicArray, std::math::log10, audio::BaseAudioContext,
-    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, FLY, NEAR, HEIGHT, REF, ROLLOFF, MOST, INNER, OUTER, OUTSIDE,
-    AIR, THROUGH, DULL, SIDE, BEND, SPEED, ASIDE, LOOP,
+    Bench, Act, Reading, MOVE, RAISE, SOUND, SET, NARROW, VOLUME, FACE, WALL, FLY, EAR, NEAR, HEIGHT, REF, ROLLOFF, MOST, INNER, OUTER, OUTSIDE,
+    AIR, THROUGH, DULL, SIDE, BEND, SPEED, ASIDE, SECOND, LOOP,
 };
 
 export { Script };
@@ -75,6 +75,11 @@ fn DynamicArray<Step> written() {
     // each; narrowed from farther off; raised, and dragged again, half a metre ahead too, at the height it has.
     s.add(item: Step.make(act: Act.make(kind: SOUND, index: 1, a: 1, b: 0), source: 1, lean: NOTHING));
     s.add(item: Step.make(act: Act.make(kind: MOVE, index: 1, a: -2.5, b: 0), source: 1, lean: -22.080));
+    // A second listener put to its left, 0.8 off, where the first is 2.5: unheard by until it is given a weight, then as loud as
+    // for it, and heard on its side, and some on the first's; then unheard by again.
+    s.add(item: Step.louder(act: Act.make(kind: EAR, index: 0, a: -3.3, b: 0), source: 1, lean: -22.080, rise: 0));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: SECOND, a: 1, b: 0), source: 1, lean: 9.310, rise: 7.959));
+    s.add(item: Step.louder(act: Act.make(kind: SET, index: SECOND, a: 0, b: 0), source: 1, lean: -22.080, rise: -7.959));
     s.add(item: Step.louder(act: Act.make(kind: MOVE, index: 1, a: 0.5, b: 0), source: 1, lean: 22.080, rise: 7.959));
     s.add(item: Step.make(act: Act.make(kind: SET, index: NEAR, a: 2, b: 0), source: 1, lean: 3.136));
     s.add(item: Step.make(act: Act.make(kind: RAISE, index: 1, a: 0.5, b: 0), source: 1, lean: 2.194));
@@ -118,6 +123,7 @@ fn DynamicArray<Step> written() {
 
 fn string actName(Act act) {
     if (act.kind == MOVE) { float64 x = act.a; float64 z = act.b; return "moved to ${x}, ${z}"; }
+    if (act.kind == EAR) { float64 x = act.a; float64 z = act.b; return "with the second listener at ${x}, ${z}"; }
     if (act.kind == RAISE) { float64 y = act.a; return "raised to ${y}"; }
     if (act.kind == SOUND) { return act.a != 0 ? "turned on" : "turned off"; }
     if (act.kind == NARROW) { return act.a != 0 ? "narrowed again" : "with no narrowing"; }
@@ -138,6 +144,7 @@ fn string actName(Act act) {
     if (act.index == AIR) { return "by an airAbsorption of ${v}"; }
     if (act.index == BEND) { return "by a dopplerFactor of ${v}"; }
     if (act.index == SPEED) { return "by a speed of ${v} m/s"; }
+    if (act.index == SECOND) { return "with the second listener's weight ${v}"; }
     if (act.index == ASIDE) { return "by ${v} m aside"; }
     return act.index == THROUGH ? "by a wall's level of ${v}" : "by a wall's cutoff of ${v} Hz";
 }
@@ -156,9 +163,10 @@ fn bool shows<C: BaseAudioContext>(const ref Bench<C> bench, Act act) {
     if (act.kind == NARROW) { return bench.isNarrowing() == (act.a != 0); }
     if (act.kind == SET) { return within(got: bench.setting(index: act.index), want: act.a, by: 0.0001); }
     if (act.kind == VOLUME) { return within(got: bench.level(), want: act.a, by: 0.0001); }
+    float64 by = pixel(v: act.a) > pixel(v: act.b) ? pixel(v: act.a) : pixel(v: act.b);
+    if (act.kind == EAR) { return within(got: bench.otherX(), want: act.a, by: by) && within(got: bench.otherZ(), want: act.b, by: by); }
     Reading r = bench.read(index: act.index);
     if (act.kind == MOVE) {
-        float64 by = pixel(v: act.a) > pixel(v: act.b) ? pixel(v: act.a) : pixel(v: act.b);
         return within(got: r.x, want: act.a, by: by) && within(got: r.z, want: act.b, by: by);
     }
     if (act.kind == FACE) { return within(got: r.faces, want: act.a, by: 0.0001); }

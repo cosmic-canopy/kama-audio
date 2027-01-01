@@ -1996,7 +1996,8 @@ natively. What it built is SPEC.md; how, session by session, follows.
        - **Next:**
          0. *The start:* read CI's run on the newest push. The one on 7f itself, `06dc7a7` (run 53033466447), failed its Linux job by
             the two instruction counts alone, recorded since; its Windows job passed; and its Mac job failed by the two faults of
-            the tests above, mended since. The push of both is the one to read.
+            the tests above, mended since. The push of both,
+            `7f059c3` (run 53058859118), is green on all three.
          1. **AUD-30's step 7, from 7g on** (ROADMAP_DETAIL.md § AUD-30, step 7): head-relative sounds and several listeners, which
             opens with a question for the owner; and sfx's uses, the FEATURES rows that name sfx, asked too.
          2. *The owner's ear on the bend,* on the bench: nobody has heard it yet.

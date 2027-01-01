@@ -1994,13 +1994,21 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *kama's newest that day,* 0.9.1420: every KAUD entry's repro answers as KAMA_GAPS.md says, and `kama check` passes. No
            bump.
        - **Next:**
-         0. *The start:* read CI's run on the newest push. The one on 7f itself, `06dc7a7` (run 53033466447), failed its Linux job by
-            the two instruction counts alone, recorded since; its Windows job passed; and its Mac job failed by the two faults of
-            the tests above, mended since. The push of both,
-            `7f059c3` (run 53058859118), is green on all three.
+         0. *The start:* read CI's run on the newest push. The last one that changed code, `7f059c3` (run 53058859118), is green on
+            all three jobs; the pushes after it are docs, which run nothing.
          1. **AUD-30's step 7, from 7g on** (ROADMAP_DETAIL.md § AUD-30, step 7): head-relative sounds and several listeners, which
             opens with a question for the owner; and sfx's uses, the FEATURES rows that name sfx, asked too.
-         2. *The owner's ear on the bend,* on the bench: nobody has heard it yet.
+         2. *The owner's ear on the bend,* when they ask for it: nobody has heard it yet, and no other work waits on it (the owner,
+            2026-12-31: "I will do the listening session later"). On the Mac, a headset picked as the output first
+            (`system_profiler SPAudioDataType`), and nothing played before they say so. Driven for them: `.scratch/bench/play-driven.sh`, then
+            `node .scratch/bench/drive.mjs <test>`, the first two each a *one* without the bend and a *two* with it, not named until the answer:
+            - `car`, a hum going by at 30 m/s, 3 m off: which sounds like a car going past?
+            - `run`, past a hum at 7 m/s, 1 m off: can they tell the two apart, and does either bother them?
+            - `smooth`, the car again, bent: does its pitch slide, or step and wobble?
+            By their own hand: `.scratch/bench/play.sh`, the Hum turned on, **How much it bends** at 0 and then 1, and **Fly past**. What they
+            hear may change kyoten's `app.dopplerFactor`, 1, or what a pitch aims at (decision 137).
+         3. *The gate's page builds,* the "Worth doing" above, or `@kama/graphics`' way, whose gate gives each run its build's own
+            seconds beside the bound (kyoten's KY-102, kama's KR-782, which would end the need for either).
 
        **At the session of 2026-12-23** (the owner: "lets start the next session", and a summary of what remains for
        audio in kyoten, with an estimate of sessions; asked step 4's three questions, the owner took the recommended

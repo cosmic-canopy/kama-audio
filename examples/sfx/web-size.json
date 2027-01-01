@@ -759,6 +759,18 @@
           },
           "code": 271501,
           "why": "A placed sound's pitch bends as it passes (AUD-30's step 7f, decision 137): how fast it and the listener close, worked at each update for where they are and will be over the next two, the two ramps that aim its node's pitch there, the factor in a sound and its record, and where a change sent now lands. The scene sets no factor: a mixer's update holds the code for the sound that does"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 201714,
+            "sfx.js": 14061,
+            "sfx-worklet.js": 66129
+          },
+          "code": 281904,
+          "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): about 8.7 KB of it kama's, the check each element read through a context's or a mixer's state now carries (KAUD-33), and 1.7 KB the package's move to its const rules, where a node's copy and drop are small enough that clang writes them out at each of their sites"
         }
       ]
     },
@@ -1457,6 +1469,17 @@
           },
           "code": 207001,
           "why": "As the page build's (AUD-30's step 7f, decision 137): the bend, its aim, the factor in a sound and its record, and where a change lands"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 203308,
+            "sfx.js": 14044
+          },
+          "code": 217352,
+          "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): about 8.7 KB of it kama's, the check each element read through a context's or a mixer's state now carries (KAUD-33), and 1.7 KB the package's move to its const rules, where a node's copy and drop are small enough that clang writes them out at each of their sites"
         }
       ]
     }

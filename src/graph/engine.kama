@@ -949,8 +949,9 @@ type resource Engine {
 
     // A source's fade (decision 107), after its render, once its stop has set one: each frame of its block from the
     // fade's first, every channel it rendered, times its level there (`EngineNode.levelAt`), worked in float64 and
-    // rounded once to a float32. Nothing when it is silent.
-    @noheap fn void applyFade(int64 slot, const ref EngineNode n) {
+    // rounded once to a float32. Nothing when it is silent. The node is taken by value: by reference it had to stay in
+    // memory for the whole walk, which cost every node of it, faded or not (AUD-66: 0.8 % of the loop's render on arm64).
+    @noheap fn void applyFade(int64 slot, EngineNode n) {
         if (this.outputs[slot].silent) { return; }
         int64 from = n.fadeFrom > this.clock ? n.fadeFrom - this.clock : 0;
         int64 channels = cast<int64>(this.outputs[slot].channels);

@@ -795,6 +795,18 @@
           },
           "code": 190982,
           "why": "What a context says of where a change sent now lands (AUD-30's step 7f, decision 137): the average its device's bursts are measured against, the device's clock, and the newest post looked at where it waits, by the page's JS. The loop asks for none of it; it is in the contracts every context and device answers, and their tables link it"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 115593,
+            "loop.js": 13934,
+            "loop-worklet.js": 66129
+          },
+          "code": 195656,
+          "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): all of it kama's, and most of it from 0.9.1284, where an index became a call judged against what it is called on, so each element of an array a context's state holds is read behind a check that nothing else holds it (KAUD-33); with those checks taken out the isolated build is 676 B over its last entry"
         }
       ]
     },
@@ -1526,6 +1538,17 @@
           },
           "code": 125392,
           "why": "As the page build's (AUD-30's step 7f, decision 137), without the page's far side, whose posts it looks at there"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 115304,
+            "loop.js": 13942
+          },
+          "code": 129246,
+          "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): all of it kama's, and most of it from 0.9.1284, where an index became a call judged against what it is called on, so each element of an array a context's state holds is read behind a check that nothing else holds it (KAUD-33); with those checks taken out the isolated build is 676 B over its last entry"
         }
       ]
     },
@@ -2311,6 +2334,18 @@
           },
           "code": 189389,
           "why": "As the page build's (AUD-30's step 7f, decision 137): where a change sent now lands, in the contracts every context and device answers"
+        },
+        {
+          "date": "2027-01-01",
+          "kama": "0.9.1523+ge6635a99",
+          "emcc": "7.0.4",
+          "parts": {
+            "loop.wasm": 114490,
+            "loop.js": 13921,
+            "loop-worklet.js": 66129
+          },
+          "code": 194540,
+          "why": "kama 0.9.1523, from 0.9.1232 (AUD-66): all of it kama's, and most of it from 0.9.1284, where an index became a call judged against what it is called on, so each element of an array a context's state holds is read behind a check that nothing else holds it (KAUD-33); with those checks taken out the isolated build is 676 B over its last entry"
         }
       ]
     }

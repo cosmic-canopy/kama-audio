@@ -227,10 +227,10 @@ type resource PageMessage {
 
     public const fn int64 bytes() { return this.size; }
 
-    public unsafe const fn UnsafeConstPtr<uint8> headAt() { return cast<UnsafeConstPtr<uint8>>(this.head.first()); }
+    public unsafe const fn UnsafePtr<const uint8> headAt() { return cast<UnsafePtr<const uint8>>(this.head.first()); }
 
     // Its samples, or null when it carries none.
-    public unsafe const fn UnsafeConstPtr<float32> samplesAt() {
+    public unsafe const fn UnsafePtr<const float32> samplesAt() {
         return match (this.samples) { case Some(value: s): s.first(); case None: null; };
     }
 }
@@ -247,11 +247,11 @@ type resource FarMessage {
 
     public const fn int64 bytes() { return this.size; }
 
-    public unsafe const fn UnsafeConstPtr<uint8> bodyAt() { return cast<UnsafeConstPtr<uint8>>(this.body.first()); }
+    public unsafe const fn UnsafePtr<const uint8> bodyAt() { return cast<UnsafePtr<const uint8>>(this.body.first()); }
 }
 
 // The page's port of a manual device, and its far side's: each to the device's state.
-unsafe fn void manualPagePost(UnsafePtr user, UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments,
+unsafe fn void manualPagePost(UnsafePtr user, UnsafePtr<const uint8> head, isize bytes, UnsafePtr<const PageSegment> segments,
                               isize count) {
     UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
     state[0].pagePosted(head: head, bytes: bytes, segments: segments, count: count);
@@ -277,7 +277,7 @@ unsafe fn void manualFarRelease(UnsafePtr user, int64 message) {
     state[0].farRelease(message: message);
 }
 
-unsafe fn void manualFarPost(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count) {
+unsafe fn void manualFarPost(UnsafePtr user, UnsafePtr<const uint8> bytes, isize count) {
     UnsafePtr<ManualState> state = cast<UnsafePtr<ManualState>>(user);
     state[0].farPosted(bytes: bytes, count: count);
 }
@@ -370,7 +370,7 @@ type resource ManualState {
     }
 
     // A copy of `bytes` bytes at `from`, in a block of the device's memory, or none when it has no room.
-    unsafe fn Optional<Slots<int64, AudioMemory>> copied(UnsafeConstPtr<uint8> from, int64 bytes) {
+    unsafe fn Optional<Slots<int64, AudioMemory>> copied(UnsafePtr<const uint8> from, int64 bytes) {
         int64 words = bytes < 8 ? 1 : (bytes + 7) / 8;
         Result<Slots<int64, AudioMemory>, CapacityError> took = Slots::<int64, AudioMemory>.take(allocator: this.memory,
                                                                                                 capacity: cast<isize>(words));
@@ -387,7 +387,7 @@ type resource ManualState {
         return Optional::Some(value: give block);
     }
 
-    public unsafe fn void pagePosted(UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments, isize count) {
+    public unsafe fn void pagePosted(UnsafePtr<const uint8> head, isize bytes, UnsafePtr<const PageSegment> segments, isize count) {
         if (this.now == DeviceState::Closed) { return; }
         Optional<Slots<int64, AudioMemory>> kept = this.copied(from: head, bytes: cast<int64>(bytes));
         Slots<int64, AudioMemory> body = match (give kept) {
@@ -434,7 +434,7 @@ type resource ManualState {
         Optional<FarMessage> next = this.toPage.popFront();
         return match (give next) {
             case Some(value: m): {
-                UnsafeConstPtr<uint8> from = m.bodyAt();
+                UnsafePtr<const uint8> from = m.bodyAt();
                 int64 n = m.bytes() < cast<int64>(capacity) ? m.bytes() : cast<int64>(capacity);
                 int64 i = 0;
                 while (i < n) {
@@ -456,7 +456,7 @@ type resource ManualState {
     public unsafe fn int64 pageNewest(int64 at) {
         isize waiting = this.toPage.length();
         if (waiting == 0) { return -1; }
-        UnsafeConstPtr<int64> words = cast<UnsafeConstPtr<int64>>(this.toPage[waiting - 1].bodyAt());
+        UnsafePtr<const int64> words = cast<UnsafePtr<const int64>>(this.toPage[waiting - 1].bodyAt());
         return words[cast<isize>(at / 8)];
     }
 
@@ -465,7 +465,7 @@ type resource ManualState {
         isize count = this.arrived.length();
         while (k < count) {
             if (this.arrived[k].number() == message) {
-                UnsafeConstPtr<float32> from = this.arrived[k].samplesAt();
+                UnsafePtr<const float32> from = this.arrived[k].samplesAt();
                 if (from == null) { return; }
                 int64 i = 0;
                 while (i < floats) {
@@ -486,7 +486,7 @@ type resource ManualState {
 
     public fn bool farReady() { return this.inHand > 0; }
 
-    public unsafe fn void farPosted(UnsafeConstPtr<uint8> bytes, isize count) {
+    public unsafe fn void farPosted(UnsafePtr<const uint8> bytes, isize count) {
         this.posts = this.posts + 1;
         if (this.inHand > 0) { this.inHand = this.inHand - 1; } else { this.unbuffered = this.unbuffered + 1; }
         Optional<Slots<int64, AudioMemory>> kept = this.copied(from: bytes, bytes: cast<int64>(count));
@@ -508,7 +508,7 @@ type resource ManualState {
             Optional<PageMessage> next = this.toFar.popFront();
             match (give next) {
                 case Some(value: m): {
-                    UnsafeConstPtr<uint8> b = m.headAt();
+                    UnsafePtr<const uint8> b = m.headAt();
                     UnsafePtr<uint8> to = this.host.inboxAt();
                     int64 n = m.bytes() < this.host.inboxBytes() ? m.bytes() : this.host.inboxBytes();
                     int64 i = 0;
@@ -641,7 +641,7 @@ type resource ManualState {
         if (channel < 0 || channel >= this.opened || frame < 0 || frame >= this.last) { return Optional::None; }
         int64 at = this.interleaved ? frame * cast<int64>(this.opened) + cast<int64>(channel)
                                     : cast<int64>(channel) * this.last + frame;
-        UnsafeConstPtr<float32> out = this.frames.first();
+        UnsafePtr<const float32> out = this.frames.first();
         return Optional::Some(value: out[cast<isize>(at)]);
     }
 
@@ -843,7 +843,7 @@ type resource ManualDevice implements AudioDevice, Copyable<This>(bare: give) {
     // Posts `bytes` bytes at `head` to the far side as the page would, its samples none, for a test of what the far side
     // takes of a message no context sends: one before its open, or one too short for its kind (decision 71's port). On
     // the page route alone.
-    public unsafe fn void postRaw(UnsafeConstPtr<uint8> head, int64 bytes) {
+    public unsafe fn void postRaw(UnsafePtr<const uint8> head, int64 bytes) {
         this.inner.pagePosted(head: head, bytes: cast<isize>(bytes), segments: null, count: 0);
     }
 }

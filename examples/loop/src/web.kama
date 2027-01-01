@@ -14,7 +14,7 @@ import {
 export { nowNs, onPage, instancePath, instanceModule };
 
 extern "loop.h";
-extern fn int32 loop_url(UnsafeConstPtr<cchar> path, UnsafePtr<uint8> out, int32 capacity);
+extern fn int32 loop_url(UnsafePtr<const cchar> path, UnsafePtr<uint8> out, int32 capacity);
 
 // Kama's clock, in ns.
 fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }

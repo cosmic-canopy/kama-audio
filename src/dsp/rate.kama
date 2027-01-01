@@ -170,7 +170,7 @@ type resource RateConverter {
 
     // Takes `frames` input frames of each channel, channel c's frame i at input[c * channelStride + at + i]. A push of
     // more than `room()` takes nothing.
-    @noheap public unsafe fn void push(UnsafeConstPtr<float32> input, int64 at, int64 channelStride, int64 frames) {
+    @noheap public unsafe fn void push(UnsafePtr<const float32> input, int64 at, int64 channelStride, int64 frames) {
         if (frames < 1 || frames > this.capacity - this.have) { return; }
         int64 c = 0;
         while (c < cast<int64>(this.lanes)) {

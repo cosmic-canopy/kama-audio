@@ -13,7 +13,7 @@
 // goldens made in memory; `golden` reads it through std::asset, prints the line and gives the verdict.
 
 import { core::println, Tally, std::asset::readText, std::digest::sha256::Sha256, std::encoding::hex::encode as hexEncode,
-         std::io::IoError, std::io::IoErrorKind, std::collections::View, std::collections::ConstView, audio::AudioBuffer,
+         std::io::IoError, std::io::IoErrorKind, std::collections::View, audio::AudioBuffer,
          audio::AudioError };
 
 export { GoldenVerdict, compareGolden, golden, goldenAsset, isGoldenName, renderHash };

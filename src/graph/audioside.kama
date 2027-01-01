@@ -104,7 +104,7 @@ type resource AudioSide {
                 this.served = 0;
             }
             int64 n = QUANTUM - this.served < frames - done ? QUANTUM - this.served : frames - done;
-            UnsafeConstPtr<float32> block = this.engine.outputBlock();
+            UnsafePtr<const float32> block = this.engine.outputBlock();
             int32 c = 0;
             while (c < channels) {
                 int64 f = 0;
@@ -125,7 +125,7 @@ type resource AudioSide {
     public const fn int32 channelsOut() { return this.engine.channels(); }
 
     // The destination's block of the last quantum, `channels()` channels of QUANTUM frames: what the converter is fed.
-    @noheap public unsafe fn UnsafeConstPtr<float32> outputBlock() { return this.engine.outputBlock(); }
+    @noheap public unsafe fn UnsafePtr<const float32> outputBlock() { return this.engine.outputBlock(); }
 
     // ---- read on the thread that runs it: an offline render's, and the tests' seams ----
 

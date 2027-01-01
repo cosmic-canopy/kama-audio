@@ -22,7 +22,7 @@
 import { audio::AudioError, audio::AudioMemory, audio::mix::MixerState, audio::mix::MixerKey, audio::mix::ParameterState,
          audio::mix::Curve, audio::mix::Labels, audio::mix::Sense, audio::mix::senses, audio::mix::inRange, audio::mix::MOST_FLOAT, audio::mix::finite, audio::mix::whole, SoundMixer,
          GameParameterRecord, CurveRecord, std::memory::Shared,
-         std::memory::AllocError, std::collections::ConstView, std::collections::FixedArray };
+         std::memory::AllocError, std::collections::View, std::collections::FixedArray };
 
 export { GameParameter, GameParameterOptions, ParameterType, CurvePoint };
 
@@ -254,7 +254,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
     // Its state, shared, for a value an emitter or a voice of the mixer whose state is at `mixer` holds of its own,
     // reached with a key only the package mints: `Range` for a `value` not finite, `InvalidAccess` for a mixer that did
     // not make it, and, `sets` it to be set, `InvalidState` for one the mixer works out.
-    public unsafe fn Result<Shared<ParameterState, AudioMemory>, AudioError> stateFor(MixerKey key, UnsafeConstPtr<MixerState> mixer,
+    public unsafe fn Result<Shared<ParameterState, AudioMemory>, AudioError> stateFor(MixerKey key, UnsafePtr<const MixerState> mixer,
                                                                                      float32 value, bool sets) {
         if (!finite(value: value)) { return Result::Err(error: AudioError::Range); }
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
@@ -267,7 +267,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
     // the one before it; `InvalidAccess` for a mixer that did not make it; `InvalidState` for one the mixer works out,
     // each voice's own, on what is not each voice's (`voices` false); `OutOfMemory` with no room in the mixer's memory
     // for the points.
-    public unsafe fn Result<Curve, AudioError> curveFor(MixerKey key, UnsafeConstPtr<MixerState> mixer, ConstView<CurvePoint> points,
+    public unsafe fn Result<Curve, AudioError> curveFor(MixerKey key, UnsafePtr<const MixerState> mixer, View<const CurvePoint> points,
                                                         bool voices) {
         isize n = points.length();
         float32 last = 0;
@@ -293,7 +293,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
 
     // The curve `record` defines by it, as `curveFor` makes one, a point that names a label at the value it names:
     // `NotFound` for one it has not, each point checked in order.
-    public unsafe fn Result<Curve, AudioError> curveIn(MixerKey key, UnsafeConstPtr<MixerState> mixer, const ref CurveRecord record) {
+    public unsafe fn Result<Curve, AudioError> curveIn(MixerKey key, UnsafePtr<const MixerState> mixer, const ref CurveRecord record) {
         isize n = record.points();
         float32 last = 0;
         isize i = 0;
@@ -327,7 +327,7 @@ type resource GameParameter implements Copyable<This>(bare: give) {
 
     // Room for a curve of `points` in the memory of the mixer whose state is at `mixer`: `InvalidAccess` for one that
     // did not make it, `InvalidState` for one it works out on what is not each voice's, then `OutOfMemory`.
-    unsafe fn Result<FixedArray<float32, AudioMemory>, AudioError> roomIn(UnsafeConstPtr<MixerState> mixer, isize points, bool voices) {
+    unsafe fn Result<FixedArray<float32, AudioMemory>, AudioError> roomIn(UnsafePtr<const MixerState> mixer, isize points, bool voices) {
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
         if (!voices && this.state.builtIn()) { return Result::Err(error: AudioError::InvalidState); }
         Result<FixedArray<float32, AudioMemory>, AllocError> drawn =

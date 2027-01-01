@@ -143,7 +143,7 @@ fn bool meterTimesIn(float64 attack, float64 hold, float64 release, float64 rmsT
 
 // One quantum of the ballistics over `channels` channels of `block`, a channel's 128 frames after the one before, or of
 // silence when `silent`, at the attributes' values; its readings are its state's after.
-@noheap unsafe fn void meterQuantum(UnsafePtr<float64> state, UnsafeConstPtr<float32> block, int64 channels, bool silent,
+@noheap unsafe fn void meterQuantum(UnsafePtr<float64> state, UnsafePtr<const float32> block, int64 channels, bool silent,
                                     float64 attack, float64 hold, float64 release, float64 rmsTime, float64 rate) {
     coefficientsFor(state: state, attack: attack, hold: hold, release: release, rmsTime: rmsTime, rate: rate);
     float64 rise = state[cast<isize>(RISE)];

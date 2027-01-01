@@ -275,7 +275,7 @@ type resource SnapshotState {
     public const fn AudioMemory memory() { return this.mixer.memory(); }
 
     // Where its mixer's state is: what tells one mixer from another.
-    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+    public unsafe const fn UnsafePtr<const MixerState> mixerAt() { return this.mixer.where(); }
 
     // A handle of the program's taken, and dropped: with none left it turns off at the next update.
     public fn void take() { this.handles = this.handles + 1; }

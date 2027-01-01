@@ -94,7 +94,7 @@ import { audio::BaseAudioContext, audio::Landing, audio::AudioError, audio::Audi
          audio::mix::DrivenParams,
          audio::mix::finite, audio::mix::countable, audio::mix::inRange, audio::rt::SlotTable, audio::rt::CapacityError,
          audio::rt::slotOf, audio::graph::NodeHold, audio::graph::frameAt, audio::graph::meterTimesIn, SoundMixer, Sound, StealRule, VirtualReturn,
-         Bus, BusOptions, Emitter, GameParameter, CurvePoint, std::collections::ConstView,
+         Bus, BusOptions, Emitter, GameParameter, CurvePoint, std::collections::View,
          std::memory::Shared, std::memory::AllocError, std::collections::FixedArray, std::collections::DynamicArray, std::memory::replace, std::math::pow, std::math::log10,
          std::math::sqrt, std::math::floor, std::math::fmod, std::random::Rng };
 
@@ -2533,7 +2533,7 @@ type resource Mixer<C: BaseAudioContext> implements SoundMixer {
     // its smoothing time where that is longer. One `param`'s node is dropped, its curves go; and one no curve is left
     // of stays where it is, the program's again. `InvalidState` for one its node sets, `InvalidAccess` for one of
     // another context, then as `Bus.setGainCurve`; and then nothing changes.
-    public unsafe fn Result<Unit, AudioError> setParamCurve(ref AudioParam param, ref GameParameter parameter, ConstView<CurvePoint> points) {
+    public unsafe fn Result<Unit, AudioError> setParamCurve(ref AudioParam param, ref GameParameter parameter, View<const CurvePoint> points) {
         Result<NodeHold, AudioError> owner = NodeHold.ofParam(param: param);
         NodeHold node = match (give owner) { case Ok(value: x): give x; case Err(error: e): { return Result::Err(error: e); } };
         Result<NodeHold, AudioError> last = NodeHold.of(node: this.held.destination());

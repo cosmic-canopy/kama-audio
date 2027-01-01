@@ -146,7 +146,7 @@ type resource ParameterState {
     public const fn AudioMemory memory() { return this.mixer.memory(); }
 
     // Whether the mixer whose state is at `mixer` made it.
-    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+    public unsafe const fn bool madeBy(UnsafePtr<const MixerState> mixer) { return this.mixer.where() == mixer; }
 
     public const fn float32 minimum() { return this.least; }
 

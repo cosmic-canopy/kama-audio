@@ -367,14 +367,14 @@ type value Knee {
 // makeup. What it hears is its input, or its key's block (decision 133), and silence with `hearing` 0. A `silent` input is
 // read as zeros. `attack` and `release` are clamped to [0, 1]; `c` is the curve `kneeIn` brought to the quantum's values.
 @noheap unsafe fn void compressQuantum(UnsafePtr<float64> state, Knee c, UnsafePtr<float32> block, int64 channels,
-                                       bool silent, UnsafeConstPtr<float32> heard, int64 hearing, float32 rate,
+                                       bool silent, UnsafePtr<const float32> heard, int64 hearing, float32 rate,
                                        float32 attack, float32 release, float32 post) {
     // Each frame's loudest magnitude, read before the input's frames are out, then its gain.
     InlineArray<float32>#(128) levels = [0.0; (128)];
     UnsafePtr<float32> perFrame = addr(of: levels[0]);
     int64 ch = 0;
     while (ch < hearing) {
-        UnsafeConstPtr<float32> h = addr(of: heard[cast<isize>(ch * QUANTUM)]);
+        UnsafePtr<const float32> h = addr(of: heard[cast<isize>(ch * QUANTUM)]);
         isize i = 0;
         while (i < 128) {
             float32 x = h[i];

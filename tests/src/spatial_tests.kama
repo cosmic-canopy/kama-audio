@@ -16,7 +16,7 @@ import { Tally, takes, timeOf, rendered, golden, idAt, refusedIn, downMixedIn, f
          audio::RenderRequest, audio::RenderStatus,
          audio::ConstantSourceNode, audio::ConstantSourceOptions, audio::AudioBufferSourceNode,
          audio::AudioBufferSourceOptions, audio::PannerNode, audio::PannerOptions, audio::DistanceModelType, audio::distanceGain,
-         audio::AudioListener, audio::AudioParam, std::collections::ConstView, std::math::cos, std::math::sin,
+         audio::AudioListener, audio::AudioParam, std::collections::View, std::math::cos, std::math::sin,
          std::math::acos, std::math::sqrt, std::math::pow };
 
 export { spatialTests, heldOf, sampleIn, holdsNear, waveOf, waveAt, rampThrough, rampedAt, Vec, azimuthOf, panFrame,
@@ -157,7 +157,7 @@ fn Optional<ConstantSourceNode> constantInto(ref OfflineAudioContext context, re
 
 // A source looping a buffer of 128 frames whose channel k holds `values[k]` throughout, started at frame 0 and
 // connected to `p`, or `None` when a step was refused.
-unsafe fn Optional<AudioBufferSourceNode> heldInto(ref OfflineAudioContext context, ref PannerNode p, ConstView<float32> values) {
+unsafe fn Optional<AudioBufferSourceNode> heldInto(ref OfflineAudioContext context, ref PannerNode p, View<const float32> values) {
     Optional<AudioBufferSourceNode> made = heldOf(context: context, values: values);
     AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
     Result<Unit, AudioError> linked = s.connect(destination: p);
@@ -167,7 +167,7 @@ unsafe fn Optional<AudioBufferSourceNode> heldInto(ref OfflineAudioContext conte
 }
 
 // The same source, connected to nothing yet.
-unsafe fn Optional<AudioBufferSourceNode> heldOf(ref OfflineAudioContext context, ConstView<float32> values) {
+unsafe fn Optional<AudioBufferSourceNode> heldOf(ref OfflineAudioContext context, View<const float32> values) {
     AudioBufferOptions bo = AudioBufferOptions.make(length: 128, sampleRate: 48000);
     bo.numberOfChannels = cast<int32>(values.length());
     Result<AudioBuffer, AudioError> rb = AudioBuffer.make(options: bo);
@@ -819,7 +819,7 @@ fn float32 waveAt(int32 channel, int32 channels, int64 frame, int64 frames, floa
 
 // The value at `frame` of a parameter set to `points[0]` at frame 0, then ramped linearly to each next point every
 // `step` frames, as the automation computes it, rounded to the parameter's float32.
-fn float64 rampedAt(ConstView<float64> points, int64 step, int64 frame) {
+fn float64 rampedAt(View<const float64> points, int64 step, int64 frame) {
     int64 segment = frame / step;
     if (segment + 1 >= cast<int64>(points.length())) { return cast<float64>(cast<float32>(points[points.length() - 1])); }
     float64 v0 = cast<float64>(cast<float32>(points[cast<isize>(segment)]));
@@ -829,7 +829,7 @@ fn float64 rampedAt(ConstView<float64> points, int64 step, int64 frame) {
 }
 
 // Sets `param` to `points[0]` at frame 0, then ramps it linearly to each next point every `step` frames.
-fn string rampThrough(AudioParam param, ConstView<float64> points, int64 step, int64 from, const ref string what) {
+fn string rampThrough(AudioParam param, View<const float64> points, int64 step, int64 from, const ref string what) {
     string why = takes(r: param.setValueAtTime(value: cast<float32>(points[0]), startTime: timeOf(frame: from)), what: what);
     isize k = 1;
     while (why.isEmpty() && k < points.length()) {

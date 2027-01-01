@@ -379,7 +379,7 @@ unsafe fn string givenNotCopied() {
         int64 sl = s.length();
         float32 sr = s.sampleRate();
         if (sc != 2 || sl != 1000 || sr != 44100) { return "the samples were ${sc} channels of ${sl} at ${sr} Hz where 2 of 1,000 at 44,100 were due"; }
-        UnsafeConstPtr<float32> at = s.view().dataPtr();
+        UnsafePtr<const float32> at = s.view().dataPtr();
         Result<AudioBuffer, AudioError> one = AudioBuffer.make(options: AudioBufferOptions.make(length: 1, sampleRate: 48000));
         AudioBuffer kept = match (give one) { case Ok(value: x): give x; case Err(error: e): { return "a buffer of one frame was refused"; } };
         {

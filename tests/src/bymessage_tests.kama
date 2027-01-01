@@ -1284,7 +1284,7 @@ unsafe fn string unreadableDropped() {
     ManualDevice device = match (give md) { case Some(value: d): give d; case None: { return "the device was refused"; } };
     InlineArray<int64>#(12) bytes = [0; (12)];
     bytes[0] = 1;   // OPEN
-    UnsafeConstPtr<uint8> at = cast<UnsafeConstPtr<uint8>>(addr(of: bytes[0]));
+    UnsafePtr<const uint8> at = cast<UnsafePtr<const uint8>>(addr(of: bytes[0]));
     device.postRaw(head: at, bytes: 4);
     device.postRaw(head: at, bytes: 8);
     bytes[0] = 2;   // FLUSH, of no commands

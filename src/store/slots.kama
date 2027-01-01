@@ -55,7 +55,7 @@ type resource Slots<T: value, A: Allocator> {
     public const fn int64 count() { return this.cap; }
 
     // Where the first element is: what the audio side reads a buffer's samples through (decision 44).
-    public unsafe const fn UnsafeConstPtr<T> first() { return this.data; }
+    public unsafe const fn UnsafePtr<const T> first() { return this.data; }
 
     // The same, writable: what a buffer's write window views (decision 48).
     public unsafe fn UnsafePtr<T> firstMut() { return this.data; }

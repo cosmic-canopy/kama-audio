@@ -42,8 +42,8 @@ unsafe fn void putAt<T: value>(UnsafePtr<uint8> bytes, int64 at, T item) {
 }
 
 // Reads the value stored at byte `at` of `bytes`, 8-aligned.
-unsafe fn T getAt<T: value>(UnsafeConstPtr<uint8> bytes, int64 at) {
-    UnsafeConstPtr<T> p = cast<UnsafeConstPtr<T>>(addr(of: bytes[cast<isize>(at)]));
+unsafe fn T getAt<T: value>(UnsafePtr<const uint8> bytes, int64 at) {
+    UnsafePtr<const T> p = cast<UnsafePtr<const T>>(addr(of: bytes[cast<isize>(at)]));
     return p[0];
 }
 

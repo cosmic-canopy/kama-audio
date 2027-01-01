@@ -8,8 +8,8 @@ import { Tally, named, countedIn, audio::decodeAudioData, audio::decodeSamples, 
 export { decodeTests };
 
 extern "drwav_ref.h";
-extern fn int32 audiotests_drwav_info(UnsafeConstPtr<uint8> bytes, int64 size, UnsafePtr<int64> out);
-extern fn int64 audiotests_drwav_read(UnsafeConstPtr<uint8> bytes, int64 size, UnsafePtr<float32> out, int64 frames);
+extern fn int32 audiotests_drwav_info(UnsafePtr<const uint8> bytes, int64 size, UnsafePtr<int64> out);
+extern fn int64 audiotests_drwav_read(UnsafePtr<const uint8> bytes, int64 size, UnsafePtr<float32> out, int64 frames);
 
 // ---- the fixtures -----------------------------------------------------------------------------------------------------
 

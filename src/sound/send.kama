@@ -23,7 +23,7 @@
 
 import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioParam, audio::mix::MixerKey, audio::mix::inRange,
          audio::mix::MixerState, audio::mix::MixLevel, audio::mix::Curve, audio::graph::NodeHold,
-         Bus, GameParameter, CurvePoint, std::collections::ConstView, std::memory::Shared, std::memory::replace };
+         Bus, GameParameter, CurvePoint, std::collections::View, std::memory::Shared, std::memory::replace };
 
 export { Send, SendOptions };
 
@@ -105,7 +105,7 @@ type resource SendState {
     }
 
     // Where this state is: what tells one send from another.
-    public unsafe const fn UnsafeConstPtr<SendState> where() { return addr(of: this); }
+    public unsafe const fn UnsafePtr<const SendState> where() { return addr(of: this); }
 
     // A copy of its return.
     public fn Bus returnCopy() { return copy this.into; }
@@ -185,13 +185,13 @@ type resource SendState {
     }
 
     // Where its mixer's state is: its return's.
-    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.into.mixerFor(key: MixerKey.mint()); }
+    public unsafe const fn UnsafePtr<const MixerState> mixerAt() { return this.into.mixerFor(key: MixerKey.mint()); }
 
     // What curves drove of it let go at the mixer's next update (decision 133).
     ~SendState() { if (this.reached.isSome()) { this.into.stirFor(key: MixerKey.mint()); } }
 
     // Whether the mixer whose state is at `mixer` made it: its return's.
-    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.into.madeBy(key: MixerKey.mint(), mixer: mixer); }
+    public unsafe const fn bool madeBy(UnsafePtr<const MixerState> mixer) { return this.into.madeBy(key: MixerKey.mint(), mixer: mixer); }
 
     // Whether its return's mix reaches the bus of `target`'s serial, or a later send's of its bus does (`Bus.reaches`).
     public fn bool reaches(MixerKey key, int64 target, int64 stamp) {
@@ -297,7 +297,7 @@ type resource Send implements Copyable<This>(bare: give) {
 
     // Has `parameter` change its level by a curve in dB through `points`, as `Bus.setGainCurve` does a bus's: a key's
     // too, how hard it drives its compressor. `Bus.setGainCurve`'s refusals.
-    public unsafe fn Result<Unit, AudioError> setLevelCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
+    public unsafe fn Result<Unit, AudioError> setLevelCurve(ref GameParameter parameter, View<const CurvePoint> points) {
         Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points, voices: false);
         Curve curve = match (give made) {
             case Ok(value: x): give x;
@@ -320,7 +320,7 @@ type resource Send implements Copyable<This>(bare: give) {
     // Its level as snapshots reach it (decision 133), and whether the mixer whose state is at `mixer` made it.
     public fn Result<Shared<MixLevel, AudioMemory>, AudioError> mixLevelFor(MixerKey key) { return this.state.mixLevel(); }
 
-    public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
+    public unsafe const fn bool madeBy(MixerKey key, UnsafePtr<const MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
 
     // Whether its bus's chain feeds it, rather than its bus's level.
     public const fn bool tappedFor(MixerKey key) { return this.state.tapped(); }

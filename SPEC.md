@@ -1090,7 +1090,7 @@ deleted once nothing references it and then disconnects its outputs).
 - **What it answers:** `sampleRate()`, in Hz; `length()`, the frames each channel holds; `duration()`, in seconds, a
   `float64`; and `numberOfChannels()`.
 - **`copyToChannel(source:, channelNumber:, bufferOffset:)`** is Web Audio's: it copies as many frames of `source`, a
-  `ConstView<float32>`, as fit from `bufferOffset`, and leaves the rest of the channel, and every other, untouched;
+  `View<const float32>`, as fit from `bufferOffset`, and leaves the rest of the channel, and every other, untouched;
   an offset at or past the end copies nothing. Its refusals are `copyFromChannel`'s, `IndexSize`, writing nothing.
 - **A write into samples a context holds for a playing source goes to a copy** (decision 45): a new block drawn from
   the buffer's memory, its samples copied, and every handle of the buffer turned to it, while the source plays the
@@ -1550,7 +1550,7 @@ RESEARCH.md § 12).
   - `setValueAtTime(value:, startTime:)`;
   - `linearRampToValueAtTime(value:, endTime:)` and `exponentialRampToValueAtTime(value:, endTime:)`;
   - `setTargetAtTime(target:, startTime:, timeConstant:)`, the time constant in seconds;
-  - `setValueCurveAtTime(values:, startTime:, duration:)`, the values a `ConstView<float32>`, the call `unsafe`, as
+  - `setValueCurveAtTime(values:, startTime:, duration:)`, the values a `View<const float32>`, the call `unsafe`, as
     `copyToChannel` is;
   - `cancelScheduledValues(cancelTime:)` and `cancelAndHoldAtTime(cancelTime:)`;
   - the changes from now (decision 108), each Web Audio's name without "AtTime", taking a duration where it took a time
@@ -5171,7 +5171,7 @@ frame 385. Each is proved by mutation (§ Proved by mutation, The mixer's pool):
 **A sound decoded on one thread and played from another,** as a game's loader does: an `AudioBuffer` cannot cross, since
 its handles share its samples by a count one thread keeps, and its memory is the program's, whose callbacks one thread
 may call.
-- **`decodeSamples(audioData:)` decodes the whole now, on the calling thread,** from a `ConstView<uint8>` it reads and does
+- **`decodeSamples(audioData:)` decodes the whole now, on the calling thread,** from a `View<const uint8>` it reads and does
   not keep, and answers `Result<AudioSamples, AudioError>`: `Encoding` and `NotSupported` as `decodeAudioData` answers
   them, and `OutOfMemory` with no room for the samples, which are the global heap's. It never converts the rate either.
 - **`AudioSamples` is the samples of a sound no buffer holds yet,** owned outright and `Sendable`, so kama lets it cross to

@@ -6,7 +6,7 @@
 //   with any one of them.
 
 import { Tally, GoldenVerdict, compareGolden, goldenAsset, isGoldenName, renderHash, bufferOf, std::io::IoError,
-         std::io::IoErrorKind, std::collections::View, std::collections::ConstView, audio::AudioBuffer, audio::AudioError };
+         std::io::IoErrorKind, std::collections::View, audio::AudioBuffer, audio::AudioError };
 
 export { goldenTests };
 
@@ -31,7 +31,7 @@ fn Result<string, IoError> text(string s) { return Result::Ok(value: give s); }
 fn Result<string, IoError> failing(IoErrorKind kind) { return Result::Err(error: IoError.make(kind: kind)); }
 
 // Writes `values` into `channel` of `b`; false when the write was refused.
-unsafe fn bool put(ref AudioBuffer b, int32 channel, ConstView<float32> values) {
+unsafe fn bool put(ref AudioBuffer b, int32 channel, View<const float32> values) {
     Result<Unit, AudioError> r = b.copyToChannel(source: values, channelNumber: channel, bufferOffset: 0);
     return match (r) { case Ok(value: u): true; case Err(error: e): false; };
 }

@@ -55,7 +55,7 @@ type resource SampleData {
 
     // Where the first channel's first frame is: what the audio side reads, channel after channel (decision 44), and what
     // a write window writes (decision 48).
-    public unsafe const fn UnsafeConstPtr<float32> first() { return this.data; }
+    public unsafe const fn UnsafePtr<const float32> first() { return this.data; }
 
     public unsafe fn UnsafePtr<float32> firstMut() { return this.data; }
 
@@ -72,7 +72,7 @@ type resource SampleData {
     // after the one before, into its channels from `frame`: one `copyElements` a channel, a `memcpy`, where a sample at
     // a time was two checked calls each (AUD-44). False when the run does not fit each channel or `stride`, and then
     // nothing is written.
-    public unsafe fn bool writeRuns(UnsafeConstPtr<float32> from, int64 stride, int64 frame, int64 frames) {
+    public unsafe fn bool writeRuns(UnsafePtr<const float32> from, int64 stride, int64 frame, int64 frames) {
         if (frame < 0 || frames < 1 || frames > stride || frame + frames > this.frameCount) { return false; }
         int64 channels = cast<int64>(this.channelCount);
         int64 channel = 0;
@@ -135,7 +135,7 @@ type resource Samples {
 
     public const fn float32 sampleRate() { return this.current.sampleRate(); }
 
-    public unsafe const fn UnsafeConstPtr<float32> first() { return this.current.first(); }
+    public unsafe const fn UnsafePtr<const float32> first() { return this.current.first(); }
 
     public unsafe fn UnsafePtr<float32> firstMut() { return this.current.firstMut(); }
 
@@ -149,7 +149,7 @@ type resource Samples {
 
     // Copies a run of each channel from `from` into the block the handles see, in place: the render's own output
     // (AUD-44), as `write` writes a sample.
-    public unsafe fn bool writeRuns(UnsafeConstPtr<float32> from, int64 stride, int64 frame, int64 frames) {
+    public unsafe fn bool writeRuns(UnsafePtr<const float32> from, int64 stride, int64 frame, int64 frames) {
         return this.current.writeRuns(from: from, stride: stride, frame: frame, frames: frames);
     }
 

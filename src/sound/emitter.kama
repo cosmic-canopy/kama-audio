@@ -70,7 +70,7 @@ type resource EmitterState {
     }
 
     // Whether the mixer whose state is at `mixer` made it.
-    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+    public unsafe const fn bool madeBy(UnsafePtr<const MixerState> mixer) { return this.mixer.where() == mixer; }
 
     public const fn float32 x() { return this.place.x(); }
 
@@ -121,7 +121,7 @@ type resource EmitterState {
     public fn Optional<float32> valueOf(int64 parameter) { return this.place.values().askedOf(parameter: parameter); }
 
     // Where its mixer's state is.
-    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+    public unsafe const fn UnsafePtr<const MixerState> mixerAt() { return this.mixer.where(); }
 
     ~EmitterState() { this.mixer.giveEmitter(); }
 }
@@ -289,7 +289,7 @@ type resource Emitter implements Copyable<This>(bare: give) {
     }
 
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
-    public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
+    public unsafe const fn bool madeBy(MixerKey key, UnsafePtr<const MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
 
     // Where it is, shared, reached with a key only the package mints: what a voice playing at it follows.
     public fn Shared<EmitterPlace, AudioMemory> placeFor(MixerKey key) { return this.state.shared(); }

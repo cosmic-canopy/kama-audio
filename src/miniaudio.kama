@@ -45,7 +45,7 @@ extern fn int64 kama_audio_ma_size();
 extern fn int64 kama_audio_ma_event_bytes();
 extern fn void kama_audio_ma_events(UnsafePtr at, UnsafePtr ring, int64 capacity, EventClock now);
 extern fn int32 kama_audio_ma_take_event(UnsafePtr at, UnsafePtr<int64> out);
-extern fn int64 kama_audio_ma_events_dropped(UnsafeConstPtr<uint8> at);
+extern fn int64 kama_audio_ma_events_dropped(UnsafePtr<const uint8> at);
 extern fn void kama_audio_ma_notify(UnsafePtr at, int32 type);
 extern fn int32 kama_audio_ma_stop_behind(UnsafePtr at);
 extern fn void kama_audio_ma_answer_next_open(UnsafePtr at, int32 result);
@@ -54,18 +54,18 @@ extern fn int32 kama_audio_ma_make(UnsafePtr at, int32 nullOutput);
 extern fn int32 kama_audio_ma_outputs(UnsafePtr at);
 extern fn int32 kama_audio_ma_open(UnsafePtr at, int32 channels, int64 period, DeviceRender render, UnsafePtr user,
                                    ClockNote note, UnsafePtr noteUser);
-extern fn int64 kama_audio_ma_rate(UnsafeConstPtr<uint8> at);
-extern fn int64 kama_audio_ma_period(UnsafeConstPtr<uint8> at);
-extern fn int64 kama_audio_ma_heard_after(UnsafeConstPtr<uint8> at);
-extern fn int64 kama_audio_ma_entry_latency(UnsafeConstPtr<uint8> at);
-extern fn int32 kama_audio_ma_counts(UnsafeConstPtr<uint8> at);
-extern fn int64 kama_audio_ma_stamped(UnsafeConstPtr<uint8> at);
-extern fn int32 kama_audio_ma_clocked_backend(UnsafeConstPtr<uint8> at);
+extern fn int64 kama_audio_ma_rate(UnsafePtr<const uint8> at);
+extern fn int64 kama_audio_ma_period(UnsafePtr<const uint8> at);
+extern fn int64 kama_audio_ma_heard_after(UnsafePtr<const uint8> at);
+extern fn int64 kama_audio_ma_entry_latency(UnsafePtr<const uint8> at);
+extern fn int32 kama_audio_ma_counts(UnsafePtr<const uint8> at);
+extern fn int64 kama_audio_ma_stamped(UnsafePtr<const uint8> at);
+extern fn int32 kama_audio_ma_clocked_backend(UnsafePtr<const uint8> at);
 extern fn int32 kama_audio_ma_start(UnsafePtr at);
 extern fn int32 kama_audio_ma_stop(UnsafePtr at);
 extern fn void kama_audio_ma_close(UnsafePtr at);
-extern fn int32 kama_audio_ma_state(UnsafeConstPtr<uint8> at);
-extern fn int64 kama_audio_ma_overloads(UnsafeConstPtr<uint8> at);
+extern fn int32 kama_audio_ma_state(UnsafePtr<const uint8> at);
+extern fn int64 kama_audio_ma_overloads(UnsafePtr<const uint8> at);
 
 // A miniaudio device's make: the null device or the platform's own, and the program's memory.
 type value MiniaudioDeviceOptions {
@@ -87,7 +87,7 @@ type resource SeamBlock {
 
     public unsafe const fn UnsafePtr place() { return this.at; }
 
-    public unsafe const fn UnsafeConstPtr<uint8> reading() { return cast<UnsafeConstPtr<uint8>>(this.at); }
+    public unsafe const fn UnsafePtr<const uint8> reading() { return cast<UnsafePtr<const uint8>>(this.at); }
 
     unsafe ~SeamBlock() {
         kama_audio_ma_close(at: this.at);

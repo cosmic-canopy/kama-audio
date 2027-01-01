@@ -85,7 +85,7 @@ import { audio::AudioError, audio::AudioMemory, audio::GainNode, audio::AudioPar
          audio::EffectChain, audio::MeterNode, audio::MeterOptions, audio::mix::MixerState, audio::mix::MixerKey,
          audio::mix::MixLevel, audio::mix::Curve,
          audio::mix::inRange, audio::graph::meterTimesIn, audio::graph::NodeHold, SoundMixer, Send, SendOptions,
-         GameParameter, CurvePoint, BusRecord, SoundAssets, std::collections::ConstView, std::memory::Shared, std::memory::replace };
+         GameParameter, CurvePoint, BusRecord, SoundAssets, std::collections::View, std::memory::Shared, std::memory::replace };
 
 export { Bus, BusOptions };
 
@@ -164,7 +164,7 @@ type resource BusState {
     }
 
     // Whether the mixer whose state is at `mixer` made it.
-    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+    public unsafe const fn bool madeBy(UnsafePtr<const MixerState> mixer) { return this.mixer.where() == mixer; }
 
     public const fn float32 gain() { return this.set; }
 
@@ -314,7 +314,7 @@ type resource BusState {
     // ---- its sends (decision 133) -------------------------------------------------------------------------------------
 
     // Where its mixer's state is, and its memory, which a send's state is drawn from.
-    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+    public unsafe const fn UnsafePtr<const MixerState> mixerAt() { return this.mixer.where(); }
 
     public const fn AudioMemory memory() { return this.mixer.memory(); }
 
@@ -635,7 +635,7 @@ type resource Bus implements Copyable<This>(bare: give) {
     // 133), no points taking that out: `gain()` stays as set, and the change glides over 10 ms as the parameter moves.
     // `Range` for a point not finite, or one whose `at` is below the one's before it; `InvalidAccess` for a parameter
     // of another mixer; `OutOfMemory` with no room in the mixer's memory; and then nothing changes.
-    public unsafe fn Result<Unit, AudioError> setGainCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
+    public unsafe fn Result<Unit, AudioError> setGainCurve(ref GameParameter parameter, View<const CurvePoint> points) {
         Result<Curve, AudioError> made = parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points, voices: false);
         Curve curve = match (give made) {
             case Ok(value: x): give x;
@@ -798,10 +798,10 @@ type resource Bus implements Copyable<This>(bare: give) {
     public const fn AudioMemory memoryFor(MixerKey key) { return this.state.memory(); }
 
     // Where its mixer's state is, reached with a key only the package mints.
-    public unsafe const fn UnsafeConstPtr<MixerState> mixerFor(MixerKey key) { return this.state.mixerAt(); }
+    public unsafe const fn UnsafePtr<const MixerState> mixerFor(MixerKey key) { return this.state.mixerAt(); }
 
     // Whether the mixer whose state is at `mixer` made it, reached with a key only the package mints.
-    public unsafe const fn bool madeBy(MixerKey key, UnsafeConstPtr<MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
+    public unsafe const fn bool madeBy(MixerKey key, UnsafePtr<const MixerState> mixer) { return this.state.madeBy(mixer: mixer); }
 
     // How loud a voice on it is heard through it, the sum of every path from it to the destination, its parents' and its
     // sends' (decision 103, as amended on 2026-12-26), as last set, reached with a key only the package mints: what a

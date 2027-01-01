@@ -15,7 +15,7 @@ import { Tally, takes, timeOf, golden, named, rowsHeldIn, countedIn, audioHeldIn
          audio::AudioError, audio::AudioBuffer, audio::AudioBufferOptions, audio::AudioDestinationNode,
          audio::AudioBufferSourceNode, audio::AudioBufferSourceOptions, audio::DynamicsCompressorNode,
          audio::DynamicsCompressorOptions, audio::MakeupGainOptions, audio::GainNode, audio::AudioParam,
-         audio::RenderRequest, audio::RenderStatus, std::collections::DynamicArray, std::collections::ConstView,
+         audio::RenderRequest, audio::RenderStatus, std::collections::DynamicArray, std::collections::View,
          std::memory::replace };
 
 export { compressorTests, noiseAt, Settings, Reference, Play, playOf, optionsOf, Case, Run, kernelsIn, asReference,
@@ -26,7 +26,7 @@ extern "compressor_ref.h";
 extern fn UnsafePtr audiotests_compressor_new(float32 rate, int32 channels);
 extern fn void audiotests_compressor_free(UnsafePtr c);
 extern fn void audiotests_compressor_settle(UnsafePtr c);
-extern fn void audiotests_compressor_process(UnsafePtr c, UnsafeConstPtr<float32> input, UnsafeConstPtr<float32> key,
+extern fn void audiotests_compressor_process(UnsafePtr c, UnsafePtr<const float32> input, UnsafePtr<const float32> key,
                                              int32 keyChannels, UnsafePtr<float32> output, int32 channels, int32 frames,
                                              float32 threshold, float32 knee, float32 ratio, float32 attack,
                                              float32 release, int32 automatic, float32 makeup);
@@ -34,7 +34,7 @@ extern fn float32 audiotests_compressor_reduction(UnsafePtr c);
 extern fn void audiotests_compressor_clear_lines(UnsafePtr c, int32 from, int32 to);
 extern fn float32 audiotests_compressor_makeup(float32 threshold, float32 knee, float32 ratio);
 extern fn float32 audiotests_compressor_attenuation(float32 threshold, float32 knee, float32 ratio, float32 level);
-extern fn UnsafeConstPtr<float32> audiotests_chrome_noise(UnsafePtr<int32> frames);
+extern fn UnsafePtr<const float32> audiotests_chrome_noise(UnsafePtr<int32> frames);
 
 comptime int32 KERNELS = 4;   // the engine's seam: the compressors whose kernel the last quantum ran
 
@@ -63,12 +63,12 @@ type resource Reference {
     public unsafe fn void settle() { audiotests_compressor_settle(c: this.at); }
 
     // One quantum of 128 frames of `channels` channels from `input` into `output`, each channel 128 after the last.
-    public unsafe fn void quantum(UnsafeConstPtr<float32> input, UnsafePtr<float32> output, int32 channels, Settings s) {
+    public unsafe fn void quantum(UnsafePtr<const float32> input, UnsafePtr<float32> output, int32 channels, Settings s) {
         this.keyed(input: input, key: input, keyChannels: -1, output: output, channels: channels, s: s);
     }
 
     // The same with a key of `keyChannels` channels, laid out as the input's, its detector's alone, or, below 0, none.
-    public unsafe fn void keyed(UnsafeConstPtr<float32> input, UnsafeConstPtr<float32> key, int32 keyChannels,
+    public unsafe fn void keyed(UnsafePtr<const float32> input, UnsafePtr<const float32> key, int32 keyChannels,
                                 UnsafePtr<float32> output, int32 channels, Settings s) {
         audiotests_compressor_process(c: this.at, input: input, key: key, keyChannels: keyChannels, output: output,
                                       channels: channels, frames: 128, threshold: s.threshold, knee: s.knee, ratio: s.ratio,
@@ -405,8 +405,8 @@ unsafe fn string asReference(Case k, ref Run run) {
         if (silent) { channels = last; }
         if (fed) {
             if (channels < last) { reference.clearLines(from: channels, to: last); }
-            reference.keyed(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])),
-                            key: cast<UnsafeConstPtr<float32>>(addr(of: key[0])), keyChannels: heard,
+            reference.keyed(input: cast<UnsafePtr<const float32>>(addr(of: input[0])),
+                            key: cast<UnsafePtr<const float32>>(addr(of: key[0])), keyChannels: heard,
                             output: addr(of: output[0]), channels: channels, s: s);
             last = channels;
         } else {
@@ -694,7 +694,7 @@ unsafe fn string automaticLocked() {
 // rendered it: its first 4,800 frames are Chrome 157's own, bit for bit.
 unsafe fn string chromeAnchor() {
     InlineArray<int32>#(1) count = [0; (1)];
-    UnsafeConstPtr<float32> chrome = audiotests_chrome_noise(frames: addr(of: count[0]));
+    UnsafePtr<const float32> chrome = audiotests_chrome_noise(frames: addr(of: count[0]));
     int64 frames = cast<int64>(count[0]);
     int64 length = 4864;
     OfflineAudioContextOptions o = OfflineAudioContextOptions.make(length: length, sampleRate: 48000);
@@ -1133,10 +1133,10 @@ unsafe fn string mutedAfreshAt(int64 at) {
             f = f + 1;
         }
         if (q < at) {
-            before.quantum(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])), output: addr(of: output[0]), channels: 2, s: s);
+            before.quantum(input: cast<UnsafePtr<const float32>>(addr(of: input[0])), output: addr(of: output[0]), channels: 2, s: s);
         }
         if (q >= at + 4) {
-            afresh.quantum(input: cast<UnsafeConstPtr<float32>>(addr(of: input[0])), output: addr(of: output[0]), channels: 2, s: s);
+            afresh.quantum(input: cast<UnsafePtr<const float32>>(addr(of: input[0])), output: addr(of: output[0]), channels: 2, s: s);
         }
         int32 ch = 0;
         while (ch < 2) {

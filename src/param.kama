@@ -27,7 +27,7 @@
 //   that would change it as `InvalidState`, Web Audio's `InvalidStateError`, before any other refusal, changing nothing;
 //   its smoothing time's set too, since it can never set a value. Its value reads what the node set.
 
-import { audio::graph::NodeHold, audio::graph::ContextKey, AudioError, std::collections::ConstView };
+import { audio::graph::NodeHold, audio::graph::ContextKey, AudioError, std::collections::View };
 
 export { AudioParam };
 
@@ -146,7 +146,7 @@ type resource AudioParam implements Copyable<This>(bare: give) {
     // duration not above 0, or anything not finite, is `Range`; `NotSupported` over another event, and any event inside
     // it. Its values take a place among the context's buffers, `TooManyBuffers` with none left, and a block of its
     // memory, `OutOfMemory` with no room, until the render is past them (decisions 44 and 51).
-    public unsafe fn Result<Unit, AudioError> setValueCurveAtTime(ConstView<float32> values, float64 startTime, float64 duration) {
+    public unsafe fn Result<Unit, AudioError> setValueCurveAtTime(View<const float32> values, float64 startTime, float64 duration) {
         match (this.lockedOut()) { case Some(value: e): { return Result::Err(error: e); } case None: { } };
         return this.hold.curveAt(index: this.index, values: values, startTime: startTime, duration: duration);
     }

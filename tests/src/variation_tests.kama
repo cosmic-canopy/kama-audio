@@ -20,7 +20,7 @@ import { roomFor, Tally, named, readyIn, playRefused, filledOf, bufferOf,
          audio::AudioParam, std::math::pow,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
          audio::sound::SoundOptions, audio::sound::PickRule, audio::sound::StealRule, audio::sound::Variation,
-         audio::sound::Voice, std::collections::DynamicArray, std::collections::ConstView, std::random::Rng };
+         audio::sound::Voice, std::collections::DynamicArray, std::collections::View, std::random::Rng };
 
 export { variationTests, voicesSeededIn, spreadFrom, levelAt };
 
@@ -55,7 +55,7 @@ fn float32 levelOf(isize k) { return cast<float32>(k + 1) / 16; }
 
 // A sound in `mixer` of one variation for each of `weights`, the `k`th 64 frames of levelOf(k), playing as `options`
 // says.
-unsafe fn Result<Sound, AudioError> weightedIn(ref Mixer<OfflineAudioContext> mixer, ConstView<float32> weights,
+unsafe fn Result<Sound, AudioError> weightedIn(ref Mixer<OfflineAudioContext> mixer, View<const float32> weights,
                                                SoundOptions options) {
     DynamicArray<Variation> list = DynamicArray::<Variation>.empty();
     isize k = 0;
@@ -153,7 +153,7 @@ fn DynamicArray<bool> allTaken(isize count) {
 
 // Whether variation `i` of `weights` is open to a pick by `rule`, the last played `last`, `heard` of them weighted above
 // 0, and a shuffle's round having played those `spent` marks.
-fn bool openTo(ConstView<float32> weights, PickRule rule, isize i, isize last, isize heard, const ref DynamicArray<bool> spent) {
+fn bool openTo(View<const float32> weights, PickRule rule, isize i, isize last, isize heard, const ref DynamicArray<bool> spent) {
     if (!(weights[i] > 0)) { return false; }
     bool notLast = i != last || heard == 1;
     return match (rule) {
@@ -167,7 +167,7 @@ fn bool openTo(ConstView<float32> weights, PickRule rule, isize i, isize last, i
 // The variation each of a sound's plays picks, by the rules alone: `weights`, picked by `rule`, from a stream of `seed`,
 // each play taken or refused as `taken` says (a refused play's pick is answered too). A draw is taken only where the rule
 // has a choice, and where the sound is in its picks is kept only at a play taken.
-fn DynamicArray<isize> expectedOf(ConstView<float32> weights, PickRule rule, uint64 seed, ConstView<bool> taken) {
+fn DynamicArray<isize> expectedOf(View<const float32> weights, PickRule rule, uint64 seed, View<const bool> taken) {
     Rng g = Rng.fromSeed(seed: seed);
     isize n = weights.length();
     isize heard = 0;

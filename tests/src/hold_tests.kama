@@ -17,7 +17,7 @@ import { Tally, named, takes, refuses, constantIn, holds, audioHeldIn, forgeIn, 
          audio::OfflineAudioContext, audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer,
          audio::RenderRequest, audio::RenderStatus, audio::ConstantSourceNode, audio::AudioDestinationNode,
          audio::GainNode, audio::sound::Mixer, audio::sound::Sound, audio::sound::SoundOptions,
-         audio::sound::Variation, audio::sound::Voice, std::collections::DynamicArray, std::collections::ConstView };
+         audio::sound::Variation, audio::sound::Voice, std::collections::DynamicArray, std::collections::View };
 
 export { holdTests };
 
@@ -69,7 +69,7 @@ fn Optional<AudioBuffer> finishedIn(ref OfflineAudioContext context, ref RenderR
 
 // "" when the render reads `want` over each span [from, to) of `ranges`, three numbers a span: from, to, and the value
 // times 1,000, so 750 is 0.75; or the first that does not.
-unsafe fn string readsOver(ref AudioBuffer b, ConstView<int64> ranges) {
+unsafe fn string readsOver(ref AudioBuffer b, View<const int64> ranges) {
     isize i = 0;
     while (i + 2 < ranges.length()) {
         float32 want = cast<float32>(ranges[i + 2]) / 1000;

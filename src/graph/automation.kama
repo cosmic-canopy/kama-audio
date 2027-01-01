@@ -59,7 +59,7 @@ type value Shape {
 // A curve, at its buffer's slot: its values, how many, the frames they run over, and its buffer's id; and, on the list
 // of the curves that have left, the slot after it.
 type value Curve {
-    public UnsafeConstPtr<float32> values = null;
+    public UnsafePtr<const float32> values = null;
     public int64 count = 0;
     public int64 frames = 0;
     public int64 buffer = 0;
@@ -255,7 +255,7 @@ type resource Automation {
     // A curve at `frame` over the `count` values of `buffer`, up to the event after it, at its end's frame: false with no
     // room, and the curve has left. Its end was sent first, so an event is there, but for a command no call sends, which
     // has left at once. One whose end the rule has dropped is dropped itself as it lands, the event after having begun.
-    @noheap public unsafe fn bool addCurve(int64 parameter, int64 frame, int64 buffer, UnsafeConstPtr<float32> values, int64 count) {
+    @noheap public unsafe fn bool addCurve(int64 parameter, int64 frame, int64 buffer, UnsafePtr<const float32> values, int64 count) {
         int64 slot = slotOf(id: buffer);
         this.curves[slot].values = values;
         this.curves[slot].count = count;

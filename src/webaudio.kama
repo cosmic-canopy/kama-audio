@@ -66,31 +66,31 @@ extern fn void kama_audio_web_forget(int32 context);
 extern fn void kama_audio_web_start(int32 context, UnsafePtr block, int64 bytes, int32 channels, int64 events,
                                     DeviceRender render, UnsafePtr user, PagePublish publish, UnsafePtr reading);
 extern fn void kama_audio_web_unwatch(UnsafePtr block);
-extern fn int64 kama_audio_web_room(UnsafeConstPtr<uint8> block);
-extern fn int64 kama_audio_web_offset(UnsafeConstPtr<uint8> block);
+extern fn int64 kama_audio_web_room(UnsafePtr<const uint8> block);
+extern fn int64 kama_audio_web_offset(UnsafePtr<const uint8> block);
 extern fn int32 kama_audio_web_objects();
 extern fn int32 kama_audio_web_contexts();
 extern fn void kama_audio_web_resume(int32 context, UnsafePtr block);
 extern fn void kama_audio_web_suspend(int32 context, UnsafePtr block);
 extern fn void kama_audio_web_guard(UnsafePtr block);
 extern fn void kama_audio_web_close(int32 context, UnsafePtr block);
-extern fn int32 kama_audio_web_state(int32 context, UnsafeConstPtr<uint8> block);
-extern fn int32 kama_audio_web_settled(UnsafeConstPtr<uint8> block);
-extern fn int32 kama_audio_web_step(UnsafeConstPtr<uint8> block);
-extern fn int32 kama_audio_web_closed_at(UnsafeConstPtr<uint8> block);
+extern fn int32 kama_audio_web_state(int32 context, UnsafePtr<const uint8> block);
+extern fn int32 kama_audio_web_settled(UnsafePtr<const uint8> block);
+extern fn int32 kama_audio_web_step(UnsafePtr<const uint8> block);
+extern fn int32 kama_audio_web_closed_at(UnsafePtr<const uint8> block);
 extern fn int32 kama_audio_web_keeps();
-extern fn void kama_audio_web_timestamp(int32 context, UnsafeConstPtr<uint8> block, UnsafePtr<int64> out);
+extern fn void kama_audio_web_timestamp(int32 context, UnsafePtr<const uint8> block, UnsafePtr<int64> out);
 extern fn void kama_audio_web_underruns(int32 context, UnsafePtr<int64> out);
 extern fn void kama_audio_web_hint(int32 context, UnsafePtr<float64> out);
 extern fn int64 kama_audio_web_page_count(int32 which);
 extern fn void kama_audio_web_start_page(int32 context, UnsafePtr block, int32 channels, int64 events,
-                                         UnsafeConstPtr<cchar> module);
+                                         UnsafePtr<const cchar> module);
 extern fn int32 kama_audio_web_take_event(UnsafePtr block, UnsafePtr<int64> out);
-extern fn int64 kama_audio_web_events_dropped(UnsafeConstPtr<uint8> block);
+extern fn int64 kama_audio_web_events_dropped(UnsafePtr<const uint8> block);
 extern fn void kama_audio_web_tell_error(int32 context);
 extern fn void kama_audio_web_suspend_behind(int32 context);
-extern fn void kama_audio_web_page_post(UnsafePtr block, UnsafeConstPtr<uint8> head, isize bytes,
-                                        UnsafeConstPtr<PageSegment> segments, isize count);
+extern fn void kama_audio_web_page_post(UnsafePtr block, UnsafePtr<const uint8> head, isize bytes,
+                                        UnsafePtr<const PageSegment> segments, isize count);
 extern fn isize kama_audio_web_page_receive(UnsafePtr block, UnsafePtr<uint8> into, isize capacity);
 extern fn int64 kama_audio_web_page_newest(UnsafePtr block, int64 at);
 
@@ -100,7 +100,7 @@ comptime int32 PAGED = 2;
 comptime int32 UNHEARD = -2;   // what the page's make answers where it has no output, whatever is asked
 
 // The page route's port (decision 71): the seam's, `user` the device's block.
-unsafe fn void webPagePost(UnsafePtr user, UnsafeConstPtr<uint8> head, isize bytes, UnsafeConstPtr<PageSegment> segments,
+unsafe fn void webPagePost(UnsafePtr user, UnsafePtr<const uint8> head, isize bytes, UnsafePtr<const PageSegment> segments,
                            isize count) {
     kama_audio_web_page_post(block: user, head: head, bytes: bytes, segments: segments, count: count);
 }
@@ -326,7 +326,7 @@ type resource WebAudioDevice implements AudioDevice {
     // when its worklet could not be started. A device closed before it was opened is `Closed`.
     public unsafe const fn DeviceState state() {
         if (this.context == 0) { return this.closing ? DeviceState::Closed : DeviceState::Unopened; }
-        int32 s = kama_audio_web_state(context: this.context, block: cast<UnsafeConstPtr<uint8>>(this.block));
+        int32 s = kama_audio_web_state(context: this.context, block: cast<UnsafePtr<const uint8>>(this.block));
         if (s == 1) { return DeviceState::Running; }
         if (s == 2) { return DeviceState::Closed; }
         return DeviceState::Stopped;
@@ -340,7 +340,7 @@ type resource WebAudioDevice implements AudioDevice {
             return this.latest[0].header().heard;
         }
         InlineArray<int64>#(4) got = [0; (4)];
-        kama_audio_web_timestamp(context: this.context, block: cast<UnsafeConstPtr<uint8>>(this.block),
+        kama_audio_web_timestamp(context: this.context, block: cast<UnsafePtr<const uint8>>(this.block),
                                  out: addr(of: got[0]));
         if (got[0] == 0) { return t; }
         t.known = true;
@@ -374,7 +374,7 @@ type resource WebAudioDevice implements AudioDevice {
 
     public unsafe const fn int64 eventsDropped() {
         if (this.block == null) { return 0; }
-        return kama_audio_web_events_dropped(block: cast<UnsafeConstPtr<uint8>>(this.block));
+        return kama_audio_web_events_dropped(block: cast<UnsafePtr<const uint8>>(this.block));
     }
 
     public unsafe fn DeviceUnderruns underruns() {
@@ -403,13 +403,13 @@ type resource WebAudioDevice implements AudioDevice {
     // asked, 3 its processor made, 4 ended.
     private unsafe const fn int32 startStep() {
         if (this.block == null) { return 0; }
-        return kama_audio_web_step(block: cast<UnsafeConstPtr<uint8>>(this.block));
+        return kama_audio_web_step(block: cast<UnsafePtr<const uint8>>(this.block));
     }
 
     // Its start's step when the page's close was made (decision 80): 4, once the start had ended, or 0 before a close.
     private unsafe const fn int32 closedAtStep() {
         if (this.block == null) { return 0; }
-        return kama_audio_web_closed_at(block: cast<UnsafeConstPtr<uint8>>(this.block));
+        return kama_audio_web_closed_at(block: cast<UnsafePtr<const uint8>>(this.block));
     }
 
     // The block's head, the control block and its events' ring, before the worklet's stack: 0 before the open.
@@ -469,14 +469,14 @@ type resource WebAudioDevice implements AudioDevice {
     // The stack left below the worklet's first callback, in bytes, or -1 before it (decision 68).
     private unsafe const fn int64 stackRoom() {
         if (this.context == 0) { return -1; }
-        return kama_audio_web_room(block: cast<UnsafeConstPtr<uint8>>(this.block));
+        return kama_audio_web_room(block: cast<UnsafePtr<const uint8>>(this.block));
     }
 
     // Where it places its frames on the context's clock, the context's frame less its own (decisions 58 and 125), or -1
     // before its first callback.
     private unsafe const fn int64 framesPlaced() {
         if (this.context == 0) { return -1; }
-        return kama_audio_web_offset(block: cast<UnsafeConstPtr<uint8>>(this.block));
+        return kama_audio_web_offset(block: cast<UnsafePtr<const uint8>>(this.block));
     }
 
     // The close's guard alone, the page's context still running: no render follows its return (decision 66).
@@ -491,7 +491,7 @@ type resource WebAudioDevice implements AudioDevice {
     unsafe ~WebAudioDevice() {
         if (this.context == 0) { return; }
         kama_audio_web_close(context: this.context, block: this.block);
-        bool settled = kama_audio_web_settled(block: cast<UnsafeConstPtr<uint8>>(this.block)) != 0
+        bool settled = kama_audio_web_settled(block: cast<UnsafePtr<const uint8>>(this.block)) != 0
                        && kama_audio_web_keeps() == 0;
         kama_audio_web_unwatch(block: this.block);
         if (settled) { this.memory.deallocate(pointer: this.block, bytes: cast<usize>(this.bytes), align: ALIGN); }

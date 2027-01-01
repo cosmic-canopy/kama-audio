@@ -24,9 +24,9 @@ extern "kama_audio_far.h";
 extern fn void kama_audio_far_head(UnsafePtr user, int64 message, UnsafePtr<uint8> into, int64 bytes);
 extern fn void kama_audio_far_copy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats);
 extern fn void kama_audio_far_release(UnsafePtr user, int64 message);
-extern fn void kama_audio_far_post(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count);
+extern fn void kama_audio_far_post(UnsafePtr user, UnsafePtr<const uint8> bytes, isize count);
 extern fn int32 kama_audio_far_ready(UnsafePtr user);
-extern fn void kama_audio_far_out(UnsafeConstPtr<float32> block, int32 channels, int32 frames);
+extern fn void kama_audio_far_out(UnsafePtr<const float32> block, int32 channels, int32 frames);
 
 unsafe fn void farCopy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32> into, int64 floats) {
     kama_audio_far_copy(user: user, message: message, at: at, into: into, floats: floats);
@@ -34,7 +34,7 @@ unsafe fn void farCopy(UnsafePtr user, int64 message, int64 at, UnsafePtr<float3
 
 unsafe fn void farRelease(UnsafePtr user, int64 message) { kama_audio_far_release(user: user, message: message); }
 
-unsafe fn void farPost(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count) {
+unsafe fn void farPost(UnsafePtr user, UnsafePtr<const uint8> bytes, isize count) {
     kama_audio_far_post(user: user, bytes: bytes, count: count);
 }
 

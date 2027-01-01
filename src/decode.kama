@@ -18,7 +18,7 @@
 
 import { audio::codec::PcmLayout, audio::codec::wavLayout, audio::codec::wavFrames, audio::graph::Samples,
          audio::graph::samplesFrom, audio::graph::shapeSupported, AudioBuffer, AudioError, AudioMemory, AudioSamples,
-         std::collections::DynamicArray, std::collections::ConstView, std::memory::AllocError, std::memory::Shared };
+         std::collections::DynamicArray, std::collections::View, std::memory::AllocError, std::memory::Shared };
 
 export { decodeAudioData, decodeSamples, DecodeRequest, DecodeStatus, DecodeOptions };
 
@@ -86,7 +86,7 @@ unsafe fn Result<DecodeRequest, AudioError> decodeAudioData(DynamicArray<uint8> 
 }
 
 // Decodes all of `audioData` now, on the calling thread, which may be any: the samples, owned outright.
-unsafe fn Result<AudioSamples, AudioError> decodeSamples(ConstView<uint8> audioData) {
+unsafe fn Result<AudioSamples, AudioError> decodeSamples(View<const uint8> audioData) {
     PcmLayout layout = wavLayout(b: audioData);
     if (!layout.known) { return Result::Err(error: AudioError::Encoding); }
     float32 rate = cast<float32>(layout.rate);

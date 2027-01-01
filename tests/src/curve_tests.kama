@@ -14,7 +14,7 @@ import { Tally, golden, named, bufferSourceIn, bufferOf, countedIn, flushSends, 
          rendered, holds, timeOf, playing, sampleAt, near, finished, audio::AudioEngineStats, audio::OfflineAudioContext,
          audio::OfflineAudioContextOptions, audio::AudioError, audio::AudioBuffer, audio::AudioBufferSourceNode,
          audio::AudioBufferSourceOptions, audio::AudioDestinationNode, audio::AudioMemory, audio::AudioParam,
-         audio::ConstantSourceNode, audio::GainNode, audio::RenderRequest, std::collections::ConstView,
+         audio::ConstantSourceNode, audio::GainNode, audio::RenderRequest, std::collections::View,
          std::collections::DynamicArray, std::math::exp, std::math::pow };
 
 export { curveTests };

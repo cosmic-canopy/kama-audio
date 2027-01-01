@@ -10,7 +10,7 @@ import { std::collections::DynamicArray, std::encoding::utf8::decodeLossy };
 export { onPage, instancePath, instanceModule };
 
 extern "bench.h";
-extern fn int32 bench_url(UnsafeConstPtr<cchar> path, UnsafePtr<uint8> out, int32 capacity);
+extern fn int32 bench_url(UnsafePtr<const cchar> path, UnsafePtr<uint8> out, int32 capacity);
 
 // The page route's worklet instance, packed from instance/ by the page's build (WEB_PAGE's assets).
 fn string instancePath() { return "/assets/bench-worklet.js"; }

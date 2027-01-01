@@ -28,7 +28,7 @@ import { Tally, core::println, std::app::App, std::app::Lifecycle, std::app::Pac
 export { webPageRun, webPageCountsIn };
 
 extern "page.h";
-extern fn int32 audiotests_url(int32 kind, UnsafeConstPtr<cchar> text, UnsafePtr<uint8> out, int32 capacity);
+extern fn int32 audiotests_url(int32 kind, UnsafePtr<const cchar> text, UnsafePtr<uint8> out, int32 capacity);
 extern fn void audiotests_shadow(float64 placedAt, float64 quantum);
 extern fn void audiotests_unshadow();
 extern fn int32 audiotests_isolated();

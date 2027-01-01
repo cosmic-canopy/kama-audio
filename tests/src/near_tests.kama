@@ -15,7 +15,7 @@ import { Tally, takes, refuses, named, timeOf, filledOf, readyIn, flushSends, sa
          audio::PannerOptions,
          audio::sound::Mixer, audio::sound::MixerOptions, audio::sound::Refusal, audio::sound::Sound,
          audio::sound::SoundOptions, audio::sound::Variation, audio::sound::Voice,
-         std::collections::DynamicArray, std::collections::ConstView, std::math::sqrt, std::math::log10, std::random::Rng };
+         std::collections::DynamicArray, std::collections::View, std::math::sqrt, std::math::log10, std::random::Rng };
 
 export { nearTests, voiceIn, placedWhole, spaceOf };
 

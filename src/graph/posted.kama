@@ -62,7 +62,7 @@ type resource Posted {
         UnsafePtr<uint8> bytes = cast<UnsafePtr<uint8>>(this.head.firstMut());
         putAt::<int64>(bytes: bytes, at: 0, item: OPEN);
         putAt::<FarOptions>(bytes: bytes, at: 8, item: options);
-        this.port.post(head: cast<UnsafeConstPtr<uint8>>(bytes), bytes: cast<isize>(openBytes()), segments: this.segments.first(),
+        this.port.post(head: cast<UnsafePtr<const uint8>>(bytes), bytes: cast<isize>(openBytes()), segments: this.segments.first(),
                        count: 0);
     }
 
@@ -107,7 +107,7 @@ type resource Posted {
         putAt::<int64>(bytes: bytes, at: 0, item: FLUSH);
         putAt::<int64>(bytes: bytes, at: 8, item: this.staged);
         this.outbox.publish();
-        this.port.post(head: cast<UnsafeConstPtr<uint8>>(bytes), bytes: cast<isize>(16 + this.staged * size),
+        this.port.post(head: cast<UnsafePtr<const uint8>>(bytes), bytes: cast<isize>(16 + this.staged * size),
                        segments: this.segments.first(), count: cast<isize>(installs));
         this.sent = this.sent + this.staged;
         this.staged = 0;
@@ -123,12 +123,12 @@ type resource Posted {
             if (got <= 0) {
                 more = false;
             } else {
-                this.apply(bytes: cast<UnsafeConstPtr<uint8>>(into));
+                this.apply(bytes: cast<UnsafePtr<const uint8>>(into));
             }
         }
     }
 
-    unsafe fn void apply(UnsafeConstPtr<uint8> bytes) {
+    unsafe fn void apply(UnsafePtr<const uint8> bytes) {
         int64 drainedNow = getAt::<int64>(bytes: bytes, at: 0);
         int64 events = getAt::<int64>(bytes: bytes, at: 8);
         int64 changed = getAt::<int64>(bytes: bytes, at: 16);

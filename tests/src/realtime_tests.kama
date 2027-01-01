@@ -353,7 +353,7 @@ unsafe fn string convertsAtPeriod(bool interleaved, int64 period) {
                     block[cast<isize>(128 + k)] = sampleOf(b: o, channel: 1, frame: quantum * 128 + k);
                     k = k + 1;
                 }
-                conv.push(input: cast<UnsafeConstPtr<float32>>(addr(of: block[0])), at: 0, channelStride: 128, frames: 128);
+                conv.push(input: cast<UnsafePtr<const float32>>(addr(of: block[0])), at: 0, channelStride: 128, frames: 128);
                 quantum = quantum + 1;
             }
             conv.pull(output: addr(of: out[0]), at: 0, frameStride: 2, channelStride: 1, frames: piece);

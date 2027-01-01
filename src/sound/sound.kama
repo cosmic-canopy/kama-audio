@@ -46,7 +46,7 @@ import { audio::AudioBuffer, audio::AudioError, audio::AudioMemory, audio::GainN
          audio::DistanceModelType, audio::graph::spreadsInRange, audio::mix::MixerState, audio::mix::SnapshotState,
          audio::mix::Curve, audio::mix::Curves, audio::mix::OwnValues,
          audio::mix::Sum, audio::mix::Vantage, GameParameter, CurvePoint, audio::mix::MixerKey, audio::mix::inRange, audio::mix::MOST_FLOAT, Bus, std::memory::Shared,
-         std::collections::ConstView, std::collections::View, std::collections::FixedArray, std::memory::AllocError,
+         std::collections::View, std::collections::FixedArray, std::memory::AllocError,
          std::random::Rng,
          std::math::pow, SoundRecord, CurveRecord, SoundAssets };
 
@@ -236,13 +236,13 @@ type resource SoundState {
     }
 
     // Whether the mixer whose state is at `mixer` made it.
-    public unsafe const fn bool madeBy(UnsafeConstPtr<MixerState> mixer) { return this.mixer.where() == mixer; }
+    public unsafe const fn bool madeBy(UnsafePtr<const MixerState> mixer) { return this.mixer.where() == mixer; }
 
     // Where this state is: what tells one sound from another, every copy of one sharing it.
-    public unsafe const fn UnsafeConstPtr<SoundState> where() { return addr(of: this); }
+    public unsafe const fn UnsafePtr<const SoundState> where() { return addr(of: this); }
 
     // Where its mixer's state is.
-    public unsafe const fn UnsafeConstPtr<MixerState> mixerAt() { return this.mixer.where(); }
+    public unsafe const fn UnsafePtr<const MixerState> mixerAt() { return this.mixer.where(); }
 
     // The bus its plays go to, a copy.
     public fn Bus bus() { return copy this.out; }
@@ -556,7 +556,7 @@ type resource Sound implements Copyable<This>(bare: give) {
     // takes, by its rule, drawing from `rng` where the rule has a choice; reached with a key only the package mints.
     // `InvalidAccess` when another mixer made it, then `TooSoon` inside its cooldown (decision 127), each before anything
     // is drawn. Nothing is kept until `played` says the play was taken.
-    public unsafe fn Result<isize, AudioError> pick(MixerKey key, UnsafeConstPtr<MixerState> mixer, ref Rng rng, int64 frame,
+    public unsafe fn Result<isize, AudioError> pick(MixerKey key, UnsafePtr<const MixerState> mixer, ref Rng rng, int64 frame,
                                                     float64 rate) {
         if (!this.state.madeBy(mixer: mixer)) { return Result::Err(error: AudioError::InvalidAccess); }
         if (this.state.cooling(frame: frame, rate: rate)) { return Result::Err(error: AudioError::TooSoon); }
@@ -585,12 +585,12 @@ type resource Sound implements Copyable<This>(bare: give) {
     // playing and those played later, in place of the curve by it before, no points taking that out: each voice reads
     // its own value of the parameter, else its emitter's, else the mixer's, from its first frame on, and glides over 10
     // ms as that moves. `gain()` stays as made. `Bus.setGainCurve`'s refusals, and then nothing changes.
-    public unsafe fn Result<Unit, AudioError> setGainCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
+    public unsafe fn Result<Unit, AudioError> setGainCurve(ref GameParameter parameter, View<const CurvePoint> points) {
         return this.driveBy(made: parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points, voices: true), pitch: false);
     }
 
     // Has `parameter` change the pitch of every voice of it so, by a curve in cents, added to a play's random pitch.
-    public unsafe fn Result<Unit, AudioError> setPitchCurve(ref GameParameter parameter, ConstView<CurvePoint> points) {
+    public unsafe fn Result<Unit, AudioError> setPitchCurve(ref GameParameter parameter, View<const CurvePoint> points) {
         return this.driveBy(made: parameter.curveFor(key: MixerKey.mint(), mixer: this.state.mixerAt(), points: points, voices: true), pitch: true);
     }
 

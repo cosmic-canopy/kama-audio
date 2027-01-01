@@ -17,7 +17,7 @@
 
 import { audio::graph::Samples, audio::graph::SampleData, audio::graph::samplesFrom, audio::graph::samplesOver,
          audio::graph::shapeSupported, AudioError, AudioMemory, AudioSamples,
-         std::memory::Shared, std::collections::View, std::collections::ConstView };
+         std::memory::Shared, std::collections::View };
 
 export { AudioBuffer, AudioBufferOptions, ChannelsMut, SamplesWritable };
 
@@ -113,7 +113,7 @@ type resource AudioBuffer implements Copyable<This>(bare: give), SamplesWritable
     // Copies `source` into channel `channelNumber` from `bufferOffset`, as many frames as fit, Web Audio's
     // `copyToChannel`: the rest of the channel, and every other, is untouched, and an offset at or past the end copies
     // nothing. `IndexSize` for a channel the buffer does not have or an offset below 0, writing nothing.
-    public unsafe fn Result<Unit, AudioError> copyToChannel(ConstView<float32> source, int32 channelNumber,
+    public unsafe fn Result<Unit, AudioError> copyToChannel(View<const float32> source, int32 channelNumber,
                                                              int64 bufferOffset) {
         if (channelNumber < 0 || channelNumber >= this.samples.channels() || bufferOffset < 0) {
             return Result::Err(error: AudioError::IndexSize);

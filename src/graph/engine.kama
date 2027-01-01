@@ -226,12 +226,12 @@ type value EngineNode {
 // each channel has, how many channels, and its rate. The program side keeps the samples until the last source playing
 // them is done, so the audio side reads them in place and never frees them.
 type value BufferView {
-    public UnsafeConstPtr<float32> data = null;
+    public UnsafePtr<const float32> data = null;
     public int64 frames = 0;
     public int32 channels = 0;
     public float32 rate = 0;
 
-    public unsafe ctor make(UnsafeConstPtr<float32> data, int64 frames, int32 channels, float32 rate) {
+    public unsafe ctor make(UnsafePtr<const float32> data, int64 frames, int32 channels, float32 rate) {
         this.data = data;
         this.frames = frames;
         this.channels = channels;
@@ -825,7 +825,7 @@ type resource Engine {
     // The destination's block of the quantum just rendered, its first `channels` channels of QUANTUM frames each after
     // the one before: what a device is fed. A silent or muted destination's block is cleared first, as `blockAt` reads
     // silence there; the next quantum writes it afresh either way.
-    @noheap public unsafe fn UnsafeConstPtr<float32> outputBlock() {
+    @noheap public unsafe fn UnsafePtr<const float32> outputBlock() {
         int64 slot = this.destinationSlot;
         int64 at = this.sampleAt(slot: slot, channel: 0);
         if (this.outputs[slot].silent || this.outputs[slot].muted) {
@@ -837,7 +837,7 @@ type resource Engine {
             }
         }
         UnsafePtr<float32> first = addr(of: this.blocks[at]);
-        return cast<UnsafeConstPtr<float32>>(first);
+        return cast<UnsafePtr<const float32>>(first);
     }
 
     // The context's channels, the destination's.
@@ -1162,11 +1162,11 @@ type resource Engine {
         bool whole = step == 1 && cast<float64>(start) == position;
         int32 channel = 0;
         while (channel < channels) {
-            UnsafeConstPtr<float32> read = addr(of: v.data[cast<isize>(cast<int64>(channel) * v.frames)]);
+            UnsafePtr<const float32> read = addr(of: v.data[cast<isize>(cast<int64>(channel) * v.frames)]);
             UnsafePtr<float32> out = addr(of: this.blocks[this.sampleAt(slot: slot, channel: cast<int64>(channel)) + first]);
             isize i = 0;
             if (whole) {
-                UnsafeConstPtr<float32> from = addr(of: read[cast<isize>(start)]);
+                UnsafePtr<const float32> from = addr(of: read[cast<isize>(start)]);
                 while (i < n) { out[i] = from[i]; i = i + 1; }
             } else {
                 at = position;
@@ -1300,7 +1300,7 @@ type resource Engine {
             }
         }
         // Each channel through a plain pointer, so clang multiplies four frames at once (AUD-55).
-        UnsafeConstPtr<float32> by = addr(of: gains[0]);
+        UnsafePtr<const float32> by = addr(of: gains[0]);
         isize frames = cast<isize>(QUANTUM);
         int64 channel = 0;
         while (channel < channels) {
@@ -1740,11 +1740,11 @@ type resource Engine {
         bool silent = this.outputs[slot].silent;
         UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
         // What its detector hears: its key's channels, taken, so the next quantum's sum starts afresh, or its input's.
-        UnsafeConstPtr<float32> heard = cast<UnsafeConstPtr<float32>>(block);
+        UnsafePtr<const float32> heard = cast<UnsafePtr<const float32>>(block);
         int64 hearing = silent ? 0 : cast<int64>(this.outputs[slot].channels);
         if (keyed) {
             UnsafePtr<float64> key = keyOf(state: state, capacity: this.capacity, rate: this.rate);
-            heard = cast<UnsafeConstPtr<float32>>(keyBlockOf(key: key));
+            heard = cast<UnsafePtr<const float32>>(keyBlockOf(key: key));
             hearing = cast<int64>(key[0]);
             key[0] = 0;
         }
@@ -1834,7 +1834,7 @@ type resource Engine {
             }
         }
         UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
-        meterQuantum(state: state, block: cast<UnsafeConstPtr<float32>>(block), channels: channels, silent: silent,
+        meterQuantum(state: state, block: cast<UnsafePtr<const float32>>(block), channels: channels, silent: silent,
                      attack: this.attributeAt(slot: slot, index: METER_ATTACK), hold: this.attributeAt(slot: slot, index: METER_HOLD),
                      release: this.attributeAt(slot: slot, index: METER_RELEASE),
                      rmsTime: this.attributeAt(slot: slot, index: METER_RMS_TIME), rate: cast<float64>(this.rate));

@@ -23,7 +23,7 @@ import { audio::graph::NodeHold, audio::graph::NodeKind, audio::graph::NodeLink,
          audio::graph::finite, audio::graph::BIQUAD_FREQUENCY, audio::graph::BIQUAD_DETUNE, audio::graph::BIQUAD_Q,
          audio::graph::BIQUAD_GAIN, audio::graph::BIQUAD_TYPE, audio::graph::MOST_DETUNE, audio::graph::MOST_GAIN,
          audio::graph::computedFrequency, audio::graph::coefficientsOf, audio::graph::responseOf, audio::graph::Coefficients,
-         std::collections::ConstView, std::collections::View, AudioNode, BaseAudioContext, AudioError, AudioParam };
+         std::collections::View, AudioNode, BaseAudioContext, AudioError, AudioParam };
 
 export { BiquadFilterNode, BiquadFilterOptions, BiquadFilterType };
 
@@ -151,7 +151,7 @@ type resource BiquadFilterNode implements AudioNode, Copyable<This>(bare: give) 
     // frequencies, its magnitude, linear, into `magResponse`, and its phase in radians into `phaseResponse`, from the
     // parameters' current values and its type, by the render's coefficients; NaN in both at a frequency outside
     // [0, Nyquist]. `InvalidAccess` when the three are not of one length, writing nothing.
-    public unsafe fn Result<Unit, AudioError> getFrequencyResponse(ConstView<float32> frequencyHz, View<float32> magResponse,
+    public unsafe fn Result<Unit, AudioError> getFrequencyResponse(View<const float32> frequencyHz, View<float32> magResponse,
                                                                    View<float32> phaseResponse) {
         isize n = frequencyHz.length();
         if (magResponse.length() != n || phaseResponse.length() != n) { return Result::Err(error: AudioError::InvalidAccess); }

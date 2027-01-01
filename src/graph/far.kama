@@ -33,7 +33,7 @@ fnptr void FarCopyFn(UnsafePtr user, int64 message, int64 at, UnsafePtr<float32>
 // Message `message` has landed: its samples are copied, and the port may let it go.
 fnptr void FarReleaseFn(UnsafePtr user, int64 message);
 // Posts `count` bytes at `bytes` back to the page, in a buffer it holds.
-fnptr void FarPostFn(UnsafePtr user, UnsafeConstPtr<uint8> bytes, isize count);
+fnptr void FarPostFn(UnsafePtr user, UnsafePtr<const uint8> bytes, isize count);
 // Whether it holds a buffer to post in (decision 81): its pool's, until the page hands them back.
 fnptr bool FarReadyFn(UnsafePtr user);
 
@@ -58,7 +58,7 @@ type value FarPort {
 
     public unsafe fn void release(int64 message) { this.onRelease(user: this.user, message: message); }
 
-    public unsafe fn void post(UnsafeConstPtr<uint8> bytes, isize count) { this.onPost(user: this.user, bytes: bytes, count: count); }
+    public unsafe fn void post(UnsafePtr<const uint8> bytes, isize count) { this.onPost(user: this.user, bytes: bytes, count: count); }
 
     public unsafe fn bool ready() { return this.onReady(user: this.user); }
 }
@@ -325,7 +325,7 @@ type resource Far {
     // Takes the flush whose `bytes` bytes its port copied to `arrivalAt()`, message `message`: its commands copied in and
     // a block drawn for each install's samples. False when it took nothing, and then its port lets the message go.
     public unsafe fn bool arrive(int64 message, int64 bytes) {
-        UnsafeConstPtr<uint8> b = cast<UnsafeConstPtr<uint8>>(this.arrival.first());
+        UnsafePtr<const uint8> b = cast<UnsafePtr<const uint8>>(this.arrival.first());
         if (bytes < 16 || bytes > this.arrivalBytes() || getAt::<int64>(bytes: b, at: 0) != FLUSH) { return false; }
         int64 size = cast<int64>(sizeof(Command));
         int64 count = getAt::<int64>(bytes: b, at: 8);
@@ -387,7 +387,7 @@ type resource Far {
                 this.served = 0;
             }
             int64 n = QUANTUM - this.served < frames - done ? QUANTUM - this.served : frames - done;
-            UnsafeConstPtr<float32> block = this.side.outputBlock();
+            UnsafePtr<const float32> block = this.side.outputBlock();
             int32 c = 0;
             while (c < channels) {
                 int64 f = 0;
@@ -477,7 +477,7 @@ type resource Far {
                     refused = true;
                     Optional<Slots<float32, AudioMemory>> dropped = give block;
                 } else {
-                    UnsafeConstPtr<float32> first = match (block) { case Some(value: s): s.first(); case None: null; };
+                    UnsafePtr<const float32> first = match (block) { case Some(value: s): s.first(); case None: null; };
                     this.live[cast<isize>(slot)] = give block;
                     this.liveIds[slot] = id;
                     staged = Command::Install(buffer: id, samples: first, frames: f, channels: n, rate: r);
@@ -623,7 +623,7 @@ type resource Far {
         putAt::<Snapshot>(bytes: out, at: POST_HEAD, item: head);
         this.lastRows = rows;
         this.lastWalked = walked;
-        port.post(bytes: cast<UnsafeConstPtr<uint8>>(out), count: cast<isize>(at));
+        port.post(bytes: cast<UnsafePtr<const uint8>>(out), count: cast<isize>(at));
     }
 
     // The quanta it has rendered, and the rows its last post carried.

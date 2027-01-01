@@ -14,7 +14,7 @@
 // Web Audio has no such type: a page's own `decodeAudioData` works off its thread for it, and a buffer cannot be posted
 // to a worker. WebCodecs' `AudioData`, which can, is the nearest.
 
-import { audio::graph::shapeSupported, AudioError, std::collections::DynamicArray, std::collections::ConstView,
+import { audio::graph::shapeSupported, AudioError, std::collections::DynamicArray, std::collections::View,
          std::memory::replace };
 
 export { AudioSamples };
@@ -46,7 +46,7 @@ type resource AudioSamples implements Sendable {
     public const fn float32 sampleRate() { return this.rate; }
 
     // Every channel's frames, one channel after another.
-    public const fn ConstView<float32> view() { return this.planes.view(); }
+    public const fn View<const float32> view() { return this.planes.view(); }
 
     // The samples, given out; it holds none after.
     public unsafe fn DynamicArray<float32> take() {

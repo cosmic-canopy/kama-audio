@@ -13,7 +13,7 @@ import { Tally, takes, timeOf, rendered, golden, named, rowsHeldIn, flushSends, 
          waveOf, waveAt, rampThrough, rampedAt, countedIn, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
          audio::AudioError, audio::AudioBuffer, audio::AudioDestinationNode, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioBufferSourceNode, audio::BiquadFilterNode, audio::BiquadFilterOptions,
-         audio::BiquadFilterType, audio::GainNode, audio::AudioParam, std::collections::ConstView, std::math::cos,
+         audio::BiquadFilterType, audio::GainNode, audio::AudioParam, std::collections::View, std::math::cos,
          std::math::sin, std::math::pow, std::math::sqrt, std::math::atan2, std::math::hypot, audioHeldIn, checkWalksIn,
          walkMismatchesIn, audio::RenderRequest, audio::RenderStatus, flushIn, quantumIn, pollIn, gainIn, idAt, refusedIn };
 

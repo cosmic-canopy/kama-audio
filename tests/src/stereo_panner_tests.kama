@@ -13,7 +13,7 @@ import { Tally, takes, timeOf, rendered, golden, named, rowsHeldIn, flushSends, 
          holdsNear, idAt, refusedIn, forgeStartIn, waveOf, waveAt, rampThrough, rampedAt, audio::OfflineAudioContext, audio::OfflineAudioContextOptions,
          audio::AudioError, audio::AudioBuffer, audio::AudioDestinationNode, audio::ConstantSourceNode,
          audio::ConstantSourceOptions, audio::AudioBufferSourceNode, audio::StereoPannerNode, audio::StereoPannerOptions,
-         audio::AudioParam, std::collections::ConstView, std::math::cos, std::math::sin };
+         audio::AudioParam, std::collections::View, std::math::cos, std::math::sin };
 
 export { stereoPannerTests };
 
@@ -92,7 +92,7 @@ fn Optional<ConstantSourceNode> constantPanned(ref OfflineAudioContext context, 
 
 // A source looping a buffer whose channel k holds `values[k]` throughout, started at frame 0 and connected to `p`.
 unsafe fn Optional<AudioBufferSourceNode> heldPanned(ref OfflineAudioContext context, ref StereoPannerNode p,
-                                                     ConstView<float32> values) {
+                                                     View<const float32> values) {
     Optional<AudioBufferSourceNode> made = heldOf(context: context, values: values);
     AudioBufferSourceNode s = match (give made) { case Some(value: n): give n; case None: { return Optional::None; } };
     Result<Unit, AudioError> linked = s.connect(destination: p);

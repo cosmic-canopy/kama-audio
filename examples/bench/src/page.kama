@@ -23,12 +23,12 @@ import {
 export { play, check };
 
 extern "bench.h";
-extern fn void bench_name(UnsafeConstPtr<cchar> name);
+extern fn void bench_name(UnsafePtr<const cchar> name);
 extern fn int32 bench_next(UnsafePtr<float64> out);
-extern fn void bench_show(UnsafeConstPtr<float64> state, int32 count);
+extern fn void bench_show(UnsafePtr<const float64> state, int32 count);
 extern fn int32 bench_act(float64 kind, float64 index, float64 a, float64 b);
 extern fn int32 bench_shown(int32 index, UnsafePtr<float64> out);
-extern fn void bench_say(UnsafeConstPtr<cchar> text);
+extern fn void bench_say(UnsafePtr<const cchar> text);
 
 comptime int64 PATIENCE_NS = 240000000000;   // the most `check` waits for the script, about 6 times its length
 comptime float64 SILENT_DB = -999;           // the page's level for silent (csrc/bench.h)

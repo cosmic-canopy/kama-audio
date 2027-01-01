@@ -150,7 +150,7 @@ comptime isize CONED = cast<isize>(VOICE_CONED);
 
 // What a panner is panned by besides where it is, its attributes as its state, `kept`, holds them; a voice's the same,
 // and its own past them (`Engine.levelAndPlace`).
-@noheap unsafe fn PanRules panRulesOf(UnsafePtr<float64> kept) {
+@noheap unsafe fn PanRules panRulesOf(UnsafePtr<const float64> kept) {
     PanRules by = PanRules.make();
     by.model = kept[keptAt(which: DISTANCE_MODEL)];
     by.near = kept[keptAt(which: REF_DISTANCE)];
@@ -192,7 +192,7 @@ type value EngineNode {
     public int64 fadeFrom = -1;      // a source's fade's first frame, or -1 with no fade (decision 107)
     public int64 fadeFrames = 0;     // its frames, over which its output ramps to 0
     public float64 fadeLevel = 1;    // its output's level at its first frame: below 1 where it took over a fade under way
-    public UnsafePtr<float64> state = null;   // a filter's state, the program's or the far side's (decision 128)
+    public UnsafePtr<const float64> state = null;   // a filter's state, the program's or the far side's (decision 128)
 
     public ctor make(NodeKind kind) {
         this.kind = kind;
@@ -204,6 +204,10 @@ type value EngineNode {
         this.fadeFrames = 0;
         this.fadeLevel = 1;
     }
+
+    // Its state to write. Every copy of a node names the one state, and the render writes it through the copy it took out of
+    // the table, so the pointer is declared read-only and written through this cast alone, as std's arena handle is.
+    @noheap public unsafe const fn UnsafePtr<float64> stateMut() { return cast<UnsafePtr<float64>>(this.state); }
 
     // Whether the node is a source at rest (decision 120): not started, or ended, so it renders nothing, whatever its
     // buffer, its playback and its parameters are.
@@ -946,7 +950,7 @@ type resource Engine {
     // A source's fade (decision 107), after its render, once its stop has set one: each frame of its block from the
     // fade's first, every channel it rendered, times its level there (`EngineNode.levelAt`), worked in float64 and
     // rounded once to a float32. Nothing when it is silent.
-    @noheap fn void applyFade(int64 slot, EngineNode n) {
+    @noheap fn void applyFade(int64 slot, const ref EngineNode n) {
         if (this.outputs[slot].silent) { return; }
         int64 from = n.fadeFrom > this.clock ? n.fadeFrom - this.clock : 0;
         int64 channels = cast<int64>(this.outputs[slot].channels);
@@ -1346,7 +1350,7 @@ type resource Engine {
         Cursor bc = this.automation.cursorAt(parameter: blend, frame: this.clock);
         bool blendSteady = this.automation.steady(c: bc, frame: this.clock, frames: QUANTUM);
         float64 at = unitOf(value: cast<float32>(this.automation.valueOf(c: bc, parameter: blend, frame: this.clock)));
-        UnsafePtr<float64> kept = n.state;
+        UnsafePtr<float64> kept = n.stateMut();
         bool unplaced = blendSteady && at == 0;
         if (unplaced && muffled) { this.applyEnds(slot: slot, n: n); }   // unplaced, it has no filter
         this.applyGain(slot: slot, parameter: level);
@@ -1423,7 +1427,7 @@ type resource Engine {
         // The cone's gain before this quantum, and the most it moves in a frame: a panner's any way.
         float64 cone = pan.cone;
         float64 step = 1;
-        UnsafePtr<float64> kept = n.state;
+        UnsafePtr<float64> kept = n.stateMut();
         bool voiced = blend >= 0;
         bool fresh = voiced && kept[CONED] < 0;
         if (voiced) {
@@ -1584,7 +1588,7 @@ type resource Engine {
     //   normal is flushed to 0, and a channel it did not render is cleared, as Firefox's biquads shrink with its input.
     //   It answers whether its state then still rings.
     @noheap unsafe fn bool renderBiquad(int64 slot, EngineNode n) {
-        UnsafePtr<float64> state = n.state;
+        UnsafePtr<float64> state = n.stateMut();
         bool silent = this.outputs[slot].silent;
         int64 last = cast<int64>(state[cast<isize>(BIQUAD_CHANNELS)]);
         if (silent && !this.rings(state: state, channels: last)) { return false; }
@@ -1736,7 +1740,7 @@ type resource Engine {
     //   its delay lines heard out by its input's silence alone, and rests once neither sounds.
     // It answers whether its tail rings: its delay lines still hold sound.
     @noheap unsafe fn bool renderCompressor(int64 slot, EngineNode n, bool automatic, bool keyed) {
-        UnsafePtr<float64> state = n.state;
+        UnsafePtr<float64> state = n.stateMut();
         bool silent = this.outputs[slot].silent;
         UnsafePtr<float32> block = addr(of: this.blocks[this.sampleAt(slot: slot, channel: 0)]);
         // What its detector hears: its key's channels, taken, so the next quantum's sum starts afresh, or its input's.
@@ -1819,7 +1823,7 @@ type resource Engine {
     //   its mean square 0; then the render passes it until it is fed again.
     // - **A channel its input no longer carries** is cleared, and its readings with it.
     @noheap unsafe fn void renderMeter(int64 slot, EngineNode n) {
-        UnsafePtr<float64> state = n.state;
+        UnsafePtr<float64> state = n.stateMut();
         bool silent = this.outputs[slot].silent;
         if (silent && meterRests(state: state)) { return; }
         int64 last = meterChannelsOf(state: state);
@@ -1864,7 +1868,7 @@ type resource Engine {
     // A meter muted in a cycle meters nothing (decision 132): its state put back as its make left it, and every reading 0,
     // as its input is, so it starts from silence should the cycle open.
     @noheap unsafe fn void meterMuted(int64 slot, EngineNode n, int32 channels) {
-        meterClear(state: n.state, floats: n.kind.stateFloats(capacity: this.capacity, rate: this.rate));
+        meterClear(state: n.stateMut(), floats: n.kind.stateFloats(capacity: this.capacity, rate: this.rate));
         int64 i = METER_CHANNELS;
         int64 end = METER_READINGS + 2 * cast<int64>(channels);
         while (i < end) {
@@ -1905,7 +1909,7 @@ type resource Engine {
                     case _: false;
                 };
                 if (n.ringing || settling) {
-                    this.clearState(kind: n.kind, state: n.state, floats: n.kind.stateFloats(capacity: this.capacity, rate: this.rate));
+                    this.clearState(kind: n.kind, state: n.stateMut(), floats: n.kind.stateFloats(capacity: this.capacity, rate: this.rate));
                 }
                 if (n.ringing) {
                     EngineNode now = n;
@@ -2042,7 +2046,7 @@ type resource Engine {
         UnsafePtr<float32> l = addr(of: apart[0]);
         UnsafePtr<float32> r = addr(of: apart[frames]);
         UnsafePtr<float32> none = null;
-        muffle(kept: n.state, distance: distance, rate: cast<float64>(this.rate), fresh: fresh, l: l, r: stereo ? r : none);
+        muffle(kept: n.stateMut(), distance: distance, rate: cast<float64>(this.rate), fresh: fresh, l: l, r: stereo ? r : none);
         Player p = this.players[slot];
         i = 0;
         while (i < frames) {
@@ -2164,7 +2168,7 @@ type resource Engine {
         Optional<EngineNode> held = this.nodes.at(id: id);
         match (held) {
             case Some(value: n): {
-                UnsafePtr<float64> key = keyOf(state: n.state, capacity: this.capacity, rate: this.rate);
+                UnsafePtr<float64> key = keyOf(state: n.stateMut(), capacity: this.capacity, rate: this.rate);
                 UnsafePtr<float32> into = keyBlockOf(key: key);
                 int32 inputs = this.outputs[from].channels;
                 int32 had = cast<int32>(key[0]);
@@ -2457,7 +2461,10 @@ type resource Engine {
                                 anew.released = n.released;
                                 anew.state = n.state;   // its attributes, the program's still (decision 135)
                                 match (n.kind) {
-                                    case Voice(playbackRate: ratio, detune: cents): { anew.state[CONED] = -1; }   // at its own cone from its first frame
+                                    case Voice(playbackRate: ratio, detune: cents): {   // at its own cone from its first frame
+                                        UnsafePtr<float64> kept = anew.stateMut();
+                                        kept[CONED] = -1;
+                                    }
                                     case _: {}
                                 };
                                 this.keepNode(id: id, node: anew);
@@ -2661,7 +2668,7 @@ type resource Engine {
         match (held) {
             case Some(value: n): {
                 int64 at = index - n.kind.parameters();
-                UnsafePtr<float64> kept = n.state;
+                UnsafePtr<float64> kept = n.stateMut();
                 if (at >= 0 && at < n.kind.attributes()) { return addr(of: kept[cast<isize>(at)]); }
             }
             case None: {}

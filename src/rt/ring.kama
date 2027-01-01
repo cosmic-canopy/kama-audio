@@ -205,7 +205,7 @@ type resource Backlog<T: value, A: Allocator = GlobalAllocator> {
     public const fn isize length() { return cast<isize>(this.back - this.front); }
 
     // The item `position` from the front, of the `length()` it holds.
-    public const fn T at(isize position) { return this.slots.read(at: this.front + cast<int64>(position)); }
+    public const fn const ref T at(isize position) { return this.slots.read(at: this.front + cast<int64>(position)); }
 
     // How many it can hold: the capacity it was made with.
     public const fn isize capacity() { return cast<isize>(this.slots.count()); }

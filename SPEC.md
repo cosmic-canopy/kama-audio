@@ -6,7 +6,7 @@ tested.
 - The decided design and the library's departures from kama's are [AGENTS.audio.md](AGENTS.audio.md).
 - Its history is the git log and [CHANGELOG.md](CHANGELOG.md).
 
-**Where it stands** (2026-12-28, kama 0.9.1232): the first slice, a sample-exact loop (`examples/loop`), has shipped. A
+**Where it stands** (2027-01-01, kama 0.9.1523): the first slice, a sample-exact loop (`examples/loop`), has shipped. A
 WAV decoded in kama loops exactly through a gain, rendered offline and played by a real-time context, natively on
 miniaudio's device and on the web on either route, its page picking the route; every leg makes the same samples, held to
 the loop's golden. Under it: the command ring and its backlog, the slot table, the way back, every capacity declared

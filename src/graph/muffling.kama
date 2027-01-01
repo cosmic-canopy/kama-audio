@@ -101,8 +101,8 @@ comptime float64 HALF_POWER = 0.3465691868109385;
 
 // Whether a voice whose state is `kept` has anything to muffle or has been: its sound's air absorption, an occlusion, or
 // what one left that has not gone, a filter or a level.
-@noheap unsafe fn bool muffles(UnsafePtr<float64> kept) {
-    UnsafePtr<float64> at = addr(of: kept[cast<isize>(VOICE_MUFFLING)]);
+@noheap unsafe fn bool muffles(UnsafePtr<const float64> kept) {
+    UnsafePtr<const float64> at = addr(of: kept[cast<isize>(VOICE_MUFFLING)]);
     return kept[keptAt(which: AIR_ABSORPTION)] > 0 || kept[keptAt(which: OCCLUSION_FREQUENCY)] < MOST_CUTOFF
         || kept[keptAt(which: OCCLUSION_GAIN)] != 1 || at[HELD] != 0 || at[GAIN] != 1;
 }

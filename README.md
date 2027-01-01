@@ -21,7 +21,7 @@ Firefox; Safari is not yet measured. WAV is the first codec. [SPEC.md](SPEC.md) 
 
 ## Using it
 
-It needs kama 0.9.1232 or later. A program names it, and turns on each codec it plays in its own `kama.json`:
+It needs kama 0.9.1523 or later. A program names it, and turns on each codec it plays in its own `kama.json`:
 
 ```json
 "dependencies": { "@kama/audio": { "version": "^0.2.0" } },

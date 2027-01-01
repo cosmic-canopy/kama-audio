@@ -46,8 +46,7 @@ type resource Slots<T: value, A: Allocator> {
         return this.data[cast<isize>(at >= 0 && at < this.cap ? at : at % this.cap)];
     }
 
-    // The same element, read-only: how a `const fn` reads the storage it holds, since kama has `[]` take a writable one
-    // from 0.9.1283 on, and declares a read-only `[]` beside it from there on alone (a pair kyoten's 0.9.1232 refuses).
+    // The same element, read-only: how a `const fn` reads the storage it holds.
     @noheap public unsafe const fn const ref T read(int64 at) {
         return this.data[cast<isize>(at >= 0 && at < this.cap ? at : at % this.cap)];
     }

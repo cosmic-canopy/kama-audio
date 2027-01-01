@@ -7,6 +7,11 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 0.2.0, not yet published.
 
+- **It needs kama 0.9.1523 or later,** for kama's `const` rules (its KR-532; AUD-64, 2027-01-01): `UnsafeConstPtr<T>` is
+  spelled `UnsafePtr<const T>` there and `ConstView<T>` `View<const T>`, and no compiler reads both spellings. The types
+  are the ones they were, so a program that names none of them changes nothing but its compiler.
+  - `audio::rt`'s `Backlog.at(position:)` lends the item, a `const ref T`, in place of a copy of it.
+  - A sound's variations and the graph's buffers are kept as they are, with no type of the package's own around each.
 - A placed sound's pitch bends as it and the listener move, the Doppler effect (decision 137, 2026-12-31). Off until asked for.
   - **`dopplerFactor`** on `SoundOptions` and `SoundRecord`, with `Sound.setDopplerFactor`: 0 by default, and 1 as much as in
     air, by the velocities `Emitter.setVelocity` and `Mixer.setListenerVelocity` set. A program that sets none hears none.
@@ -106,8 +111,8 @@ What follows is how it was built, the newest first.
     as both a call's receiver and an argument it may write through.
   - A program's `assets`, and a dependency's `preloadFiles`, no longer reach a worklet's instance: kama leaves them out,
     so a program that plays on the page route names its files as it likes, where it had to keep them out by hand.
-  - Until kyoten's kama passes 0.9.1311, a sound's variations and the graph's buffers are each held in a type of the
-    package's own that cannot be copied (KAMA_GAPS.md KAUD-22).
+  - A sound's variations and the graph's buffers are each held in a type of the package's own that cannot be copied, for
+    kama 0.9.1232 (KAMA_GAPS.md KAUD-22).
 
 - `examples/sfx`'s scene uses the mix (AUD-30's second part, step 6f, decision 133, 2026-12-28): the shots' bus keys a
   compressor that lowers the steps, a send squeezes some of the shots under them, a snapshot is on for the fight, the

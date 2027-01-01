@@ -37,13 +37,13 @@ unsafe fn Optional<AudioBuffer> stereoRampOf(int64 frames) {
         k = k + 1;
     }
     bool copied = true;
-    borrow left.view() as v {
-        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 0, bufferOffset: 0);
+    borrow left.view() as held {
+        Result<Unit, AudioError> r = b.copyToChannel(source: held, channelNumber: 0, bufferOffset: 0);
         bool took = match (r) { case Ok(value: u): true; case Err(error: e): false; };
         copied = copied && took;
     }
-    borrow right.view() as v {
-        Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: 1, bufferOffset: 0);
+    borrow right.view() as held {
+        Result<Unit, AudioError> r = b.copyToChannel(source: held, channelNumber: 1, bufferOffset: 0);
         bool took = match (r) { case Ok(value: u): true; case Err(error: e): false; };
         copied = copied && took;
     }
@@ -203,8 +203,8 @@ unsafe fn Optional<AudioBuffer> valuesOf(int32 channels, float32 above) {
         isize k = 0;
         while (k < 8) { values[k] = valueAt(channel: c, frame: cast<int64>(k), above: above); k = k + 1; }
         bool copied = false;
-        borrow values.view() as v {
-            Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: c, bufferOffset: 0);
+        borrow values.view() as held {
+            Result<Unit, AudioError> r = b.copyToChannel(source: held, channelNumber: c, bufferOffset: 0);
             copied = match (r) { case Ok(value: u): true; case Err(error: e): false; };
         }
         if (!copied) { return Optional::None; }
@@ -241,8 +241,8 @@ unsafe fn string holdsMix(ref AudioBuffer o, int32 outputs, Expected expect) {
         int64 f = 0;
         while (f < 128) {
             InlineArray<float32>#(1) one = [-7.0; (1)];
-            borrow one.viewMut() as v {
-                Result<Unit, AudioError> r = o.copyFromChannel(destination: v, channelNumber: t, bufferOffset: f);
+            borrow one.viewMut() as held {
+                Result<Unit, AudioError> r = o.copyFromChannel(destination: held, channelNumber: t, bufferOffset: f);
             }
             float32 x = one[0];
             float32 want = f < 8 ? expect(target: t, frame: f) : 0;
@@ -387,14 +387,14 @@ unsafe fn string staleSurroundsSilent(bool infiniteRight) {
     AudioBuffer firstBuffer = match (give firstMade) { case Some(value: x): give x; case None: { return "the first quad buffer was refused"; } };
     float64 zero = 0.0;
     InlineArray<float32>#(128) infinite = [cast<float32>(1.0 / zero); (128)];
-    borrow infinite.view() as v { Result<Unit, AudioError> r = firstBuffer.copyToChannel(source: v, channelNumber: 2, bufferOffset: 0); }
+    borrow infinite.view() as held { Result<Unit, AudioError> r = firstBuffer.copyToChannel(source: held, channelNumber: 2, bufferOffset: 0); }
     Optional<AudioBuffer> secondMade = valuesOf(channels: 4, above: 1000);
     AudioBuffer secondBuffer = match (give secondMade) { case Some(value: x): give x; case None: { return "the second quad buffer was refused"; } };
     Optional<AudioBuffer> stereoMade = valuesOf(channels: 2, above: 0);
     AudioBuffer stereoBuffer = match (give stereoMade) { case Some(value: x): give x; case None: { return "the stereo buffer was refused"; } };
     if (infiniteRight) {
         InlineArray<float32>#(8) right = [cast<float32>(1.0 / zero); (8)];
-        borrow right.view() as v { Result<Unit, AudioError> r = stereoBuffer.copyToChannel(source: v, channelNumber: 1, bufferOffset: 0); }
+        borrow right.view() as held { Result<Unit, AudioError> r = stereoBuffer.copyToChannel(source: held, channelNumber: 1, bufferOffset: 0); }
     }
     Optional<AudioBufferSourceNode> p1 = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
     AudioBufferSourceNode first = match (give p1) { case Some(value: n): give n; case None: { return "the first quad source was refused"; } };
@@ -431,7 +431,7 @@ unsafe fn string staleSurroundsSilent(bool infiniteRight) {
         int64 f = 128;
         while (f < 256) {
             InlineArray<float32>#(1) one = [-7.0; (1)];
-            borrow one.viewMut() as v { Result<Unit, AudioError> rr = o.copyFromChannel(destination: v, channelNumber: t, bufferOffset: f); }
+            borrow one.viewMut() as held { Result<Unit, AudioError> rr = o.copyFromChannel(destination: held, channelNumber: t, bufferOffset: f); }
             float32 x = one[0];
             float32 want = f < 136 ? stereoUnderQuad(target: t, frame: f - 128) : 0;
             if (infiniteRight && t == 1 && f < 136) { want = cast<float32>(1.0 / zero); }
@@ -513,7 +513,7 @@ unsafe fn string negativeZeroKept() {
     InlineArray<float32>#(8) zeros = [negative; (8)];
     int32 c = 0;
     while (c < 6) {
-        borrow zeros.view() as v { Result<Unit, AudioError> r = b.copyToChannel(source: v, channelNumber: c, bufferOffset: 0); }
+        borrow zeros.view() as held { Result<Unit, AudioError> r = b.copyToChannel(source: held, channelNumber: c, bufferOffset: 0); }
         c = c + 1;
     }
     Optional<AudioBufferSourceNode> player = bufferSourceIn(context: context, options: AudioBufferSourceOptions.make());
@@ -530,7 +530,7 @@ unsafe fn string negativeZeroKept() {
     Optional<AudioBuffer> out = readyOf(r: r);
     AudioBuffer o = match (give out) { case Some(value: x): give x; case None: { return "the render was not ready"; } };
     InlineArray<float32>#(1) one = [1.0; (1)];
-    borrow one.viewMut() as v { Result<Unit, AudioError> rr = o.copyFromChannel(destination: v, channelNumber: 0, bufferOffset: 0); }
+    borrow one.viewMut() as held { Result<Unit, AudioError> rr = o.copyFromChannel(destination: held, channelNumber: 0, bufferOffset: 0); }
     uint32 bits = bitcast<uint32>(one[0]);
     return bits == 2147483648ui32 ? "" : "the down-mix of -0 held the bits ${bits} where -0's, 2147483648, were due";
 }

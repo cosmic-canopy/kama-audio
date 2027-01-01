@@ -277,12 +277,20 @@ type resource SnapshotState {
     // Where its mixer's state is: what tells one mixer from another.
     public unsafe const fn UnsafePtr<const MixerState> mixerAt() { return this.mixer.where(); }
 
-    // A handle of the program's taken, and dropped: with none left it turns off at the next update.
-    public fn void take() { this.handles = this.handles + 1; }
+    // A handle of the program's taken, and dropped: with none left it turns off at the next update. A copy of a `const` handle
+    // counts too, so each casts, as std's `Shared` counts its own: a mixer stays on one thread, so nothing else counts at once.
+    public unsafe const fn void take() {
+        UnsafePtr<int64> held = cast<UnsafePtr<int64>>(addr(of: this.handles));
+        held[0] = held[0] + 1;
+    }
 
-    public fn void letGo() {
-        this.handles = this.handles - 1;
-        if (this.handles == 0) { this.settled = false; }
+    public unsafe const fn void letGo() {
+        UnsafePtr<int64> held = cast<UnsafePtr<int64>>(addr(of: this.handles));
+        held[0] = held[0] - 1;
+        if (held[0] == 0) {
+            UnsafePtr<bool> still = cast<UnsafePtr<bool>>(addr(of: this.settled));
+            still[0] = false;
+        }
     }
 
     public fn void start() { this.started = this.started + 1; }

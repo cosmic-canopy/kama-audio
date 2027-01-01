@@ -83,7 +83,7 @@ above or below it; the listening bench, `examples/bench`, whose page an ear judg
 its `maxDistance` by every distance model, a curve by distance beside it; Web Audio's cones, an emitter facing one way; and
 one low-pass a voice, for the highs the air takes and for what stands in the way (decision 135). The owner heard them
 on the bench that night, and two defaults changed by it: a sound at a side is never in one ear alone (decision 136). AUD-43 to AUD-45 shipped on 2026-12-16. **It is on
-kyoten's pin again since 2026-12-28,** 0.9.1232, KAMA_GAPS.md's KAUD-22 worked around. 0.1.0 is on the registry (AUD-39,
+kyoten's next pin since 2027-01-01,** 0.9.1523, past kama's `const` rules (AUD-64), and KAMA_GAPS.md's KAUD-22 is closed. 0.1.0 is on the registry (AUD-39,
 2026-12-28); 0.2.0 is on `main`, not published, with what kyoten's audio module asked for (AUD-56, `decodeSamples` and
 `BusRecord`). **That module plays through the package since 2026-12-28** (kyoten's KYR-15), so an API it uses moves with a
 commit there: it names `Mixer`, `Sound.fromRecord`, `Emitter`, `Bus`, `WebAudioDevice` and `MiniaudioDevice`.

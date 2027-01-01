@@ -41,9 +41,10 @@ unsafe fn void putAt<T: value>(UnsafePtr<uint8> bytes, int64 at, T item) {
     p[0] = item;
 }
 
-// Reads the value stored at byte `at` of `bytes`, 8-aligned.
+// Reads the value stored at byte `at` of `bytes`, 8-aligned. The cast lets it out of bytes that are only read: a pointer in
+// it is the message's to hand over, and the bytes name nothing it leads to.
 unsafe fn T getAt<T: value>(UnsafePtr<const uint8> bytes, int64 at) {
-    UnsafePtr<const T> p = cast<UnsafePtr<const T>>(addr(of: bytes[cast<isize>(at)]));
+    UnsafePtr<T> p = cast<UnsafePtr<T>>(addr(of: bytes[cast<isize>(at)]));
     return p[0];
 }
 

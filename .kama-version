@@ -25,5 +25,9 @@
 # types of the package's own (src/graph/graph.kama's RowBuffer, src/sound/sound.kama's KeptVariation), which go once
 # the pin is 0.9.1311 or later. The range carries KR-531's deep `const`, one name refused as two writable borrows in
 # one call, and KR-528, which fixes KAUD-21. The source also builds on kama's newest, 0.9.1377 (b3631af1).
-KAMA_VERSION=0.9.1232
-KAMA_BUILD=g94f35abb
+# 2027-01-01: 0.9.1232 -> 0.9.1523 (e6635a99), kama's public dev, with every `@kama` package and kyoten at once (its KYR-107;
+# the owner: "This session, all seven"), since no compiler reads both spellings. What moved for this package: kama's
+# KR-532 (0.9.1421 to 0.9.1514). `UnsafeConstPtr<T>` is `UnsafePtr<const T>`, C's `const void*` `UnsafePtr<const void>`
+# and `ConstView<T>` `View<const T>`; and what is read through a `const` place is its read-only form, a handle too.
+KAMA_VERSION=0.9.1523
+KAMA_BUILD=ge6635a99

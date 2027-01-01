@@ -1277,6 +1277,20 @@
           58858079
         ],
         "why": "CI's Linux job on 06dc7a7 (run 53033466447), 88,070 more: 750 for the frames rendered, stored each quantum, as the loop's; and about 233 an update, 375 of them a second of audio, where the mixer works its pace and each voice playing asks whether its sound bends in pitch (AUD-30's step 7f, decision 137), the two not told apart. The scene sets no factor and its golden is unchanged."
+      },
+      {
+        "date": "2027-01-01",
+        "kama": "0.9.1523+ge6635a99",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          58803673,
+          58803673,
+          58803673
+        ],
+        "why": "kama 0.9.1523 and its const rules (AUD-66), found by function with CI's own toolchain in a container here, which gives CI's count on c9b89c0 and on 8232ec7 to the instruction less a constant. This one is that count less the constant, and the run of the commit that writes it confirms or corrects it. 54,406 fewer: the walk reads a node once, and only if it renders, which took 290,154 off 8232ec7's form, more than kama's temporaries put on. The scene and its golden are unchanged."
       }
     ]
   }

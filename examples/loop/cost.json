@@ -980,6 +980,20 @@
           1496451
         ],
         "why": "CI's Linux job on 06dc7a7 (run 53033466447), 750 more, 2 a quantum: the frames rendered stored beside the snapshot, by which a context says where a change sent now lands (AUD-30's step 7f, decision 137). The scene and its golden are unchanged."
+      },
+      {
+        "date": "2027-01-01",
+        "kama": "0.9.1523+ge6635a99",
+        "arch": "x86_64",
+        "cc": "clang 21.1.8",
+        "libc": "glibc 2.43",
+        "valgrind": "valgrind-3.26.0",
+        "runs": [
+          1538081,
+          1538081,
+          1538081
+        ],
+        "why": "kama 0.9.1523 and its const rules (AUD-66), found by function with CI's own toolchain in a container here, which gives CI's count on c9b89c0 and on 8232ec7 to the instruction less a constant. This one is that count less the constant, and the run of the commit that writes it confirms or corrects it. 41,630 more: 25,134 are the temporaries kama now binds every argument to (KAMA_GAPS.md KAUD-34), renderBuffer's most of all; the rest is a function inlined or not, and the walk's. The walk now reads a node once and only if it renders, 10,125 fewer than 8232ec7's form, which was quicker on arm64 alone. The scene and its golden are unchanged."
       }
     ]
   }

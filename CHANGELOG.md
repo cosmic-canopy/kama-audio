@@ -13,7 +13,8 @@ package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `audio::rt`'s `Backlog.at(position:)` lends the item, a `const ref T`, in place of a copy of it.
   - A sound's variations and the graph's buffers are kept as they are, with no type of the package's own around each.
   - A page's web code is 4 to 10 KB larger, nearly all of it the checks kama now makes as an element is read through state that
-    handles share (KAMA_GAPS.md KAUD-33; AUD-66). A game's own sounds and graph cost what they did.
+    handles share (KAMA_GAPS.md KAUD-33; AUD-66). A mix costs what it did; a graph of a few nodes about 3 % more
+    (KAUD-34), its memory unchanged.
 - A placed sound's pitch bends as it and the listener move, the Doppler effect (decision 137, 2026-12-31). Off until asked for.
   - **`dopplerFactor`** on `SoundOptions` and `SoundRecord`, with `Sound.setDopplerFactor`: 0 by default, and 1 as much as in
     air, by the velocities `Emitter.setVelocity` and `Mixer.setListenerVelocity` set. A program that sets none hears none.

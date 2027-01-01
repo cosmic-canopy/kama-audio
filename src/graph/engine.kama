@@ -866,12 +866,14 @@ type resource Engine {
             int64 id = this.order[at];
             int64 slot = slotOf(id: id);
             // A source at rest with nothing fed into it is passed (decision 120): its block stays silent, as its render
-            // would leave it, and it feeds nothing.
-            Optional<EngineNode> held = Optional::None;
-            if (!this.outputs[slot].resting || !this.outputs[slot].silent) {
-                held = this.nodes.at(id: id);
-                this.renderedCount = this.renderedCount + 1;
+            // would leave it, and it feeds nothing. It is passed before its node is read, so a node read is copied out of
+            // the table once; held first and filled after, it was copied twice (AUD-66).
+            if (this.outputs[slot].resting && this.outputs[slot].silent) {
+                at = at + 1;
+                continue;
             }
+            Optional<EngineNode> held = this.nodes.at(id: id);
+            this.renderedCount = this.renderedCount + 1;
             match (held) {
                 case Some(value: n): {
                     bool plays = false;    // a buffer's playback, a buffer source's or a voice's, rendered below
@@ -949,9 +951,8 @@ type resource Engine {
 
     // A source's fade (decision 107), after its render, once its stop has set one: each frame of its block from the
     // fade's first, every channel it rendered, times its level there (`EngineNode.levelAt`), worked in float64 and
-    // rounded once to a float32. Nothing when it is silent. The node is taken by value: by reference it had to stay in
-    // memory for the whole walk, which cost every node of it, faded or not (AUD-66: 0.8 % of the loop's render on arm64).
-    @noheap fn void applyFade(int64 slot, EngineNode n) {
+    // rounded once to a float32. Nothing when it is silent.
+    @noheap fn void applyFade(int64 slot, const ref EngineNode n) {
         if (this.outputs[slot].silent) { return; }
         int64 from = n.fadeFrom > this.clock ? n.fadeFrom - this.clock : 0;
         int64 channels = cast<int64>(this.outputs[slot].channels);

@@ -3,7 +3,8 @@
 What this package hits in kama. Each entry is reduced to the smallest program that shows it and **run** on the version
 it names. Never edit `../kama` from here: this file is how kama hears about it, relayed by the owner.
 
-**Current compiler:** kama 0.9.1523+ge6635a99, every `@kama` package's and kyoten's next pin, since 2027-01-01 (AUD-64, kyoten's KYR-107). Every open entry was run on it that day, on the Mac (AUD-66): KAUD-25 and KAUD-26 are fixed on it and retired, as KAUD-22 and KAUD-28 were, and the rest stand
+**Current compiler:** kama 0.10.0+g13895f30, its release, since 2027-01-02. Every open entry was run on it that day, on the Mac, and each answers as on
+0.9.1523, so all stand. Before it, 0.9.1523+ge6635a99, since 2027-01-01 (AUD-64, kyoten's KYR-107): every open entry was run on it that day, on the Mac (AUD-66): KAUD-25 and KAUD-26 are fixed on it and retired, as KAUD-22 and KAUD-28 were, and the rest stand
 
 Ids are `KAUD-<n>` and are permanent. **Next id: KAUD-35**
 

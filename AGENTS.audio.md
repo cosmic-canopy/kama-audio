@@ -2018,8 +2018,10 @@ natively. What it built is SPEC.md; how, session by session, follows.
          - *The gate:* `tools/test.sh` on 0.9.1523 in its three parts, every one of its 84 steps in one of them: all passed. The
            tests are 1,297 cases natively and 1,274 on wasm.
        - **Next:**
-         0. *The start:* read CI's run on the newest push that changed code, the listeners' (decision 138). The one before it, on
-            `8648f03` (53209513329), was green on Linux and Windows, its macOS job ended by that push, and this Mac's own gate passed.
+         0. *The start:* CI's run on `4252515`, the listeners' (53219636993), is green on Linux and Windows; its macOS job, which takes two and a
+            half hours, was still going at the readying, and this Mac's own gate passed whole. **With the next push that changes
+            code,** the two instruction records are lowered to that run's: the loop's 1,537,331 and sfx's 58,589,004, one listener
+            costing less than before there were several. Alone it would have ended that job.
          1. **Publishing,** once a kama release at 0.9.1523 or later is out (`kama`'s newest was 0.9.1392 on 2027-01-01) and at the
             owner's word: 0.2.0, with `@kama/window`, `@kama/image` and `@kama/jolt`, kyoten's `FIRST-SLICE.md` naming each commit.
          2. **The Mac goes to kyoten's native window next** (the owner, 2027-01-01): `@kama/window`'s WIN-12 and `@kama/gpu`'s GPU-11.

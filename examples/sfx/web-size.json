@@ -783,6 +783,18 @@
           },
           "code": 292644,
           "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the engine's table of ears and its pan among them, as in loop's, 3.4 KB a module; and the mixer's, its voices weighed, steered and driven by the nearest and the next, its listeners' weights fading, and an emitter's two settings. Measured at the commit before it, this build was 281637 B."
+        },
+        {
+          "date": "2027-01-02",
+          "kama": "0.10.0+g13895f30e",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 209237,
+            "sfx.js": 14027,
+            "sfx-worklet.js": 69528
+          },
+          "code": 292792,
+          "why": "kama 0.9.1523 to 0.10.0, nothing of the package's changed: 148 B more after brotli, where the program is 20 B smaller before it (713,913 B to 713,893). The same source built on both compilers differs in one loop, Labels' four length bytes in src/mix/parameters.kama, whose array kama reads the place of once since 0.9.1524, and in kama's own version text."
         }
       ]
     },
@@ -1503,6 +1515,17 @@
           },
           "code": 224326,
           "why": "Several listeners (AUD-30's second part, step 7g, decision 138): the engine's table of ears and its pan among them, as in loop's, 3.4 KB a module; and the mixer's, its voices weighed, steered and driven by the nearest and the next, its listeners' weights fading, and an emitter's two settings. Measured at the commit before it, this build was 217028 B."
+        },
+        {
+          "date": "2027-01-02",
+          "kama": "0.10.0+g13895f30e",
+          "emcc": "7.0.4",
+          "parts": {
+            "sfx.wasm": 210446,
+            "sfx.js": 14051
+          },
+          "code": 224497,
+          "why": "kama 0.9.1523 to 0.10.0, nothing of the package's changed: 171 B more after brotli, where the program is 20 B smaller before it (708,850 B to 708,830). The same source built on both compilers differs in one loop, Labels' four length bytes in src/mix/parameters.kama, whose array kama reads the place of once since 0.9.1524, and in kama's own version text."
         }
       ]
     }

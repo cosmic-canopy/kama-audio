@@ -210,6 +210,8 @@ type resource Script<C: BaseAudioContext> {
 
     public const fn bool done() { return this.at >= this.steps.length(); }
 
+    public const fn isize acts() { return this.at; }   // those done
+
     public const fn int32 failures() { return this.failed; }
 
     // The act to hand over, once: none while the last is settling.

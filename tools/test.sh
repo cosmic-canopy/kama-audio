@@ -2816,6 +2816,9 @@ done
 # and release, under `kama run --headless`, on its fake output, so nothing is heard: `bench check`, the same script made
 # as a hand makes it, by the page's own events on its own controls, what is heard after each act held, and the page's text
 # held to what the bench reads.
+# The script waits on the audio clock, which Firefox's mock runs at half the pace of real time here (decision 94), 80 s in
+# all, and far slower on a loaded hosted Mac (2027-01-02, run 53268386354: 34 and 35 of its 36 holds in the 240 s it then had
+# for all of them). So a page fails once one act takes 120 s, and its run, which compiles it first, is given 900.
 for route in isolated page; do
     for mode in debug release; do
         [ -n "$browsers" ] || break 2
@@ -2850,7 +2853,7 @@ for route in isolated page; do
             log="$OUT/run-bench-web-$route-$kind-$mode.log"
             echo "-- kama run, $browser, $mode, the $route route${flags[*]:+ ${flags[*]}} ${fake[*]} -- check"
             set +e
-            KAMA_BROWSER="$browser" bounded "$KAMA" run examples/bench/kama.json $flag --target "$target" --headless \
+            KAMA_BROWSER="$browser" BOUNDED_SECONDS=900 bounded "$KAMA" run examples/bench/kama.json $flag --target "$target" --headless \
                 ${flags[@]+"${flags[@]}"} "${fake[@]}" -- check 2>&1 | live | tee "$log"
             status=${PIPESTATUS[0]}
             set -e

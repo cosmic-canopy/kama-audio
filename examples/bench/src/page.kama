@@ -30,7 +30,7 @@ extern fn int32 bench_act(float64 kind, float64 index, float64 a, float64 b);
 extern fn int32 bench_shown(int32 index, UnsafePtr<float64> out);
 extern fn void bench_say(UnsafePtr<const cchar> text);
 
-comptime int64 PATIENCE_NS = 240000000000;   // the most `check` waits for the script, about 6 times its length
+comptime int64 PATIENCE_NS = 120000000000;   // the most `check` waits for one act, 10 times the longest's on Firefox's slow mock clock
 comptime float64 SILENT_DB = -999;           // the page's level for silent (csrc/bench.h)
 
 fn int64 nowNs() { return cast<int64>(monotonicNow().rawNanos); }
@@ -44,13 +44,14 @@ type resource BenchPage implements App {
     Optional<Script<AudioContext>> script;     // `check`'s; none for `play`
     Optional<Bench<AudioContext>> bench = Optional::None;
     bool begun = false;
-    int64 began = 0;
+    isize acts = 0;             // the script's acts done, and when the last of them was
+    int64 moved = 0;
     int64 texts = 0;            // the page's texts held to a reading
     string fault = "";
 
     public ctor make(bool checks) {
         this.script = checks ? Optional::Some(value: Script::<AudioContext>.make()) : Optional::None;
-        this.began = nowNs();
+        this.moved = nowNs();
     }
 
     // The device, the context, the mixer and the bench made, and the page's controls for its sources.
@@ -130,12 +131,13 @@ type resource BenchPage implements App {
         }
         string why = "";
         bool done = false;
+        isize reached = 0;
         int32 failed = 0;
         int64 held = 0;
         match (this.bench) {
             case Some(value: b): {
                 match (this.script) {
-                    case Some(value: s): { why = scripted(bench: b, script: s); done = s.done(); failed = s.failures(); }
+                    case Some(value: s): { why = scripted(bench: b, script: s); done = s.done(); reached = s.acts(); failed = s.failures(); }
                     case None: {}
                 };
                 if (why.isEmpty()) { why = handed(bench: b); }
@@ -147,8 +149,9 @@ type resource BenchPage implements App {
             case None: { why = "the bench was never made"; }
         };
         this.texts = this.texts + held;
-        if (why.isEmpty() && this.script.isSome() && !done && nowNs() - this.began > PATIENCE_NS) {
-            why = "the script was not done in ${PATIENCE_NS} ns";
+        if (reached != this.acts) { this.acts = reached; this.moved = nowNs(); }
+        if (why.isEmpty() && this.script.isSome() && !done && nowNs() - this.moved > PATIENCE_NS) {
+            why = "the script's act after its first ${reached} was not done in ${PATIENCE_NS} ns";
         }
         this.fault = copy why;
         if (done || !this.fault.isEmpty()) { this.end(failed: failed); return false; }
